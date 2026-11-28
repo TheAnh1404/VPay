@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js / Build outputs
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+
+# Rust / Soroban targets
+target/
+**/*.rs.bk
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Design reference (local Stitch artifacts)
+.stitch-ref/
+
+# Logs & OS artifacts
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+coverage/
+
+# Local Testnet data and temporary package cache
+apps/api/data/
+.npm-cache/
+*.sqlite*

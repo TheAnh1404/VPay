@@ -1,0 +1,20 @@
+{
+  "name": "vpay-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VPay escrow on Stellar Testnet",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace=apps/web run dev",
+    "build:web": "npm --workspace=apps/web run build",
+    "lint:web": "npm --workspace=apps/web run lint",
+    "typecheck:web": "npm --workspace=apps/web exec -- tsc --noEmit",
+    "dev:api": "npm --workspace=apps/api run start:dev",
+    "build:api": "npm --workspace=apps/api run build",
+    "test:api": "npm --workspace=apps/api test",
+    "worker:api": "npm --workspace=apps/api run worker",
+    "dev:all": "node scripts/dev-all.mjs"
+  }
+}
