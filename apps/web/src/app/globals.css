@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Stitch VPay Light Palette mapped to shadcn/ui HSL CSS variables */
+    --background: 231 100% 99%; /* #f8f9ff */
+    --foreground: 214 24% 11%; /* #161c24 */
+
+    --card: 0 0% 100%; /* #ffffff */
+    --card-foreground: 214 24% 11%; /* #161c24 */
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 214 24% 11%;
+
+    --primary: 210 8% 9%; /* #151719 */
+    --primary-foreground: 0 0% 100%; /* #ffffff */
+
+    --secondary: 223 72% 94%; /* #e9eefa surface_container */
+    --secondary-foreground: 214 24% 11%;
+
+    --muted: 221 100% 97%; /* #eff4ff surface_container_low */
+    --muted-foreground: 210 4% 28%; /* #44474a */
+
+    --accent: 64 84% 60%; /* #e5ef43 lime secondary accent */
+    --accent-foreground: 63 100% 6%; /* #1b1d00 */
+
+    --destructive: 0 75% 42%; /* #ba1a1a */
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 220 26% 90%; /* #dde3ee */
+    --input: 228 6% 78%; /* #c5c6ca */
+    --ring: 210 8% 9%; /* #151719 */
+
+    --radius: 0.5rem; /* 8px Stitch roundness */
+
+    /* Direct Stitch Semantic CSS Variables */
+    --vpay-surface: #f8f9ff;
+    --vpay-surface-lowest: #ffffff;
+    --vpay-surface-low: #eff4ff;
+    --vpay-surface-container: #e9eefa;
+    --vpay-surface-high: #e3e8f4;
+    --vpay-surface-highest: #dde3ee;
+    --vpay-primary: #151719;
+    --vpay-primary-container: #1a1c1e;
+    --vpay-secondary-accent: #e5ef43;
+    --vpay-secondary-container: #e2ec40;
+    --vpay-emerald: #16865b;
+    --vpay-emerald-deep: #005235;
+    --vpay-emerald-soft: #93f6c3;
+    --vpay-error: #ba1a1a;
+    --vpay-error-container: #ffdad6;
+    --vpay-text: #161c24;
+    --vpay-muted: #44474a;
+    --vpay-border: #dde3ee;
+    --vpay-outline: #c5c6ca;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--vpay-surface);
+    color: var(--vpay-text);
+    font-family: var(--font-be-vietnam-pro), system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+@layer utilities {
+  .font-mono-tabular {
+    font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vpay-card-surface {
+    background-color: var(--vpay-surface-lowest);
+    border: 1px solid var(--vpay-border);
+    border-radius: var(--radius);
+  }
+}
