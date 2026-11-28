@@ -1,0 +1,500 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  Link2,
+  PlusCircle,
+  Printer,
+  QrCode,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { StateDisplay } from "@/components/shared/StateDisplay";
+import { StatusBadge } from "@/components/shared/StatusBadge";
+import { XlmAmount } from "@/components/shared/XlmAmount";
+import {
+  buildQrSvgString,
+  generateQrMatrix,
+  loadInviteToken,
+  saveInviteToken,
+  shortenAddress,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatDurationVi,
+  formatUnixTimestampVi,
+  truncateMiddle,
+} from "@/lib/formatters";
+import { VPAY_ROUTES } from "@/lib/routes";
+import { escrowService } from "@/services/escrow.service";
+import type { LiveOrder } from "@/types/vpay";
+
+interface SellerInviteShareProps {
+  txId: string;
+  initialToken?: string;
+}
+
+export function SellerInviteShare({
+  txId,
+  initialToken = "",
+}: SellerInviteShareProps) {
+  const [order, setOrder] = useState<LiveOrder | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [token, setToken] = useState(initialToken);
+  const [origin, setOrigin] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [rotateError, setRotateError] = useState("");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOrigin(window.location.origin);
+    }
+  }, []);
+
+  const loadDeal = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await escrowService.getDeal(txId);
+      setOrder(data);
+      if (initialToken) {
+        saveInviteToken(data.seller, data.id, initialToken);
+        setToken(initialToken);
+      } else {
+        const cached = loadInviteToken(data.seller, data.id);
+        if (cached) setToken(cached);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải thông tin hợp đồng."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [txId, initialToken]);
+
+  useEffect(() => {
+    void loadDeal();
+  }, [loadDeal]);
+
+  const invitePath = token ? VPAY_ROUTES.JOIN_INVITE(token) : "";
+  const fullInviteUrl =
+    token && origin ? `${origin}${invitePath}` : invitePath;
+
+  const qrMatrix = useMemo(() => {
+    if (!fullInviteUrl) return null;
+    return generateQrMatrix(fullInviteUrl);
+  }, [fullInviteUrl]);
+
+  const handleCopy = async () => {
+    if (!fullInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(fullInviteUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  const handleRotateInvite = async () => {
+    if (!order) return;
+    if (
+      !window.confirm(
+        "Tạo liên kết mời mới? Liên kết cũ và lượt giữ chỗ hiện tại của người mua (nếu có) sẽ hết hiệu lực."
+      )
+    ) {
+      return;
+    }
+    setRotating(true);
+    setRotateError("");
+    try {
+      const res = await escrowService.rotateInvite(order.id);
+      setToken(res.invitation);
+      saveInviteToken(order.seller, order.id, res.invitation);
+      await loadDeal();
+    } catch (err) {
+      setRotateError(
+        err instanceof Error
+          ? err.message
+          : "Không thể cấp lại liên kết mời."
+      );
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  const handleDownloadQr = () => {
+    if (!fullInviteUrl || !order) return;
+    const svg = buildQrSvgString(fullInviteUrl);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `vpay-invite-${order.id}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (loading) {
+    return <StateDisplay variant="loading" />;
+  }
+
+  if (error || !order) {
+    return (
+      <StateDisplay
+        variant="not_found"
+        title={`Không tìm thấy giao dịch #${txId}`}
+        description={
+          error || "Giao dịch không tồn tại hoặc bạn không có quyền xem."
+        }
+        actionLabel="Về danh sách đơn bán"
+        actionHref={VPAY_ROUTES.APP_SELLER_ORDERS}
+      />
+    );
+  }
+
+  const canRotate = ["AwaitingBuyer", "Reserved"].includes(order.phase);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      {/* Breadcrumb & Status */}
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-vpay-muted">
+          <Link
+            href={VPAY_ROUTES.APP_SELLER_ORDERS}
+            className="hover:text-vpay-ink"
+          >
+            Đơn bán hàng
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <Link
+            href={VPAY_ROUTES.APP_TX_DETAIL(order.id)}
+            className="font-mono-tabular hover:text-vpay-ink"
+          >
+            #{truncateMiddle(order.id, 7, 5)}
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <span className="font-semibold text-vpay-ink">
+            Chia sẻ lời mời người mua
+          </span>
+        </div>
+
+        <StatusBadge status={order.phase} />
+      </div>
+
+      {/* Safety Banner */}
+      <Alert variant="warning">
+        <AlertTriangle className="h-5 w-5" />
+        <AlertTitle>
+          Quy tắc an toàn: CHƯA đóng gói hoặc gửi hàng ở bước này!
+        </AlertTitle>
+        <AlertDescription className="mt-1 text-xs leading-relaxed">
+          Chỉ tiến hành khai vận đơn và giao hàng khi trạng thái giao dịch
+          chuyển sang <strong>Đã ký quỹ (Funded)</strong> trên hợp đồng
+          Soroban.
+        </AlertDescription>
+      </Alert>
+
+      {/* Link + QR Grid */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <Card className="flex flex-col justify-between lg:col-span-7">
+          <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-container text-vpay-ink">
+                <Link2 className="h-4 w-4" />
+              </span>
+              <div>
+                <CardTitle className="text-base">
+                  Liên kết mời người mua
+                </CardTitle>
+                <p className="text-xs text-vpay-muted">
+                  Người mua mở liên kết này để xem điều khoản và nạp XLM
+                </p>
+              </div>
+            </div>
+            <Badge variant="secondary">v{order.version}</Badge>
+          </CardHeader>
+
+          <CardContent className="flex flex-1 flex-col justify-between space-y-5 pt-5">
+            {token ? (
+              <div className="space-y-3">
+                <label
+                  htmlFor="invite-link-input"
+                  className="text-xs font-semibold text-vpay-muted"
+                >
+                  Đường dẫn tham gia (`/join/&lt;token&gt;`)
+                </label>
+                <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-low p-1.5">
+                  <Input
+                    id="invite-link-input"
+                    readOnly
+                    value={fullInviteUrl}
+                    onFocus={(e) => e.target.select()}
+                    className="border-0 bg-transparent font-mono-tabular text-xs font-semibold shadow-none focus-visible:ring-0"
+                  />
+                  <Button
+                    type="button"
+                    variant="accent"
+                    onClick={() => void handleCopy()}
+                    className="shrink-0"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        Đã chép
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        Sao chép
+                      </>
+                    )}
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <Link
+                    href={invitePath}
+                    className="inline-flex items-center gap-1.5 font-semibold text-vpay-emerald hover:underline"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Mở trang xem thử của Người mua
+                  </Link>
+                  {copied && (
+                    <span className="font-medium text-vpay-emerald">
+                      Đã sao chép liên kết vào bộ nhớ tạm!
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <Alert variant="info">
+                <CheckCircle2 className="h-4 w-4" />
+                <AlertTitle>
+                  Liên kết mời chỉ được cấp một lần khi tạo hoặc cấp lại
+                </AlertTitle>
+                <AlertDescription className="text-xs">
+                  {canRotate
+                    ? "Trình duyệt hiện chưa lưu mã mời của giao dịch này. Bấm nút bên dưới để tạo liên kết mời mới."
+                    : "Giao dịch đã qua giai đoạn chờ người mua tham gia."}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {rotateError && (
+              <Alert variant="destructive">
+                <AlertDescription className="text-xs">
+                  {rotateError}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <div className="flex items-center gap-2 text-xs text-vpay-muted">
+                <Clock className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Đổi liên kết sẽ hủy mã cũ và giải phóng lượt giữ chỗ hiện tại.
+                </span>
+              </div>
+              {canRotate && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={rotating}
+                  onClick={() => void handleRotateInvite()}
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${rotating ? "animate-spin" : ""}`}
+                  />
+                  {token ? "Đổi liên kết mời mới" : "Tạo liên kết mời mới"}
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Right: Scannable SVG QR Code */}
+        <Card className="flex flex-col items-center justify-between text-center lg:col-span-5">
+          <CardContent className="flex w-full flex-col items-center justify-between gap-4 p-6">
+            <div className="flex w-full items-center justify-between">
+              <Badge variant="accent" className="uppercase">
+                Mã QR Tham gia
+              </Badge>
+              <span className="inline-flex items-center gap-1 text-xs text-vpay-muted">
+                <QrCode className="h-3.5 w-3.5" />
+                Quét mở `/join/...`
+              </span>
+            </div>
+
+            {qrMatrix ? (
+              <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
+                <svg
+                  className="h-44 w-44"
+                  viewBox={`0 0 ${qrMatrix.length + 8} ${qrMatrix.length + 8}`}
+                  xmlns="http://www.w3.org/2000/svg"
+                  shapeRendering="crispEdges"
+                  aria-label={`Mã QR mời tham gia giao dịch ${order.id}`}
+                >
+                  <rect
+                    width={qrMatrix.length + 8}
+                    height={qrMatrix.length + 8}
+                    fill="#ffffff"
+                  />
+                  <g fill="#161c24">
+                    {qrMatrix.map((row, r) =>
+                      row.map((dark, c) =>
+                        dark ? (
+                          <rect
+                            key={`${r}-${c}`}
+                            x={c + 4}
+                            y={r + 4}
+                            width={1}
+                            height={1}
+                          />
+                        ) : null
+                      )
+                    )}
+                  </g>
+                </svg>
+              </div>
+            ) : (
+              <div className="flex h-44 w-44 items-center justify-center rounded-2xl border border-dashed border-border bg-surface-low p-4 text-xs text-vpay-muted">
+                Cần tạo liên kết mời mới để sinh mã QR
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <div className="text-sm font-bold text-vpay-ink">
+                QR mở thỏa thuận giao dịch
+              </div>
+              <p className="text-[11px] text-vpay-muted">
+                Không phải mã chuyển tiền trực tiếp — người mua kiểm tra điều
+                khoản và ký trên ví Varial.
+              </p>
+            </div>
+
+            <div className="flex w-full items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                disabled={!qrMatrix}
+                onClick={handleDownloadQr}
+              >
+                <Download className="h-4 w-4" />
+                Tải SVG QR
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!qrMatrix}
+                onClick={() => window.print()}
+              >
+                <Printer className="h-4 w-4" />
+                In
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Deal Terms Summary */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldCheck className="h-5 w-5 text-vpay-emerald" />
+            Tóm tắt điều khoản giao dịch
+          </CardTitle>
+          <span className="font-mono-tabular text-xs text-vpay-muted">
+            Tạo lúc {formatUnixTimestampVi(order.created)}
+          </span>
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 gap-4 pt-5 md:grid-cols-3">
+          <div className="rounded-xl bg-surface-low p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+              Hàng hóa
+            </div>
+            <div className="mt-1 text-sm font-bold text-vpay-ink">
+              {order.terms.title}
+            </div>
+            <div className="mt-1 text-xs text-vpay-muted">
+              Số lượng: {order.terms.quantity} •{" "}
+              {order.terms.condition || "Theo mô tả"}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-surface-low p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+              Giá trị ký quỹ
+            </div>
+            <XlmAmount
+              amount={order.terms.amount}
+              size="lg"
+              className="mt-1"
+              showNetwork
+            />
+          </div>
+
+          <div className="rounded-xl bg-surface-low p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+              Người mua &amp; Thời hạn
+            </div>
+            <div className="mt-1 font-mono-tabular text-sm font-bold text-vpay-ink">
+              {order.buyer
+                ? shortenAddress(order.buyer)
+                : "Chưa có người mua giữ chỗ"}
+            </div>
+            <div className="mt-1 text-xs text-vpay-muted">
+              Hậu kiểm {formatDurationVi(order.terms.inspection)} • Gửi hàng{" "}
+              {formatDurationVi(order.terms.ship_window)}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Bottom Links */}
+      <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+        <Link
+          href={VPAY_ROUTES.APP_TX_NEW}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-vpay-muted hover:text-vpay-ink"
+        >
+          <PlusCircle className="h-4 w-4" />
+          Tạo thêm giao dịch mới
+        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button asChild variant="outline">
+            <Link href={VPAY_ROUTES.APP_SELLER_ORDERS}>
+              Về đơn hàng Người bán
+            </Link>
+          </Button>
+          <Button asChild variant="default">
+            <Link href={VPAY_ROUTES.APP_TX_DETAIL(order.id)}>
+              Chi tiết giao dịch
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

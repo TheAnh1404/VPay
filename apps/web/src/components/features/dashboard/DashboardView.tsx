@@ -1,0 +1,564 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Bell,
+  Clock,
+  Lock,
+  PackageOpen,
+  PlusCircle,
+  RefreshCw,
+  Scale,
+  Ticket,
+  Wallet,
+} from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { inviteToken } from "@/components/live/model";
+import { useOptionalAccount } from "@/components/live/session";
+import { StateDisplay } from "@/components/shared/StateDisplay";
+import { StatusBadge } from "@/components/shared/StatusBadge";
+import { XlmAmount } from "@/components/shared/XlmAmount";
+import {
+  formatActivitySummary,
+  getDealActiveDeadline,
+  getDealRoleForAddress,
+  getLiveLabel,
+  isFinalEscrowPhase,
+  needsUserAction,
+  shortenAddress,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatUnixTimestampVi,
+  getUnixCountdownParts,
+  truncateMiddle,
+} from "@/lib/formatters";
+import { VPAY_ROUTES } from "@/lib/routes";
+import { escrowService } from "@/services/escrow.service";
+import type {
+  LiveActivity,
+  LiveDealSummary,
+  LivePortfolio,
+} from "@/types/vpay";
+
+export function DashboardView() {
+  const router = useRouter();
+  const session = useOptionalAccount();
+  const user = session?.user;
+
+  const [portfolio, setPortfolio] = useState<LivePortfolio | null>(null);
+  const [deals, setDeals] = useState<LiveDealSummary[]>([]);
+  const [notifications, setNotifications] = useState<LiveActivity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [inviteInput, setInviteInput] = useState("");
+  const [inviteError, setInviteError] = useState("");
+
+  const loadData = useCallback(async (isManualRefresh = false) => {
+    if (isManualRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError("");
+
+    try {
+      const [dash, dealList, notifs] = await Promise.all([
+        escrowService.getDashboard(),
+        escrowService.listDeals({ limit: 8 }),
+        escrowService.getNotifications(),
+      ]);
+      setPortfolio(dash);
+      setDeals(dealList);
+      setNotifications(notifs.slice(0, 5));
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải dữ liệu bảng điều khiển."
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData(false);
+  }, [loadData]);
+
+  const urgentDeals = useMemo(() => {
+    return deals
+      .filter((d) => needsUserAction(d, user?.address).urgent)
+      .slice(0, 3);
+  }, [deals, user?.address]);
+
+  const handleJoinInvite = (e: React.FormEvent) => {
+    e.preventDefault();
+    setInviteError("");
+    try {
+      const token = inviteToken(inviteInput);
+      router.push(VPAY_ROUTES.JOIN_INVITE(token));
+    } catch (err) {
+      setInviteError(
+        err instanceof Error ? err.message : "Mã mời hoặc liên kết không hợp lệ."
+      );
+    }
+  };
+
+  if (loading) {
+    return <StateDisplay variant="loading" />;
+  }
+
+  if (error) {
+    return (
+      <StateDisplay
+        variant="error"
+        title="Không thể tải tổng quan tài khoản"
+        description={error}
+        onAction={() => void loadData(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Top Hero Banner */}
+      <Card className="relative overflow-hidden border-border bg-surface-lowest">
+        <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-vpay-lime/25 blur-3xl" />
+        <CardContent className="relative z-10 p-6 sm:p-7">
+          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="emerald" className="gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
+                  Stellar Testnet • XLM Escrow
+                </Badge>
+                {user?.address && (
+                  <Badge variant="outline" className="font-mono-tabular">
+                    {truncateMiddle(user.address, 6, 5)}
+                  </Badge>
+                )}
+              </div>
+              <h2 className="text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
+                Xin chào, {user?.name || "Thành viên VPay"}
+              </h2>
+              <p className="max-w-2xl text-sm text-vpay-muted">
+                Theo dõi số dư XLM đang khóa trên hợp đồng Soroban, đơn hàng cần
+                hành động và thông báo đối soát theo thời gian thực.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void loadData(true)}
+                disabled={refreshing}
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+                />
+                Làm mới
+              </Button>
+              <Button asChild variant="accent" size="lg">
+                <Link href={VPAY_ROUTES.APP_TX_NEW}>
+                  <PlusCircle className="h-4 w-4" />
+                  Tạo giao dịch mới
+                </Link>
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Portfolio Metrics */}
+      {portfolio && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Card className="border-vpay-emerald/30 bg-vpay-emerald/[0.03]">
+            <CardContent className="flex flex-col justify-between gap-3 p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                  XLM bạn đang ký quỹ (Mua)
+                </span>
+                <Lock className="h-4 w-4 text-vpay-emerald" />
+              </div>
+              <XlmAmount
+                amount={portfolio.buyerLockedStroops}
+                size="lg"
+                showNetwork
+              />
+              <div className="text-xs text-vpay-muted">
+                <strong className="text-vpay-ink">{portfolio.buying}</strong>{" "}
+                giao dịch ở vai trò Người mua
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="flex flex-col justify-between gap-3 p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                  XLM dự kiến nhận (Bán)
+                </span>
+                <Wallet className="h-4 w-4 text-vpay-ink" />
+              </div>
+              <XlmAmount
+                amount={portfolio.sellerExpectedStroops}
+                size="lg"
+                showNetwork
+              />
+              <div className="text-xs text-vpay-muted">
+                <strong className="text-vpay-ink">{portfolio.selling}</strong>{" "}
+                giao dịch ở vai trò Người bán
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="flex flex-col justify-between gap-3 p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                  Giao dịch đang hoạt động
+                </span>
+                <PackageOpen className="h-4 w-4 text-vpay-ink" />
+              </div>
+              <div className="font-mono-tabular text-3xl font-bold text-vpay-ink">
+                {portfolio.active}
+              </div>
+              <Link
+                href={VPAY_ROUTES.APP_TRANSACTIONS()}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-vpay-emerald hover:underline"
+              >
+                Quản lý tất cả giao dịch
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="flex flex-col justify-between gap-3 p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                  Hồ sơ khiếu nại / phân xử
+                </span>
+                <Scale className="h-4 w-4 text-vpay-danger" />
+              </div>
+              <div className="font-mono-tabular text-3xl font-bold text-vpay-danger">
+                {portfolio.disputes}
+              </div>
+              <Link
+                href={VPAY_ROUTES.APP_DISPUTES}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-vpay-ink hover:underline"
+              >
+                Mở trung tâm khiếu nại
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Action-Needed Cards */}
+      {urgentDeals.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-vpay-ink">
+              <AlertTriangle className="h-4 w-4 text-amber-600" />
+              Cần thao tác của bạn ({urgentDeals.length})
+            </h3>
+            <Link
+              href={VPAY_ROUTES.APP_TRANSACTIONS()}
+              className="text-xs font-semibold text-vpay-emerald hover:underline"
+            >
+              Xem tất cả →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {urgentDeals.map((deal) => {
+              const action = needsUserAction(deal, user?.address);
+              const deadline = getDealActiveDeadline(deal);
+              const countdown =
+                deadline && !isFinalEscrowPhase(deal.phase)
+                  ? getUnixCountdownParts(deadline)
+                  : null;
+              return (
+                <Card
+                  key={deal.id}
+                  className="border-amber-500/35 bg-amber-50/30 shadow-card"
+                >
+                  <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <StatusBadge status={deal.phase} />
+                        <span className="font-mono-tabular text-xs font-semibold text-vpay-muted">
+                          {truncateMiddle(deal.id, 6, 4)}
+                        </span>
+                      </div>
+                      <h4 className="line-clamp-1 text-base font-bold text-vpay-ink">
+                        {deal.terms.title}
+                      </h4>
+                      <p className="text-xs font-medium text-vpay-ink">
+                        {action.label}
+                      </p>
+                    </div>
+
+                    <div className="space-y-3 border-t border-border/70 pt-3">
+                      <div className="flex items-center justify-between">
+                        <XlmAmount amount={deal.terms.amount} size="sm" />
+                        {countdown && (
+                          <span className="inline-flex items-center gap-1 font-mono-tabular text-xs font-semibold text-amber-800">
+                            <Clock className="h-3.5 w-3.5" />
+                            {countdown.expired ? "Đã đến hạn" : countdown.label}
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        asChild
+                        variant="accent"
+                        size="sm"
+                        className="w-full"
+                      >
+                        <Link href={action.href}>
+                          {action.ctaLabel}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Grid: Recent Deals + Right Rail (Invite Entry & Notifications) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Recent Deals Table */}
+        <Card className="lg:col-span-8">
+          <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-4">
+            <div>
+              <CardTitle className="text-base">
+                Giao dịch gần đây (8 mới nhất)
+              </CardTitle>
+              <CardDescription>
+                Cập nhật trực tiếp từ sổ cái giao dịch Soroban
+              </CardDescription>
+            </div>
+            <Button asChild variant="outline" size="sm">
+              <Link href={VPAY_ROUTES.APP_TRANSACTIONS()}>
+                Xem tất cả
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="p-0">
+            {deals.length === 0 ? (
+              <div className="p-6">
+                <StateDisplay
+                  variant="empty"
+                  compact
+                  title="Bạn chưa có giao dịch ký quỹ nào"
+                  description="Tạo giao dịch bán hàng mới hoặc dán liên kết mời từ người bán để bắt đầu ký quỹ XLM trên Stellar Testnet."
+                  actionLabel="Tạo giao dịch mới"
+                  actionHref={VPAY_ROUTES.APP_TX_NEW}
+                />
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Giao dịch</TableHead>
+                    <TableHead>Vai trò</TableHead>
+                    <TableHead>Trạng thái</TableHead>
+                    <TableHead className="text-right">Giá trị</TableHead>
+                    <TableHead className="text-right">Thao tác</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {deals.map((deal) => {
+                    const role = getDealRoleForAddress(deal, user?.address);
+                    const action = needsUserAction(deal, user?.address);
+                    return (
+                      <TableRow key={deal.id}>
+                        <TableCell>
+                          <Link
+                            href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
+                            className="block space-y-0.5 hover:underline"
+                          >
+                            <div className="font-semibold text-vpay-ink">
+                              {deal.terms.title}
+                            </div>
+                            <div className="font-mono-tabular text-[11px] text-vpay-muted">
+                              {truncateMiddle(deal.id, 7, 5)} •{" "}
+                              {formatUnixTimestampVi(deal.created)}
+                            </div>
+                          </Link>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={role === "SELLER" ? "secondary" : "info"}
+                            className="gap-1 text-[11px]"
+                          >
+                            {role === "SELLER" ? (
+                              <ArrowUpRight className="h-3 w-3" />
+                            ) : (
+                              <ArrowDownLeft className="h-3 w-3" />
+                            )}
+                            {role === "SELLER"
+                              ? "Bạn bán"
+                              : role === "BUYER"
+                                ? "Bạn mua"
+                                : "Liên quan"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge status={deal.phase} />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <XlmAmount
+                            amount={deal.terms.amount}
+                            size="sm"
+                            className="items-end"
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            asChild
+                            size="sm"
+                            variant={action.urgent ? "accent" : "outline"}
+                          >
+                            <Link href={action.href}>{action.ctaLabel}</Link>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Right Rail: Join Invite + Notifications */}
+        <div className="space-y-6 lg:col-span-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Ticket className="h-4 w-4 text-vpay-emerald" />
+                Tham gia bằng mã mời
+              </CardTitle>
+              <CardDescription>
+                Dán mã mời 64 ký tự hoặc liên kết `/join/...` do người bán gửi
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleJoinInvite} className="space-y-3">
+                <Input
+                  value={inviteInput}
+                  onChange={(e) => {
+                    setInviteInput(e.target.value);
+                    setInviteError("");
+                  }}
+                  placeholder="Dán mã mời hoặc URL /join/..."
+                  className="font-mono-tabular text-xs"
+                  required
+                />
+                {inviteError && (
+                  <Alert variant="destructive" className="py-2">
+                    <AlertTitle className="text-xs">Lỗi mã mời</AlertTitle>
+                    <AlertDescription className="text-xs">
+                      {inviteError}
+                    </AlertDescription>
+                  </Alert>
+                )}
+                <Button type="submit" variant="default" className="w-full">
+                  Xem thỏa thuận giao dịch
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Bell className="h-4 w-4 text-vpay-ink" />
+                Thông báo gần đây
+              </CardTitle>
+              <Link
+                href={VPAY_ROUTES.APP_NOTIFICATIONS}
+                className="text-xs font-semibold text-vpay-emerald hover:underline"
+              >
+                Tất cả →
+              </Link>
+            </CardHeader>
+            <CardContent className="space-y-3 pt-4">
+              {notifications.length === 0 ? (
+                <p className="text-xs text-vpay-muted">
+                  Chưa có thông báo hoạt động mới.
+                </p>
+              ) : (
+                notifications.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-lg border border-border bg-surface-low/60 p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-vpay-ink">
+                        {getLiveLabel(item.kind)}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-vpay-muted">
+                        {formatUnixTimestampVi(item.at)}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-vpay-muted">
+                      {formatActivitySummary(item)}
+                    </p>
+                    <div className="mt-2 flex items-center justify-between text-[11px]">
+                      <span className="font-mono-tabular text-vpay-muted">
+                        Bởi {shortenAddress(item.actor)}
+                      </span>
+                      {item.deal && (
+                        <Link
+                          href={VPAY_ROUTES.APP_TX_DETAIL(item.deal)}
+                          className="font-semibold text-vpay-emerald hover:underline"
+                        >
+                          Mở giao dịch →
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
