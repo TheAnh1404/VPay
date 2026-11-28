@@ -1,0 +1,646 @@
+import {
+  formatDurationVi,
+  parseXlmToStroops,
+  STROOPS_PER_XLM,
+  truncateMiddle,
+} from "@/lib/formatters";
+import { api, stellarService } from "@/services/stellar.service";
+import type {
+  AdminDashboardOverview,
+  AdminPolicyUpdateInput,
+  AdminUserPermissionInput,
+  ArbitrationCase,
+  ArbitrationVerdict,
+  CreateEscrowInput,
+  CreateLiveDealInput,
+  DashboardStats,
+  DealListFilter,
+  DeclareShipmentResult,
+  DisputeCase,
+  DisputeReason,
+  DisputeStatus,
+  EscrowPhase,
+  EscrowStatus,
+  EscrowTransaction,
+  HealthInfo,
+  LiveActivity,
+  LiveAdminUser,
+  LiveAlert,
+  LiveDealSummary,
+  LiveInvitePreview,
+  LiveInviteTerms,
+  LiveOpsDeal,
+  LiveOrder,
+  LivePolicy,
+  LivePortfolio,
+  LiveReceipt,
+  LiveUser,
+  LiveWalletOverview,
+  PostNoteInput,
+  PrepareActionCommand,
+  PreparedIntent,
+  SubmitTxResult,
+  UpdateLiveTermsInput,
+  VPayParticipant,
+} from "@/types/vpay";
+
+function enc(value: string): string {
+  return encodeURIComponent(value);
+}
+
+function stroopsToNumericXlm(stroopsValue: string): number {
+  try {
+    return Number(BigInt(stroopsValue || "0")) / Number(STROOPS_PER_XLM);
+  } catch {
+    return 0;
+  }
+}
+
+function mapPhaseToLegacyStatus(phase: string): EscrowStatus {
+  switch (phase as EscrowPhase) {
+    case "AwaitingBuyer":
+      return "PENDING_BUYER_JOIN";
+    case "Reserved":
+    case "Processing":
+      return "AWAITING_PAYMENT";
+    case "Funded":
+    case "CancelPending":
+      return "ESCROW_LOCKED";
+    case "Shipped":
+      return "SHIPPING";
+    case "Inspecting":
+      return "INSPECTION_72H";
+    case "Disputed":
+    case "ReturnRequired":
+    case "ReturnInspect":
+      return "DISPUTED";
+    case "ReturnDisputed":
+      return "ARBITRATION_REVIEW";
+    case "Released":
+    case "Split":
+      return "COMPLETED";
+    case "Refunded":
+      return "REFUNDED";
+    case "Cancelled":
+      return "CANCELLED";
+    default:
+      return "PENDING_BUYER_JOIN";
+  }
+}
+
+function mapLegacyStatusToPhase(status?: EscrowStatus): string | undefined {
+  if (!status) return undefined;
+  switch (status) {
+    case "DRAFT":
+    case "PENDING_BUYER_JOIN":
+      return "AwaitingBuyer";
+    case "AWAITING_PAYMENT":
+      return "Reserved";
+    case "ESCROW_LOCKED":
+      return "Funded";
+    case "SHIPPING":
+      return "Shipped";
+    case "INSPECTION_72H":
+      return "Inspecting";
+    case "DISPUTED":
+      return "Disputed";
+    case "ARBITRATION_REVIEW":
+      return "ReturnDisputed";
+    case "COMPLETED":
+      return "Released";
+    case "REFUNDED":
+      return "Refunded";
+    case "CANCELLED":
+      return "Cancelled";
+    default:
+      return undefined;
+  }
+}
+
+function participantFromAddress(
+  address: string,
+  roleLabel: string
+): VPayParticipant {
+  const shortAddr = truncateMiddle(address, 5, 4);
+  return {
+    id: address,
+    name: `${roleLabel} (${shortAddr})`,
+    phoneMasked: shortAddr,
+    avatarInitials: address.slice(0, 2).toUpperCase(),
+    verifiedKyc: true,
+    rating: 5,
+    completedDeals: 0,
+    stellarAddress: address,
+  };
+}
+
+function mapOrderOrSummaryToLegacyTx(
+  src: LiveDealSummary | LiveOrder
+): EscrowTransaction {
+  const order = "financial" in src ? src : undefined;
+  const amountXlm = stroopsToNumericXlm(src.terms.amount);
+  const contractId = src.contract || stellarService.getContractAddress();
+  const outbound = order?.shipments.find((s) => s.leg === "outbound");
+
+  return {
+    id: src.id,
+    code: src.id,
+    inviteToken: src.hash,
+    title: src.terms.title,
+    category: "Ký quỹ Stellar Testnet",
+    description: src.terms.description || src.terms.commitments || "",
+    conditionNotes: src.terms.condition || src.terms.returnTerms || "",
+    amountVnd: amountXlm,
+    escrowFeeVnd: 0,
+    feePayer: "BUYER",
+    paymentMethod: "STELLAR_XLM",
+    status: mapPhaseToLegacyStatus(src.phase),
+    inspectionHours: Math.max(1, Math.round(src.terms.inspection / 3600)),
+    seller: participantFromAddress(src.seller, "Người bán"),
+    buyer: src.buyer
+      ? participantFromAddress(src.buyer, "Người mua")
+      : undefined,
+    shipment: outbound
+      ? {
+          carrier: "VPay Simulated Carrier",
+          trackingCode: outbound.tracking,
+          shippedAt: outbound.last_at
+            ? new Date(outbound.last_at * 1000).toISOString()
+            : undefined,
+          originCity: "Stellar Testnet",
+          destinationCity: "Người nhận",
+          trackingCheckpoints: [
+            {
+              title: `${outbound.tracking} (${outbound.status})`,
+              location: "VPay Logistics",
+              timestamp: outbound.last_at
+                ? new Date(outbound.last_at * 1000).toISOString()
+                : new Date(src.created * 1000).toISOString(),
+              completed: outbound.status === "Delivered",
+            },
+          ],
+        }
+      : undefined,
+    inspection:
+      src.phase === "Inspecting"
+        ? {
+            startedAt: new Date(src.created * 1000).toISOString(),
+            expiresAt: new Date(src.deadline * 1000).toISOString(),
+            durationHours: Math.max(1, Math.round(src.terms.inspection / 3600)),
+            checklist: [
+              {
+                id: "chk-terms",
+                label: src.terms.commitments || "Đúng cam kết điều khoản",
+                checked: false,
+              },
+            ],
+          }
+        : undefined,
+    stellarContractId: contractId,
+    stellarRefs: (order?.receipts ?? []).map((r) => ({
+      hash: r.hash,
+      contractId,
+      network: "TESTNET",
+      method:
+        r.action === "fund"
+          ? "fund_escrow"
+          : r.action === "dispute"
+            ? "open_dispute"
+            : r.action === "decide"
+              ? "resolve_dispute"
+              : "confirm_delivery",
+      timestamp: new Date(r.created * 1000).toISOString(),
+      explorerUrl: stellarService.getExplorerTxUrl(r.hash),
+    })),
+    timeline: (order?.history ?? []).map((h) => ({
+      id: String(h.id),
+      title: h.kind,
+      description: h.body,
+      timestamp: new Date(h.at * 1000).toISOString(),
+      actor:
+        h.actor === src.buyer
+          ? "BUYER"
+          : h.actor === src.seller
+            ? "SELLER"
+            : h.actor === src.assigned
+              ? "ARBITRATOR"
+              : "SYSTEM",
+      status: "completed",
+    })),
+    disputeId: ["Disputed", "ReturnRequired", "ReturnInspect", "ReturnDisputed"].includes(
+      src.phase
+    )
+      ? src.id
+      : undefined,
+    createdAt: new Date(src.created * 1000).toISOString(),
+    updatedAt: new Date((src.checked || src.created) * 1000).toISOString(),
+  };
+}
+
+function mapOrderToLegacyDispute(order: LiveOrder): DisputeCase {
+  const status: DisputeStatus =
+    order.phase === "Refunded"
+      ? "RESOLVED_BUYER_REFUND"
+      : order.phase === "Released"
+        ? "RESOLVED_SELLER_RELEASE"
+        : order.phase === "Split"
+          ? "RESOLVED_SPLIT"
+          : order.assigned
+            ? "UNDER_ARBITRATION"
+            : "OPEN";
+
+  return {
+    id: order.id,
+    code: order.id,
+    transactionId: order.id,
+    transactionCode: order.id,
+    transactionTitle: order.terms.title,
+    amountVnd: stroopsToNumericXlm(order.terms.amount),
+    reason: "OTHER",
+    reasonLabel: `Tranh chấp (${order.phase})`,
+    status,
+    openedBy: "BUYER",
+    summary: order.terms.description || order.terms.commitments,
+    requestedAction: order.terms.returnTerms || formatDurationVi(order.terms.return_window),
+    requestedRefundVnd: stroopsToNumericXlm(order.terms.amount),
+    evidence: order.evidence.map((e) => ({
+      id: e.id,
+      submittedBy: e.actor === order.seller ? "SELLER" : "BUYER",
+      submitterName: truncateMiddle(e.actor, 5, 4),
+      type: "IMAGE",
+      title: e.name,
+      description: `SHA-256: ${e.hash}`,
+      fileUrl: stellarService.getEvidenceDownloadUrl(order.id, e.id),
+      fileSizeLabel: "Đã lưu",
+      sha256Hash: e.hash,
+      uploadedAt: new Date(e.at * 1000).toISOString(),
+      verifiedOnChain: true,
+    })),
+    messages: order.history
+      .filter((h) => h.kind === "Response" || h.kind === "EvidenceRequest")
+      .map((h) => ({
+        id: String(h.id),
+        senderRole:
+          h.actor === order.buyer
+            ? "BUYER"
+            : h.actor === order.seller
+              ? "SELLER"
+              : "ARBITRATOR",
+        senderName: truncateMiddle(h.actor, 5, 4),
+        content: h.body,
+        timestamp: new Date(h.at * 1000).toISOString(),
+      })),
+    responseDeadlineAt: new Date(order.deadline * 1000).toISOString(),
+    createdAt: new Date(order.created * 1000).toISOString(),
+    updatedAt: new Date((order.checked || order.created) * 1000).toISOString(),
+  };
+}
+
+function mapOrderToLegacyArbitration(order: LiveOrder): ArbitrationCase {
+  const tx = mapOrderOrSummaryToLegacyTx(order);
+  const dispute = mapOrderToLegacyDispute(order);
+  const remainingSec = Math.max(0, order.deadline - Math.floor(Date.now() / 1000));
+
+  return {
+    id: order.id,
+    caseNumber: order.id,
+    disputeId: order.id,
+    transactionId: order.id,
+    transactionCode: order.id,
+    title: order.terms.title,
+    category: "Stellar Soroban Escrow",
+    amountVnd: stroopsToNumericXlm(order.terms.amount),
+    priority: remainingSec < 14400 ? "HIGH" : "MEDIUM",
+    slaRemainingHours: Math.ceil(remainingSec / 3600),
+    assignedArbitrator: {
+      id: order.assigned ?? "",
+      name: order.assigned ? truncateMiddle(order.assigned, 6, 4) : "Chưa phân công",
+      badgeCode: "RESOLVER",
+      stellarAddress: order.assigned ?? "",
+    },
+    dispute,
+    transaction: tx,
+  };
+}
+
+/**
+ * Live VPay Escrow Client over `/api/v1/*` and Varial Soroban signing.
+ */
+export const escrowService = {
+  /* -------------------------------------------------------------------------
+   * Public & Policy Endpoints
+   * ----------------------------------------------------------------------- */
+  health: () => api<HealthInfo>("health"),
+
+  getPolicy: () => api<LivePolicy>("policy"),
+
+  getInvitePreview: (token: string) =>
+    api<LiveInvitePreview>(`invites/${enc(token)}`),
+
+  getInviteTerms: (token: string) =>
+    api<LiveInviteTerms>(`invites/${enc(token)}/terms`),
+
+  acceptInvite: (token: string, body: { version: number; hash: string }) =>
+    api<LiveDealSummary>(`invites/${enc(token)}/accept`, body),
+
+  /* -------------------------------------------------------------------------
+   * Identity, Portfolio, Wallet & Notifications
+   * ----------------------------------------------------------------------- */
+  getMe: () => api<LiveUser>("me"),
+
+  updateMe: (name: string) => api<LiveUser>("me", { name }),
+
+  logout: () => api<{ ok: boolean }>("auth/logout", {}),
+
+  logoutAll: () => api<{ ok: boolean }>("auth/logout-all", {}),
+
+  getDashboard: () => api<LivePortfolio>("dashboard"),
+
+  getWallet: () => api<LiveWalletOverview>("wallet"),
+
+  getWalletHistory: () => api<LiveReceipt[]>("wallet/history"),
+
+  getNotifications: () => api<LiveActivity[]>("notifications"),
+
+  /* -------------------------------------------------------------------------
+   * Deal Lifecycle & Soroban Signing
+   * ----------------------------------------------------------------------- */
+  listDeals: (filter?: DealListFilter) => {
+    const q = new URLSearchParams();
+    if (filter?.role) q.set("role", filter.role);
+    if (filter?.phase) q.set("phase", filter.phase);
+    if (filter?.id) q.set("id", filter.id);
+    if (filter?.from !== undefined) q.set("from", String(filter.from));
+    if (filter?.to !== undefined) q.set("to", String(filter.to));
+    if (filter?.cases) q.set("cases", "1");
+    if (filter?.limit !== undefined) q.set("limit", String(filter.limit));
+    if (filter?.offset !== undefined) q.set("offset", String(filter.offset));
+    const qs = q.toString();
+    return api<LiveDealSummary[]>(qs ? `transactions?${qs}` : "transactions");
+  },
+
+  createDeal: (input: CreateLiveDealInput) =>
+    api<{ id: string; invitation: string; version: number }>(
+      "transactions",
+      input
+    ),
+
+  getDeal: (id: string) => api<LiveOrder>(`transactions/${enc(id)}`),
+
+  updateDealTerms: (id: string, input: UpdateLiveTermsInput) =>
+    api<{ id: string; phase: EscrowPhase }>(
+      `transactions/${enc(id)}/terms`,
+      input
+    ),
+
+  rotateInvite: (id: string) =>
+    api<{ invitation: string }>(`transactions/${enc(id)}/invite`, {}),
+
+  leaveDeal: (id: string) =>
+    api<{ id: string; phase: EscrowPhase }>(`transactions/${enc(id)}/leave`, {}),
+
+  cancelDeal: (id: string) =>
+    api<{ id: string; phase: EscrowPhase }>(
+      `transactions/${enc(id)}/cancel`,
+      {}
+    ),
+
+  prepareAction: (id: string, command: PrepareActionCommand) =>
+    api<PreparedIntent>(`transactions/${enc(id)}/prepare`, command),
+
+  submitSignedTx: (id: string, body: { hash: string; signedXdr: string }) =>
+    api<SubmitTxResult>(`transactions/${enc(id)}/submit`, body),
+
+  invokeAction: (id: string, address: string, command: PrepareActionCommand) =>
+    stellarService.invoke(id, address, command),
+
+  reconcileDeal: (id: string) =>
+    api<LiveOrder>(`transactions/${enc(id)}/reconcile`, {}),
+
+  declareShipment: (
+    id: string,
+    body: { leg: "outbound" | "return"; tracking: string }
+  ) =>
+    api<DeclareShipmentResult>(`transactions/${enc(id)}/shipment`, body),
+
+  uploadEvidence: (
+    id: string,
+    body: { name: string; type: string; base64: string }
+  ) =>
+    api<{ id: string; hash: string }>(`transactions/${enc(id)}/evidence`, body),
+
+  getEvidenceDownloadUrl: (id: string, fileId: string) =>
+    stellarService.getEvidenceDownloadUrl(id, fileId),
+
+  postNote: (id: string, body: PostNoteInput) =>
+    api<{ ok: boolean }>(`transactions/${enc(id)}/notes`, body),
+
+  listCases: () => api<LiveOpsDeal[]>("cases"),
+
+  /* -------------------------------------------------------------------------
+   * Admin Portal APIs
+   * ----------------------------------------------------------------------- */
+  admin: {
+    getDashboard: () => api<AdminDashboardOverview>("admin/dashboard"),
+    listTransactions: () => api<LiveOpsDeal[]>("admin/transactions"),
+    listUsers: () => api<LiveAdminUser[]>("admin/users"),
+    updateUserPermission: (body: AdminUserPermissionInput) =>
+      api<{ ok: boolean }>("admin/users", body),
+    publishPolicy: (body: AdminPolicyUpdateInput) =>
+      api<LivePolicy>("admin/policy", body),
+    listAlerts: () => api<LiveAlert[]>("admin/alerts"),
+    escalateAlert: (body: {
+      deal: string;
+      revision: number;
+      kind: string;
+      reason: string;
+    }) => api<{ ok: boolean }>("admin/alerts", body),
+    getAuditLog: () => api<LiveActivity[]>("admin/audit"),
+  },
+
+  /* -------------------------------------------------------------------------
+   * Legacy Compatibility Wrappers (backed by real /api/v1/* endpoints; zero mock)
+   * Used only by unmigrated Phase 2 feature views until rewired to live DTOs.
+   * ----------------------------------------------------------------------- */
+  async getDashboardStats(): Promise<DashboardStats> {
+    const p = await escrowService.getDashboard();
+    return {
+      totalProtectedVnd: stroopsToNumericXlm(p.buyerLockedStroops),
+      activeEscrowCount: p.active,
+      pendingInspectionCount: 0,
+      openDisputeCount: p.disputes,
+      completedSuccessRate: 100,
+    };
+  },
+
+  async listTransactions(filter?: {
+    status?: EscrowStatus;
+    role?: "BUYER" | "SELLER";
+  }): Promise<EscrowTransaction[]> {
+    const deals = await escrowService.listDeals({
+      role:
+        filter?.role === "BUYER"
+          ? "buying"
+          : filter?.role === "SELLER"
+            ? "selling"
+            : undefined,
+      phase: mapLegacyStatusToPhase(filter?.status),
+    });
+    return deals.map(mapOrderOrSummaryToLegacyTx);
+  },
+
+  async getTransactionById(id: string): Promise<EscrowTransaction | null> {
+    try {
+      const order = await escrowService.getDeal(id);
+      return mapOrderOrSummaryToLegacyTx(order);
+    } catch {
+      return null;
+    }
+  },
+
+  async getTransactionByInviteToken(
+    token: string
+  ): Promise<EscrowTransaction | null> {
+    try {
+      const invite = await escrowService.getInvitePreview(token);
+      return {
+        id: invite.id,
+        code: invite.id,
+        inviteToken: token,
+        title: invite.title,
+        category: "Ký quỹ Stellar Testnet",
+        description: invite.description || invite.commitments,
+        conditionNotes: invite.condition || invite.returnTerms,
+        amountVnd: stroopsToNumericXlm(invite.amount),
+        escrowFeeVnd: 0,
+        feePayer: "BUYER",
+        paymentMethod: "STELLAR_XLM",
+        status: "PENDING_BUYER_JOIN",
+        inspectionHours: Math.max(1, Math.round(invite.inspection / 3600)),
+        seller: {
+          id: invite.sellerName,
+          name: invite.sellerName,
+          phoneMasked: "",
+          avatarInitials: invite.sellerName.slice(0, 2).toUpperCase(),
+          verifiedKyc: true,
+          rating: 5,
+          completedDeals: 0,
+          stellarAddress: "",
+        },
+        stellarContractId: stellarService.getContractAddress(),
+        stellarRefs: [],
+        timeline: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async createTransaction(
+    input: CreateEscrowInput
+  ): Promise<EscrowTransaction> {
+    const res = await escrowService.createDeal({
+      requestId: crypto.randomUUID(),
+      title: input.title,
+      description: input.description,
+      quantity: 1,
+      condition: input.conditionNotes || "Mới / Đúng mô tả",
+      commitments: input.conditionNotes || input.description,
+      returnTerms: "Theo chính sách VPay",
+      amount: parseXlmToStroops(String(input.amountVnd)),
+      inspection: input.inspectionHours * 3600,
+    });
+    const order = await escrowService.getDeal(res.id);
+    const mapped = mapOrderOrSummaryToLegacyTx(order);
+    mapped.inviteToken = res.invitation;
+    return mapped;
+  },
+
+  async confirmBuyerRelease(txId: string): Promise<EscrowTransaction | null> {
+    const me = await escrowService.getMe();
+    await escrowService.invokeAction(txId, me.address, {
+      action: "release",
+      confirm: true,
+    });
+    return escrowService.getTransactionById(txId);
+  },
+
+  async openDispute(params: {
+    txId: string;
+    reason: DisputeReason;
+    reasonLabel: string;
+    summary: string;
+    requestedAction: string;
+    requestedRefundVnd: number;
+  }): Promise<DisputeCase> {
+    const me = await escrowService.getMe();
+    await escrowService.invokeAction(params.txId, me.address, {
+      action: "dispute",
+      reason: `${params.reasonLabel}: ${params.summary}`.slice(0, 400),
+      request: params.requestedAction,
+    });
+    const order = await escrowService.getDeal(params.txId);
+    return mapOrderToLegacyDispute(order);
+  },
+
+  async getDisputeById(id: string): Promise<DisputeCase | null> {
+    try {
+      const order = await escrowService.getDeal(id);
+      return mapOrderToLegacyDispute(order);
+    } catch {
+      return null;
+    }
+  },
+
+  async listArbitrationQueue(): Promise<ArbitrationCase[]> {
+    const cases = await escrowService.listCases();
+    const orders = await Promise.all(
+      cases.map((c) => escrowService.getDeal(c.id).catch(() => null))
+    );
+    return orders
+      .filter((o): o is LiveOrder => o !== null)
+      .map(mapOrderToLegacyArbitration);
+  },
+
+  async getArbitrationCaseById(id: string): Promise<ArbitrationCase | null> {
+    try {
+      const order = await escrowService.getDeal(id);
+      return mapOrderToLegacyArbitration(order);
+    } catch {
+      return null;
+    }
+  },
+
+  async submitArbitrationVerdict(params: {
+    caseId: string;
+    decision: ArbitrationVerdict;
+    buyerSharePercent: number;
+    sellerSharePercent: number;
+    rationale: string;
+  }): Promise<ArbitrationCase | null> {
+    const [me, order] = await Promise.all([
+      escrowService.getMe(),
+      escrowService.getDeal(params.caseId),
+    ]);
+    const totalStroops = BigInt(order.terms.amount);
+    const buyerShare =
+      params.decision === "REFUND_BUYER"
+        ? totalStroops
+        : params.decision === "RELEASE_SELLER"
+          ? 0n
+          : (totalStroops * BigInt(Math.round(params.buyerSharePercent))) /
+            100n;
+
+    await escrowService.invokeAction(params.caseId, me.address, {
+      action: "decide",
+      revision: order.revision,
+      rationale: params.rationale,
+      buyerShare: String(buyerShare),
+      needsReturn: false,
+    });
+    const updated = await escrowService.getDeal(params.caseId);
+    return mapOrderToLegacyArbitration(updated);
+  },
+};

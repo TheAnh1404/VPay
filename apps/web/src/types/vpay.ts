@@ -1,0 +1,937 @@
+export type UserRole = "BUYER" | "SELLER" | "ARBITRATOR";
+export type PortalRole = UserRole | "ADMIN";
+
+/**
+ * Canonical 15-phase lifecycle from the live VPay backend & Soroban contract.
+ */
+export type EscrowPhase =
+  | "AwaitingBuyer"
+  | "Reserved"
+  | "Processing"
+  | "CancelPending"
+  | "Funded"
+  | "Shipped"
+  | "Inspecting"
+  | "Disputed"
+  | "ReturnRequired"
+  | "ReturnInspect"
+  | "ReturnDisputed"
+  | "Released"
+  | "Refunded"
+  | "Split"
+  | "Cancelled";
+
+export type IntentStatus =
+  | "Prepared"
+  | "Submitted"
+  | "Confirmed"
+  | "Failed"
+  | "Expired"
+  | "RecoveryRequired";
+
+export type ShipmentLeg = "outbound" | "return";
+
+export type ShipmentLegStatus =
+  | "Declared"
+  | "Accepted"
+  | "InTransit"
+  | "Delivered"
+  | "Failed"
+  | "Lost"
+  | "Conflict"
+  | "NoHandover";
+
+export type NoteKind =
+  | "Response"
+  | "InternalNote"
+  | "EvidenceRequest"
+  | "DraftDecision"
+  | "AcceptAssignment"
+  | "DeclineAssignment";
+
+export type AlertState = "Open" | "Escalated" | "Closed";
+
+export type SorobanAction =
+  | "fund"
+  | "request_cancel"
+  | "release"
+  | "dispute"
+  | "assign"
+  | "decide";
+
+export type StellarNetwork = "TESTNET" | "PUBLIC";
+
+/* ---------------------------------------------------------------------------
+ * Live Backend & Soroban API DTOs (apps/api/lib/*)
+ * ------------------------------------------------------------------------- */
+
+export interface HealthInfo {
+  service: string;
+  network: StellarNetwork;
+  logistics: string;
+  storage: number;
+}
+
+export interface LiveUser {
+  address: string;
+  name: string;
+  admin: boolean;
+  resolver: number;
+  disabled: number;
+  network?: StellarNetwork;
+}
+
+export interface LiveTerms {
+  title: string;
+  amount: string; // Stroops as decimal string
+  inspection: number; // Seconds
+  quantity: number;
+  commitments: string;
+  returnTerms: string;
+  description?: string;
+  condition?: string;
+  ship_window: number; // Seconds
+  return_window: number; // Seconds
+}
+
+export interface LiveDealSummary {
+  id: string;
+  phase: EscrowPhase | string;
+  revision: number;
+  version: number;
+  hash: string;
+  terms: LiveTerms;
+  buyer: string | null;
+  seller: string;
+  assigned: string | null;
+  deadline: number; // Unix seconds
+  reserved_until: number; // Unix seconds
+  created: number; // Unix seconds
+  checked: number; // Unix seconds
+  contract: string | null;
+}
+
+export interface LiveReceipt {
+  hash: string;
+  action: SorobanAction | string;
+  status: IntentStatus | string;
+  created: number; // Unix seconds
+  deal?: string;
+}
+
+export interface LiveLedgerReceipt {
+  revision: number;
+  phase: EscrowPhase | string;
+  hash: string;
+  ledger: number;
+  at: number; // Unix seconds
+}
+
+export interface LiveActivity {
+  id: number;
+  deal: string | null;
+  actor: string;
+  kind: string;
+  at: number; // Unix seconds
+  body: string; // JSON string payload
+  scope: "parties" | "staff" | string;
+}
+
+export interface LiveShipment {
+  leg: ShipmentLeg | string;
+  tracking: string;
+  status: ShipmentLegStatus | string;
+  last_at: number; // Unix seconds
+}
+
+export interface LiveEvidence {
+  id: string;
+  name: string;
+  hash: string; // SHA-256 hex
+  actor: string;
+  at: number; // Unix seconds
+}
+
+export interface LiveOrder extends LiveDealSummary {
+  financial: {
+    lockedStroops: string;
+    paidBuyerStroops: string;
+    paidSellerStroops: string;
+    expectedSellerStroops: string;
+    payment: string;
+  };
+  receipts: LiveReceipt[];
+  ledgerReceipts: LiveLedgerReceipt[];
+  shipments: LiveShipment[];
+  evidence: LiveEvidence[];
+  history: LiveActivity[];
+  termsHistory: Array<{ version: number; hash: string; body: string }>;
+  acceptances: Array<{ version: number; buyer: string; accepted: number }>;
+}
+
+export interface LiveInvitePreview extends LiveTerms {
+  id: string;
+  sellerName: string;
+  asset: string;
+  network: StellarNetwork;
+  fee: string;
+  version: number;
+  hash: string;
+}
+
+export interface LiveInviteTerms extends LiveInvitePreview {
+  ownOffer?: boolean;
+}
+
+export interface LivePortfolio {
+  buyerLockedStroops: string;
+  sellerExpectedStroops: string;
+  active: number;
+  disputes: number;
+  buying: number;
+  selling: number;
+}
+
+export interface LiveWalletOverview {
+  network: StellarNetwork;
+  asset: string;
+  walletBalanceXlm: string;
+  buyerLockedStroops: string;
+  sellerExpectedStroops: string;
+}
+
+export interface LivePolicy {
+  network?: StellarNetwork;
+  asset?: string;
+  fee?: string;
+  demo?: boolean;
+  version: number;
+  inspection: number;
+  ship_window: number;
+  return_window: number;
+  reserve: number;
+  invite: number;
+  review: number;
+}
+
+export type LiveOpsDeal = Pick<
+  LiveDealSummary,
+  "id" | "phase" | "revision" | "deadline" | "assigned" | "checked"
+>;
+
+export interface LiveAlert {
+  deal: string;
+  revision: number;
+  kind: string;
+  state: AlertState | string;
+  owner: string;
+  due: number;
+}
+
+export interface LiveAdminUser {
+  address: string;
+  name: string;
+  resolver: number;
+  disabled: number;
+}
+
+export interface AdminDashboardOverview {
+  network: StellarNetwork;
+  logistics: string;
+  totals: Array<{ phase: string; n: number }>;
+  alerts: number;
+}
+
+export interface CreateLiveDealInput {
+  requestId: string;
+  title: string;
+  description: string;
+  quantity: number;
+  condition: string;
+  commitments: string;
+  returnTerms: string;
+  amount: string; // Stroops string
+  inspection?: number;
+  ship_window?: number;
+}
+
+export interface UpdateLiveTermsInput {
+  version: number;
+  title: string;
+  description: string;
+  quantity: number;
+  condition: string;
+  commitments: string;
+  returnTerms: string;
+  amount: string; // Stroops string
+  inspection?: number;
+  ship_window?: number;
+}
+
+export interface DealListFilter {
+  role?: "buying" | "selling" | "";
+  phase?: EscrowPhase | string;
+  from?: number;
+  to?: number;
+  id?: string;
+  cases?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export type PrepareActionCommand =
+  | { action: "fund"; version: number; hash: string }
+  | { action: "request_cancel" }
+  | { action: "release"; confirm: true }
+  | { action: "dispute"; reason: string; request: string }
+  | { action: "assign"; resolver: string }
+  | {
+      action: "decide";
+      revision: number;
+      rationale: string;
+      buyerShare: string;
+      needsReturn: boolean;
+    };
+
+export interface PreparedIntent {
+  hash: string;
+  xdr?: string;
+  status: IntentStatus | string;
+  expires?: number;
+}
+
+export interface SubmitTxResult {
+  hash: string;
+  status: IntentStatus | string;
+}
+
+export interface DeclareShipmentResult {
+  leg: ShipmentLeg;
+  tracking: string;
+  binding: string;
+  provider: string;
+}
+
+export interface PostNoteInput {
+  kind: NoteKind;
+  content: string;
+  target?: "buyer" | "seller";
+  due?: number;
+}
+
+export interface AdminUserPermissionInput {
+  address: string;
+  permission: "account" | "resolver";
+  enabled: boolean;
+  reason: string;
+}
+
+export interface AdminPolicyUpdateInput {
+  inspection?: number;
+  ship_window?: number;
+  return_window?: number;
+  reserve?: number;
+  invite?: number;
+  review?: number;
+}
+
+/* ---------------------------------------------------------------------------
+ * Legacy & Shared UI Types (kept for incremental migration of feature views)
+ * ------------------------------------------------------------------------- */
+
+export type EscrowStatus =
+  | "DRAFT"
+  | "PENDING_BUYER_JOIN"
+  | "AWAITING_PAYMENT"
+  | "ESCROW_LOCKED"
+  | "SHIPPING"
+  | "INSPECTION_72H"
+  | "DISPUTED"
+  | "ARBITRATION_REVIEW"
+  | "COMPLETED"
+  | "REFUNDED"
+  | "CANCELLED";
+
+export type PaymentMethod = "VIETQR_VND" | "STELLAR_USDC" | "STELLAR_XLM";
+
+export type DisputeReason =
+  | "ITEM_NOT_RECEIVED"
+  | "NOT_AS_DESCRIBED"
+  | "DAMAGED_IN_TRANSIT"
+  | "COUNTERFEIT"
+  | "MISSING_ACCESSORIES"
+  | "OTHER";
+
+export type DisputeStatus =
+  | "OPEN"
+  | "EVIDENCE_COLLECTION"
+  | "UNDER_ARBITRATION"
+  | "RESOLVED_BUYER_REFUND"
+  | "RESOLVED_SELLER_RELEASE"
+  | "RESOLVED_SPLIT"
+  | "CLOSED";
+
+export type ArbitrationVerdict =
+  | "REFUND_BUYER"
+  | "RELEASE_SELLER"
+  | "SPLIT_FUNDS";
+
+export type EvidenceType =
+  | "IMAGE"
+  | "VIDEO"
+  | "UNBOXING_VIDEO"
+  | "INVOICE"
+  | "SHIPPING_RECEIPT"
+  | "CHAT_LOG";
+
+export interface VPayParticipant {
+  id: string;
+  name: string;
+  phoneMasked: string;
+  email?: string;
+  avatarInitials: string;
+  verifiedKyc: boolean;
+  rating: number;
+  completedDeals: number;
+  stellarAddress: string;
+}
+
+export interface StellarTxRef {
+  hash: string;
+  contractId: string;
+  network: StellarNetwork;
+  ledger?: number;
+  method:
+    | "create_escrow"
+    | "fund_escrow"
+    | "mark_shipped"
+    | "confirm_delivery"
+    | "open_dispute"
+    | "resolve_dispute";
+  timestamp: string;
+  explorerUrl: string;
+}
+
+export interface StellarWalletState {
+  connected: boolean;
+  provider: "FREIGHTER" | "ALBEDO" | "PASSKEY_SMART_WALLET" | null;
+  address: string | null;
+  network: StellarNetwork;
+  xlmBalance: number | null;
+  usdcBalance: number | null;
+}
+
+export interface BankAccountInfo {
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+}
+
+export interface VietQrPaymentInfo {
+  qrCodeContent: string;
+  qrImagePlaceholder: string;
+  bank: BankAccountInfo;
+  transferContent: string;
+  amountVnd: number;
+  escrowFeeVnd: number;
+  totalPayableVnd: number;
+  usdcEquivalent: number;
+  exchangeRateVndPerUsdc: number;
+  expiresAt: string;
+}
+
+export interface ShipmentInfo {
+  carrier: string;
+  trackingCode: string;
+  shippedAt?: string;
+  estimatedDeliveryAt?: string;
+  deliveredAt?: string;
+  originCity: string;
+  destinationCity: string;
+  packagingPhotoUrl?: string;
+  trackingCheckpoints: Array<{
+    title: string;
+    location: string;
+    timestamp: string;
+    completed: boolean;
+  }>;
+}
+
+export interface InspectionWindow {
+  startedAt: string;
+  expiresAt: string;
+  durationHours: number;
+  checklist: Array<{
+    id: string;
+    label: string;
+    checked: boolean;
+  }>;
+  buyerNote?: string;
+}
+
+export interface TimelineEvent {
+  id: string;
+  title: string;
+  description: string;
+  timestamp: string;
+  actor: "BUYER" | "SELLER" | "SYSTEM" | "ARBITRATOR" | "STELLAR_CONTRACT";
+  stellarTxHash?: string;
+  status?: "completed" | "active" | "pending" | "danger";
+}
+
+export interface EvidenceItem {
+  id: string;
+  submittedBy: "BUYER" | "SELLER";
+  submitterName: string;
+  type: EvidenceType;
+  title: string;
+  description: string;
+  fileUrl: string;
+  fileSizeLabel: string;
+  sha256Hash: string;
+  uploadedAt: string;
+  verifiedOnChain: boolean;
+}
+
+export interface EscrowTransaction {
+  id: string;
+  code: string;
+  inviteToken: string;
+  title: string;
+  category: string;
+  description: string;
+  conditionNotes: string;
+  amountVnd: number;
+  escrowFeeVnd: number;
+  feePayer: "BUYER" | "SELLER" | "SPLIT";
+  paymentMethod: PaymentMethod;
+  status: EscrowStatus;
+  inspectionHours: number;
+  seller: VPayParticipant;
+  buyer?: VPayParticipant;
+  vietQr?: VietQrPaymentInfo;
+  shipment?: ShipmentInfo;
+  inspection?: InspectionWindow;
+  stellarContractId: string;
+  stellarRefs: StellarTxRef[];
+  timeline: TimelineEvent[];
+  disputeId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DisputeCase {
+  id: string;
+  code: string;
+  transactionId: string;
+  transactionCode: string;
+  transactionTitle: string;
+  amountVnd: number;
+  reason: DisputeReason;
+  reasonLabel: string;
+  status: DisputeStatus;
+  openedBy: "BUYER" | "SELLER";
+  summary: string;
+  requestedAction: string;
+  requestedRefundVnd: number;
+  evidence: EvidenceItem[];
+  messages: Array<{
+    id: string;
+    senderRole: "BUYER" | "SELLER" | "ARBITRATOR" | "SYSTEM";
+    senderName: string;
+    content: string;
+    timestamp: string;
+  }>;
+  responseDeadlineAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArbitrationCase {
+  id: string;
+  caseNumber: string;
+  disputeId: string;
+  transactionId: string;
+  transactionCode: string;
+  title: string;
+  category: string;
+  amountVnd: number;
+  priority: "HIGH" | "MEDIUM" | "LOW";
+  slaRemainingHours: number;
+  assignedArbitrator: {
+    id: string;
+    name: string;
+    badgeCode: string;
+    stellarAddress: string;
+  };
+  dispute: DisputeCase;
+  transaction: EscrowTransaction;
+  aiEvidenceScore?: {
+    buyerConsistency: number;
+    sellerConsistency: number;
+    summaryNote: string;
+  };
+  verdict?: {
+    decision: ArbitrationVerdict;
+    buyerSharePercent: number;
+    sellerSharePercent: number;
+    rationale: string;
+    decidedAt: string;
+    stellarTxHash: string;
+  };
+}
+
+export interface DashboardStats {
+  totalProtectedVnd: number;
+  activeEscrowCount: number;
+  pendingInspectionCount: number;
+  openDisputeCount: number;
+  completedSuccessRate: number;
+}
+
+export interface CreateEscrowInput {
+  title: string;
+  category: string;
+  description: string;
+  conditionNotes: string;
+  amountVnd: number;
+  feePayer: "BUYER" | "SELLER" | "SPLIT";
+  inspectionHours: number;
+  sellerBank: BankAccountInfo;
+  paymentMethod: PaymentMethod;
+  buyerPhoneOrEmail?: string;
+}
+
+export interface HowItWorksStep {
+  step: number;
+  code: string;
+  title: string;
+  actor: string;
+  summary: string;
+  protectionHighlight: string;
+  stellarAction: string;
+}
+
+export interface PricingTier {
+  id: string;
+  name: string;
+  rangeLabel: string;
+  feeRateLabel: string;
+  minFeeVnd: number;
+  description: string;
+  features: string[];
+  recommended?: boolean;
+}
+
+export interface FaqItem {
+  id: string;
+  category: "ESCROW" | "VIETQR" | "INSPECTION" | "DISPUTE" | "STELLAR";
+  categoryLabel: string;
+  question: string;
+  answer: string;
+}
+
+export interface PolicyDocument {
+  id: string;
+  slug: string;
+  title: string;
+  version: string;
+  updatedAt: string;
+  summary: string;
+  sections: Array<{
+    heading: string;
+    body: string;
+  }>;
+}
+
+export interface VPayAccountProfile {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: PortalRole;
+  kycLevel: "LEVEL_1" | "LEVEL_2" | "ARBITRATOR_VERIFIED";
+  kycStatusLabel: string;
+  defaultBank: BankAccountInfo;
+  linkedWallet: StellarWalletState;
+  twoFactorEnabled: boolean;
+  passkeyCount: number;
+  createdAt: string;
+}
+
+export interface SecuritySession {
+  id: string;
+  deviceName: string;
+  location: string;
+  ipMasked: string;
+  lastActiveAt: string;
+  current: boolean;
+}
+
+export type LifecycleNodeStatus =
+  | "completed"
+  | "active"
+  | "pending"
+  | "branch_triggered"
+  | "danger";
+
+export interface EscrowLifecycleStep {
+  stepNumber: number;
+  id: string;
+  title: string;
+  subtitle: string;
+  actorLabel: string;
+  escrowStatuses: Array<EscrowStatus | EscrowPhase>;
+  stellarMethod?: StellarTxRef["method"];
+  slaLabel?: string;
+}
+
+export interface EscrowLifecycleBranch {
+  id: string;
+  code: string;
+  group:
+    | "CANCEL_EXPIRE"
+    | "DISPUTE_NEGOTIATION"
+    | "ARBITRATION_VERDICT"
+    | "RETURN_SECONDARY";
+  groupLabel: string;
+  fromStepNumber: number;
+  title: string;
+  triggerCondition: string;
+  outcome: string;
+  severity: "info" | "warning" | "danger" | "emerald";
+}
+
+export interface ReturnShipmentCase {
+  id: string;
+  disputeId: string;
+  disputeCode: string;
+  transactionId: string;
+  transactionCode: string;
+  transactionTitle: string;
+  amountVnd: number;
+  status:
+    | "AWAITING_BUYER_SHIPMENT"
+    | "IN_TRANSIT_TO_SELLER"
+    | "SELLER_INSPECTING"
+    | "ACCEPTED_REFUNDED"
+    | "SECONDARY_DISPUTE";
+  carrier: string;
+  trackingCode: string;
+  returnAddress: string;
+  shippedAt?: string;
+  deliveredAt?: string;
+  inspectionDeadlineAt: string;
+  buyerPackagingHash?: string;
+  sellerInspectionNotes?: string;
+  checklist: Array<{
+    id: string;
+    label: string;
+    passed: boolean | null;
+  }>;
+}
+
+export interface SecondaryDisputeRecord {
+  id: string;
+  disputeId: string;
+  returnId: string;
+  transactionCode: string;
+  openedBy: "SELLER";
+  reason: string;
+  claimedDamageVnd: number;
+  status: "UNDER_ARBITRATION" | "RESOLVED_COMPENSATION";
+  evidenceCount: number;
+  createdAt: string;
+}
+
+export interface FinanceLedgerItem {
+  id: string;
+  referenceCode: string;
+  transactionId: string;
+  transactionCode: string;
+  transactionTitle: string;
+  type:
+    | "ESCROW_DEPOSIT"
+    | "SELLER_PAYOUT"
+    | "BUYER_REFUND"
+    | "PLATFORM_FEE"
+    | "SPLIT_SETTLEMENT";
+  direction: "INFLOW" | "OUTFLOW" | "LOCKED";
+  amountVnd: number;
+  feeVnd: number;
+  netVnd: number;
+  usdcEquivalent: number;
+  channel: "VIETQR_BANK" | "STELLAR_USDC";
+  bankAccountMasked?: string;
+  status: "COMPLETED" | "LOCKED_IN_ESCROW" | "PROCESSING" | "RECONCILED";
+  stellarTxHash: string;
+  createdAt: string;
+}
+
+export interface EscrowReceiptRecord {
+  id: string;
+  receiptNumber: string;
+  ledgerId: string;
+  transactionId: string;
+  transactionCode: string;
+  transactionTitle: string;
+  payerName: string;
+  payeeName: string;
+  grossAmountVnd: number;
+  feeAmountVnd: number;
+  netAmountVnd: number;
+  usdcEquivalent: number;
+  bankRefCode: string;
+  stellarTxHash: string;
+  stellarContractId: string;
+  issuedAt: string;
+  sha256Seal: string;
+}
+
+export interface VPayNotification {
+  id: string;
+  category: "ESCROW" | "SHIPPING" | "DISPUTE" | "FINANCE" | "SECURITY";
+  title: string;
+  message: string;
+  href: string;
+  read: boolean;
+  priority: "NORMAL" | "HIGH";
+  createdAt: string;
+}
+
+export interface UserSettingsPreferences {
+  notifyEmail: boolean;
+  notifyZaloSms: boolean;
+  notifyPushBrowser: boolean;
+  autoConfirmReminderHours: number;
+  preferredPaymentMethod: PaymentMethod;
+  showUsdcEquivalent: boolean;
+  compactTables: boolean;
+}
+
+export interface ArbitrationHistoryEntry {
+  id: string;
+  caseNumber: string;
+  disputeCode: string;
+  transactionCode: string;
+  title: string;
+  amountVnd: number;
+  decision: ArbitrationVerdict;
+  buyerSharePercent: number;
+  sellerSharePercent: number;
+  arbitratorName: string;
+  multiSigSignatures: string[];
+  stellarTxHash: string;
+  decidedAt: string;
+}
+
+export interface AdminSystemMetrics {
+  gmv30dVnd: number;
+  totalLockedEscrowVnd: number;
+  activeTransactionsCount: number;
+  pendingReconciliationCount: number;
+  activeDisputesCount: number;
+  avgSettlementSeconds: number;
+  stellarRpcLatencyMs: number;
+  vietQrSuccessRate: number;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  name: string;
+  email: string;
+  phoneMasked: string;
+  role: PortalRole;
+  kycStatus: "VERIFIED" | "PENDING" | "RESTRICTED";
+  totalVolumeVnd: number;
+  completedDeals: number;
+  disputeRatePercent: number;
+  joinedAt: string;
+}
+
+export interface AdminReconciliationItem {
+  id: string;
+  bankTxRef: string;
+  transactionCode: string;
+  bankName: string;
+  amountVnd: number;
+  usdcLocked: number;
+  matchedStatus: "MATCHED" | "PENDING_REVIEW" | "MISMATCH";
+  receivedAt: string;
+  stellarTxHash?: string;
+}
+
+export interface AdminShippingMonitorItem {
+  id: string;
+  carrier: string;
+  trackingCode: string;
+  transactionCode: string;
+  routeLabel: string;
+  status: "IN_TRANSIT" | "DELIVERED" | "DELAY_ALERT" | "RETURN_IN_TRANSIT";
+  lastSyncAt: string;
+  webhookHealthy: boolean;
+}
+
+export interface AdminArbitratorMember {
+  id: string;
+  name: string;
+  badgeCode: string;
+  specialty: string;
+  activeCases: number;
+  resolvedCases: number;
+  slaCompliancePercent: number;
+  stellarSignerAddress: string;
+  status: "ONLINE" | "BUSY" | "OFFLINE";
+}
+
+export interface StellarContractTelemetry {
+  network: StellarNetwork;
+  contractId: string;
+  rpcEndpoint: string;
+  latestLedger: number;
+  escrowCountOnChain: number;
+  lockedUsdcReserve: number;
+  relayerBalanceXlm: number;
+  multiSigThreshold: string;
+  recentEvents: Array<{
+    id: string;
+    method: StellarTxRef["method"];
+    ledger: number;
+    txHash: string;
+    status: "SUCCESS" | "PENDING";
+    timestamp: string;
+  }>;
+}
+
+export interface AdminAuditLogEntry {
+  id: string;
+  actor: string;
+  actorRole: PortalRole | "SYSTEM";
+  action: string;
+  target: string;
+  severity: "INFO" | "WARNING" | "CRITICAL";
+  ipAddress: string;
+  timestamp: string;
+}
+
+export interface AdminSystemConfig {
+  defaultInspectionHours: number;
+  platformFeePercent: number;
+  minFeeVnd: number;
+  vietQrExpiryMinutes: number;
+  arbitrationSlaHours: number;
+  autoReleaseOnExpiry: boolean;
+  maintenanceMode: boolean;
+}
+
+export type StateDisplayVariant =
+  | "empty"
+  | "error"
+  | "loading"
+  | "offline"
+  | "expired"
+  | "forbidden"
+  | "not_found"
+  | "403"
+  | "404";
