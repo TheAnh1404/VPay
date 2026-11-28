@@ -1,0 +1,200 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  SendToBack,
+  Truck,
+} from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
+import { StateDisplay } from "@/components/shared/StateDisplay";
+import { StatusBadge } from "@/components/shared/StatusBadge";
+import {
+  getErrorMessage,
+  useLiveOrder,
+} from "@/components/features/returns/dispute-flow-helpers";
+import { formatUnixTimestampVi, getUnixCountdownParts } from "@/lib/formatters";
+import { VPAY_ROUTES } from "@/lib/routes";
+import { escrowService } from "@/services/escrow.service";
+import { useAccount } from "@/components/live/session";
+
+interface ReturnSubmitViewProps {
+  disputeId: string;
+}
+
+export function ReturnSubmitView({ disputeId }: ReturnSubmitViewProps) {
+  const { user } = useAccount();
+  const { order, loading, error, errorStatus, refresh } = useLiveOrder(
+    disputeId,
+    12000
+  );
+
+  const [tracking, setTracking] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submittedTracking, setSubmittedTracking] = useState<string | null>(
+    null
+  );
+
+  if (loading) return <StateDisplay variant="loading" />;
+
+  if (error || !order) {
+    return (
+      <StateDisplay
+        variant={
+          errorStatus === 403
+            ? "forbidden"
+            : errorStatus === 404
+              ? "not_found"
+              : "error"
+        }
+        description={error ?? undefined}
+        onAction={() => void refresh()}
+      />
+    );
+  }
+
+  const isBuyer = order.buyer === user.address;
+  const returnShipment = order.shipments.find((s) => s.leg === "return");
+  const canSubmit =
+    isBuyer && order.phase === "ReturnRequired" && !returnShipment;
+  const countdown = getUnixCountdownParts(order.deadline);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitError(null);
+    const trimmed = tracking.trim();
+    if (trimmed.length < 3) {
+      setSubmitError("Vui lòng nhập mã vận đơn hoàn hợp lệ.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await escrowService.declareShipment(order.id, {
+        leg: "return",
+        tracking: trimmed,
+      });
+      setSubmittedTracking(res.tracking);
+      setTracking("");
+      await refresh();
+    } catch (err) {
+      setSubmitError(
+        getErrorMessage(err, "Không thể khai báo vận đơn hoàn trả.")
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <DisputeSubNav order={order} currentScreenLabel="Gửi vận đơn hoàn" />
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <SendToBack className="h-4 w-4 text-vpay-emerald" />
+            Khai báo vận đơn hoàn trả (Simulated Logistics)
+          </CardTitle>
+          <CardDescription>
+            Hạn gửi hàng hoàn: {formatUnixTimestampVi(order.deadline)} (
+            {countdown.expired ? "Đã đến hạn" : `Còn ${countdown.label}`})
+          </CardDescription>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          {returnShipment ? (
+            <Alert variant="emerald">
+              <Truck className="h-4 w-4" />
+              <AlertTitle>Đã khai báo vận đơn hoàn: {returnShipment.tracking}</AlertTitle>
+              <AlertDescription className="mt-2 space-y-2">
+                <div className="flex items-center gap-2">
+                  <span>Trạng thái hãng vận chuyển mô phỏng:</span>
+                  <StatusBadge status={returnShipment.status} />
+                </div>
+                <p className="text-xs">
+                  Khi hãng mô phỏng gửi webhook Delivered cho chiều{" "}
+                  <code className="font-mono-tabular">return</code>, giao dịch sẽ
+                  tự chuyển sang <code className="font-mono-tabular">ReturnInspect</code>{" "}
+                  để Người bán kiểm tra hàng hoàn.
+                </p>
+              </AlertDescription>
+            </Alert>
+          ) : !canSubmit ? (
+            <Alert>
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle>Chưa thể khai báo vận đơn hoàn</AlertTitle>
+              <AlertDescription className="mt-1 space-y-2">
+                <p>
+                  Chỉ Người mua được khai báo vận đơn chiều{" "}
+                  <code className="font-mono-tabular">return</code> khi hồ sơ đang ở
+                  giai đoạn <code className="font-mono-tabular">ReturnRequired</code>.
+                </p>
+                {order.phase === "ReturnRequired" && countdown.expired && (
+                  <Button variant="destructive" size="sm" asChild>
+                    <Link href={VPAY_ROUTES.APP_DISPUTE_NEW(order.id)}>
+                      Quá hạn trả hàng — Mở khiếu nại ReturnDisputed
+                    </Link>
+                  </Button>
+                )}
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="return-tracking">Mã vận đơn hoàn trả</Label>
+                <Input
+                  id="return-tracking"
+                  value={tracking}
+                  onChange={(e) => setTracking(e.target.value)}
+                  placeholder="Ví dụ: VPAY-RET-20261128"
+                  required
+                />
+              </div>
+
+              {submitError && (
+                <Alert variant="destructive">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertTitle>Khai báo thất bại</AlertTitle>
+                  <AlertDescription>{submitError}</AlertDescription>
+                </Alert>
+              )}
+
+              {submittedTracking && (
+                <Alert variant="emerald">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <AlertTitle>Đã ghi nhận vận đơn: {submittedTracking}</AlertTitle>
+                </Alert>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 text-xs text-vpay-muted">
+                  <Clock className="h-3.5 w-3.5" />
+                  Đính kèm ảnh đóng gói kiện hoàn tại Trung tâm bằng chứng để tự bảo vệ.
+                </div>
+                <Button type="submit" variant="accent" disabled={submitting}>
+                  {submitting ? "Đang khai báo..." : "Xác nhận gửi vận đơn hoàn"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
