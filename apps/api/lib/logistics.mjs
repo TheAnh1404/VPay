@@ -1,0 +1,293 @@
+import { createHmac } from "node:crypto";
+import {
+  digest,
+  equal,
+  insist,
+  integer,
+  now,
+  secret,
+  string,
+} from "./common.mjs";
+import { access, deal } from "./deals.mjs";
+import { alert, all, atomic, log, one, run } from "./db.mjs";
+
+export function label(user, id, b) {
+  const d = deal(id);
+  access(user, d);
+  const leg = string(b.leg, 10),
+    tracking = string(b.tracking, 80).toUpperCase();
+  insist(/^[A-Z0-9-]{5,80}$/.test(tracking), 400, "Mã vận đơn không hợp lệ");
+  const forward = leg === "outbound";
+  insist(forward || leg === "return", 400, "Chiều giao hàng không hợp lệ");
+  insist(
+    user.address === (forward ? d.seller : d.buyer),
+    403,
+    "Cần người gửi kiện",
+  );
+  insist(
+    d.phase === (forward ? "Funded" : "ReturnRequired"),
+    409,
+    "Chưa thể khai báo vận đơn",
+  );
+  return atomic(() => {
+    const old = one("SELECT * FROM shipments WHERE deal=? AND leg=?", id, leg);
+    if (old?.tracking === tracking) return { ...old, provider: "simulated" };
+    insist(
+      !old && !one("SELECT deal FROM shipments WHERE tracking=?", tracking),
+      409,
+      "Mã vận đơn đã liên kết",
+    );
+    const binding = secret();
+    run(
+      "INSERT INTO shipments(deal,leg,tracking,binding,status) VALUES(?,?,?,?,?)",
+      id,
+      leg,
+      tracking,
+      binding,
+      "Declared",
+    );
+    log(id, user.address, "LabelDeclared", {
+      leg,
+      tracking,
+      provider: "simulated",
+    });
+    return { leg, tracking, binding, provider: "simulated" };
+  });
+}
+export function carrier(b, headers) {
+  const key = process.env.VPAY_LOGISTICS_SECRET;
+  insist(key?.length >= 32, 503, "Chưa cấu hình adapter vận chuyển mô phỏng");
+  const timestamp = headers.get("x-vpay-time"),
+    signature = headers.get("x-vpay-signature");
+  insist(
+    timestamp &&
+      /^\d+$/.test(timestamp) &&
+      Math.abs(now() - Number(timestamp)) <= 300,
+    401,
+    "Webhook hết hiệu lực",
+  );
+  // Canonical array is shared with the adapter. No object key-order dependency.
+  const fields = [
+    "eventId",
+    "deal",
+    "leg",
+    "tracking",
+    "binding",
+    "sender",
+    "recipient",
+    "kind",
+    "at",
+  ];
+  const canonical = JSON.stringify(fields.map((k) => b[k] ?? null));
+  const hash = digest(canonical);
+  insist(
+    equal(
+      createHmac("sha256", key)
+        .update(timestamp + "." + canonical)
+        .digest("hex"),
+      signature,
+    ),
+    401,
+    "Chữ ký hãng không hợp lệ",
+  );
+  const repeated = one(
+    "SELECT body_hash,state FROM carrier_events WHERE id=?",
+    string(b.eventId, 100),
+  );
+  if (repeated) {
+    insist(repeated.body_hash === hash, 409, "Trùng mã sự kiện khác nội dung");
+    return { status: repeated.state };
+  }
+  const eventId = string(b.eventId, 100),
+    at = integer(b.at, 1, now()),
+    d = deal(string(b.deal, 64)),
+    leg = string(b.leg, 10);
+  insist(["outbound", "return"].includes(leg), 400, "Sai chiều vận chuyển");
+  const kind = string(b.kind, 30);
+  insist(
+    [
+      "Accepted",
+      "InTransit",
+      "Delivered",
+      "Failed",
+      "Lost",
+      "NoHandover",
+      "Conflict",
+    ].includes(kind),
+    400,
+    "Sự kiện hãng không hợp lệ",
+  );
+  if (kind === "NoHandover")
+    insist(
+      d.phase === "CancelPending" && leg === "outbound",
+      409,
+      "Chưa có yêu cầu hủy cần xác minh",
+    );
+  const sender = leg === "outbound" ? d.seller : d.buyer,
+    recipient = leg === "outbound" ? d.buyer : d.seller;
+  const shipment = one(
+    "SELECT * FROM shipments WHERE deal=? AND leg=?",
+    d.id,
+    leg,
+  );
+  insist(
+    d.revision > 0 &&
+      at >= d.created &&
+      b.sender === sender &&
+      b.recipient === recipient &&
+      (shipment
+        ? b.tracking === shipment.tracking && b.binding === shipment.binding
+        : kind === "NoHandover" &&
+          d.phase === "CancelPending" &&
+          leg === "outbound" &&
+          b.tracking === null &&
+          b.binding === null),
+    409,
+    "Thông tin kiện không khớp giao dịch",
+  );
+  return atomic(() => {
+    const prev = one("SELECT * FROM carrier_events WHERE id=?", eventId);
+    if (prev) {
+      insist(prev.body_hash === hash, 409, "Trùng mã sự kiện khác nội dung");
+      return { status: prev.state };
+    }
+    run(
+      "INSERT INTO carrier_events(id,deal,leg,kind,at,body_hash) VALUES(?,?,?,?,?,?)",
+      eventId,
+      d.id,
+      leg,
+      kind,
+      at,
+      hash,
+    );
+    run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
+    log(d.id, "carrier", "CarrierEvent", {
+      leg,
+      kind,
+      at,
+      provider: "simulated",
+    });
+    return { status: "Queued" };
+  });
+}
+export function nextCarrier(d) {
+  const events = all(
+    "SELECT * FROM carrier_events WHERE deal=? AND state='Queued' ORDER BY at,id",
+    d.id,
+  );
+  for (const event of events) {
+    const ship = one(
+      "SELECT * FROM shipments WHERE deal=? AND leg=?",
+      d.id,
+      event.leg,
+    );
+    const forward = event.leg === "outbound";
+    const mark = (status) =>
+      run("UPDATE carrier_events SET state=? WHERE id=?", status, event.id);
+    const track = () =>
+      run(
+        "UPDATE shipments SET status=?,last_at=? WHERE deal=? AND leg=? AND last_at<=?",
+        event.kind,
+        event.at,
+        d.id,
+        event.leg,
+        event.at,
+      );
+    if (["Conflict", "Lost", "Failed"].includes(event.kind)) {
+      if (event.at >= (ship?.last_at ?? 0)) {
+        track();
+        alert(d, "Carrier" + event.kind);
+        if (
+          event.kind !== "Failed" &&
+          !["Disputed", "ReturnDisputed"].includes(d.phase) &&
+          !(
+            ["Inspecting", "ReturnInspect"].includes(d.phase) &&
+            now() >= d.deadline
+          )
+        )
+          return {
+            action: "incident",
+            data: { event: event.id, digest: event.body_hash },
+          };
+      }
+      mark("Reviewed");
+      continue;
+    }
+    if (event.kind === "NoHandover") {
+      if (d.phase !== "CancelPending" || !forward) {
+        mark("Superseded");
+        continue;
+      }
+      if (
+        one(
+          "SELECT id FROM carrier_events WHERE deal=? AND leg='outbound' AND kind IN ('Accepted','InTransit','Delivered','Lost','Conflict','Failed')",
+          d.id,
+        )
+      ) {
+        alert(d, "ConflictingHandover");
+        mark("Exception");
+        continue;
+      }
+      return { action: "cancel", data: { event: event.id, at: event.at } };
+    }
+    if (event.kind === "Accepted") {
+      if (forward && ["CancelPending", "Funded"].includes(d.phase))
+        return { action: "shipped", data: { at: event.at, event: event.id } };
+      if (!forward && d.phase === "ReturnRequired") {
+        track();
+        mark("Verified");
+        continue;
+      }
+      if (forward && d.revision >= 2) {
+        track();
+        mark("Verified");
+        continue;
+      }
+    }
+    if (
+      event.kind === "InTransit" &&
+      ship &&
+      ["Accepted", "InTransit"].includes(ship.status)
+    ) {
+      track();
+      mark("Verified");
+      continue;
+    }
+    if (event.kind === "Delivered") {
+      if (!ship || !["Accepted", "InTransit"].includes(ship.status)) {
+        if (ship?.status === "Delivered") mark("Superseded");
+        continue;
+      }
+      if (event.at < ship.last_at || event.at < d.chain_since) {
+        mark("Exception");
+        alert(d, "CarrierTimestampConflict");
+        continue;
+      }
+      if (d.phase === (forward ? "Shipped" : "ReturnRequired"))
+        return { action: "delivered", data: { at: event.at, event: event.id } };
+    }
+  }
+}
+export function finishCarrier(id) {
+  for (const row of all(
+    "SELECT i.status,i.payload,e.id,e.kind,e.leg,e.at FROM intents i JOIN carrier_events e ON e.id=json_extract(i.payload,'$.event') WHERE i.deal=? AND e.state='Queued' AND i.status IN ('Confirmed','Failed')",
+    id,
+  )) {
+    const success = row.status === "Confirmed";
+    run(
+      "UPDATE carrier_events SET state=? WHERE id=?",
+      success ? "Verified" : "Exception",
+      row.id,
+    );
+    if (success)
+      run(
+        "UPDATE shipments SET status=?,last_at=? WHERE deal=? AND leg=? AND last_at<=?",
+        row.kind,
+        row.at,
+        id,
+        row.leg,
+        row.at,
+      );
+    else alert(deal(id), "CarrierConfirmationFailed");
+  }
+}
