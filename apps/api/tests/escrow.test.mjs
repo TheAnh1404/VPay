@@ -1,0 +1,606 @@
+import test, { after } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import assert from "node:assert/strict";
+import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import {
+  ApiError,
+  digest,
+  now,
+  secret,
+  verifyMessage,
+} from "../lib/common.mjs";
+import { challenge, login } from "../lib/accounts.mjs";
+import { all, db, one, run } from "../lib/db.mjs";
+import {
+  accept,
+  create,
+  deal,
+  details,
+  edit,
+  file,
+  preview,
+  readFile,
+} from "../lib/deals.mjs";
+import { applyState, prepare, reconcile, submit } from "../lib/payments.mjs";
+import { label, carrier, nextCarrier } from "../lib/logistics.mjs";
+import { handle } from "../lib/http.mjs";
+import { tick } from "../lib/worker.mjs";
+
+const testDir = mkdtempSync(join(tmpdir(), "vpay-test-"));
+process.env.VPAY_DB = join(testDir, "test.sqlite");
+after(() => {
+  db().close();
+  rmSync(testDir, { recursive: true, force: true });
+});
+process.env.VPAY_LOGISTICS_SECRET = secret();
+function identity() {
+  const keys = generateKeyPairSync("ed25519");
+  const raw = Buffer.concat([
+    Buffer.from([48]),
+    keys.publicKey.export({ type: "spki", format: "der" }).subarray(-32),
+  ]);
+  let crc = 0;
+  for (const b of raw) {
+    crc ^= b << 8;
+    for (let j = 0; j < 8; j++)
+      crc = ((crc << 1) ^ (crc & 32768 ? 4129 : 0)) & 65535;
+  }
+  const bits = Array.from(
+    Buffer.concat([raw, Buffer.from([crc & 255, crc >>> 8])]),
+    (b) => b.toString(2).padStart(8, "0"),
+  ).join("");
+  const address = bits
+    .match(/.{5}/g)
+    .map((s) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(s, 2)])
+    .join("");
+  const c = challenge(address);
+  const signature = sign(
+    null,
+    Buffer.from(digest("Stellar Signed Message:\n" + c.message), "hex"),
+    keys.privateKey,
+  ).toString("base64");
+  const session = login({ id: c.id, signature });
+  return {
+    address,
+    token: session.token,
+    authenticated: now(),
+    resolver: 0,
+    disabled: 0,
+    challenge: c,
+    signature,
+  };
+}
+const seller = identity(),
+  buyer = identity(),
+  other = identity(),
+  resolver = identity(),
+  administrator = identity();
+process.env.VPAY_ADMIN_ADDRESS = administrator.address;
+run("UPDATE users SET resolver=1 WHERE address=?", resolver.address);
+resolver.resolver = 1;
+const body = () => ({
+  requestId: secret(),
+  title: "Máy ảnh",
+  description: "Thân máy",
+  condition: "Đã qua sử dụng",
+  commitments: "Đúng serial",
+  returnTerms: "Trả đủ phụ kiện",
+  amount: "9007199254740993",
+  quantity: 1,
+});
+function setup(join = true) {
+  const t = create(seller, body()),
+    p = preview(t.invitation);
+  if (join) accept(buyer, t.invitation, p);
+  return { t, p, d: deal(t.id) };
+}
+function escrow(d, phase = 1, revision = 1) {
+  return {
+    phase,
+    revision,
+    offer: {
+      buyer: d.buyer,
+      seller: d.seller,
+      amount: BigInt(d.terms.amount),
+      terms: Buffer.from(d.hash, "hex"),
+      inspection: d.terms.inspection,
+      ship_window: d.terms.ship_window,
+      return_window: d.terms.return_window,
+      fund_until: d.reserved_until,
+    },
+    since: now(),
+    deadline: now() + d.terms.ship_window,
+    buyer_share: 0n,
+    resolver: null,
+  };
+}
+function chainDouble() {
+  return {
+    contractId: "test-contract",
+    operator: "test-coordinator",
+    record: null,
+    replies: new Map(),
+    sent: [],
+    async prepare(d, actor, action, data) {
+      const hash = secret();
+      return {
+        xdr: "unsigned-" + hash,
+        hash,
+        expires: now() + 120,
+        signed: actor === this.operator ? "worker-" + hash : null,
+      };
+    },
+    verify(signed, row) {
+      assert.equal(signed, "signed-" + row.hash);
+    },
+    async send(xdr) {
+      this.sent.push(xdr);
+      return { status: "PENDING" };
+    },
+    async status(hash) {
+      return (
+        this.replies.get(hash) ?? {
+          status: "NOT_FOUND",
+          latestLedger: 99,
+          latestLedgerCloseTime: now(),
+          oldestLedgerCloseTime: now() - 86400,
+        }
+      );
+    },
+    async absentAfter() {
+      return !this.record;
+    },
+    async state() {
+      return { ledger: 100, escrow: this.record, liveUntil: 150000 };
+    },
+  };
+}
+async function funded() {
+  const { d } = setup(),
+    chain = chainDouble(),
+    provider = async () => chain;
+  const intent = await prepare(
+    buyer,
+    d.id,
+    { action: "fund", version: 1, hash: d.hash },
+    provider,
+  );
+  chain.record = escrow(d);
+  chain.replies.set(intent.hash, { status: "SUCCESS", ledger: 100 });
+  await reconcile(d.id, chain);
+  return { d: deal(d.id), chain, provider };
+}
+function status(n) {
+  return (err) => err instanceof ApiError && err.status === n;
+}
+async function http(path, u, body, headers = {}) {
+  return handle(
+    new Request("http://localhost:4000/api/v1/" + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        "content-type": "application/json",
+        ...(u ? { cookie: "vpay_session=" + u.token } : {}),
+        ...headers,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+    path.split("?")[0].split("/"),
+  );
+}
+test("case list keeps settled disputes scoped to parties and filters before pagination", async () => {
+  const {d} = await funded();
+  const ordinary = setup().d;
+  applyState(d, {ledger:101, escrow:escrow(d,4,2)});
+  const rows = async (user, suffix) => (await http("transactions?cases=1&" + suffix, user)).json();
+  assert.deepEqual((await rows(buyer, "role=buying&id=" + d.id)).map(row=>row.id), [d.id]);
+  assert.deepEqual(await rows(seller, "id=" + ordinary.id), []);
+  applyState(deal(d.id), {ledger:102, escrow:escrow(d,8,3)});
+  assert.deepEqual((await rows(seller, "role=selling&phase=Released&id=" + d.id + "&limit=1")).map(row=>row.id), [d.id]);
+  assert.deepEqual(await rows(other, "id=" + d.id), []);
+});
+test("SEP-53 published vector, single-use login and cross-origin request rejection", async () => {
+  assert(
+    verifyMessage(
+      "GBXFXNDLV4LSWA4VB7YIL5GBD7BVNR22SGBTDKMO2SBZZHDXSKZYCP7L",
+      "Hello, World!",
+      "fO5dbYhXUhBMhe6kId/cuVq/AfEnHRHEvsP8vXh03M1uLpi5e46yO2Q8rEBzu3feXQewcQE5GArp88u6ePK6BA==",
+    ),
+  );
+  assert.throws(
+    () => login({ id: buyer.challenge.id, signature: buyer.signature }),
+    status(401),
+  );
+  assert.equal((await http("me", null)).status, 401);
+  assert.equal(
+    (await http("me", buyer, { name: "x" }, { origin: "https://example.org" }))
+      .status,
+    403,
+  );
+});
+test("guest preview, versioned acceptance, unique reservation, cancel and invite rotation", () => {
+  const b = body(),
+    t = create(seller, b);
+  assert.deepEqual(create(seller, b), t);
+  const p = preview(t.invitation);
+  assert(!("buyer" in p || "seller" in p));
+  assert.throws(() => details(other, t.id), status(403));
+  edit(seller, t.id, "terms", { ...b, title: "Phiên bản 2", version: 1 });
+  assert.throws(() => accept(buyer, t.invitation, p), status(409));
+  const current = preview(t.invitation);
+  accept(buyer, t.invitation, current);
+  accept(buyer, t.invitation, current);
+  assert.throws(() => accept(other, t.invitation, current), status(409));
+  assert.equal(all("SELECT * FROM acceptances WHERE deal=?", t.id).length, 1);
+  edit(buyer, t.id, "leave", {});
+  const fresh = edit(seller, t.id, "invite", {});
+  assert.throws(() => preview(t.invitation), status(404));
+  accept(other, fresh.invitation, current);
+  edit(seller, t.id, "cancel", {});
+  assert.equal(deal(t.id).phase, "Cancelled");
+  assert.equal(
+    one("SELECT count(*) AS n FROM intents WHERE deal=?", t.id).n,
+    0,
+  );
+});
+test("pending signature freezes terms, simulation racing an edit never returns funding permission", async () => {
+  const { d } = setup();
+  const chain = chainDouble();
+  const original = chain.prepare;
+  chain.prepare = async (...args) => {
+    edit(seller, d.id, "terms", { ...body(), version: 1 });
+    return original.apply(chain, args);
+  };
+  await assert.rejects(
+    prepare(
+      buyer,
+      d.id,
+      { action: "fund", hash: d.hash, version: 1 },
+      async () => chain,
+    ),
+    status(409),
+  );
+  assert.equal(deal(d.id).phase, "AwaitingBuyer");
+  assert.equal(
+    one("SELECT count(*) AS n FROM intents WHERE deal=?", d.id).n,
+    0,
+  );
+});
+test("RPC timeout retains one signed envelope and deduplicates confirmed financial history", async () => {
+  const { d } = setup(),
+    chain = chainDouble(),
+    provider = async () => chain,
+    cmd = { action: "fund", version: 1, hash: d.hash };
+  const intent = await prepare(buyer, d.id, cmd, provider);
+  assert.equal((await prepare(buyer, d.id, cmd, provider)).hash, intent.hash);
+  assert.throws(() => edit(seller, d.id, "cancel", {}), status(409));
+  assert.throws(
+    () => label(seller, d.id, { leg: "outbound", tracking: "TEST-123" }),
+    status(409),
+  );
+  chain.send = async () => {
+    throw Error("timeout");
+  };
+  const signedXdr = "signed-" + intent.hash;
+  assert.equal(
+    (await submit(buyer, d.id, { hash: intent.hash, signedXdr }, provider))
+      .status,
+    "Submitted",
+  );
+  assert.equal(
+    one("SELECT signed FROM intents WHERE hash=?", intent.hash).signed,
+    signedXdr,
+  );
+  assert.equal(deal(d.id).phase, "Processing");
+  chain.record = escrow(d);
+  chain.replies.set(intent.hash, { status: "SUCCESS", ledger: 100 });
+  await reconcile(d.id, chain);
+  await reconcile(d.id, chain);
+  assert.equal(deal(d.id).phase, "Funded");
+  assert.equal(
+    all("SELECT * FROM events WHERE deal=? AND kind='EscrowConfirmed'", d.id)
+      .length,
+    1,
+  );
+  assert.equal(deal(d.id).terms.amount, "9007199254740993");
+});
+test("ledger beyond reservation cutoff required before buyer can be replaced", async () => {
+  const { d, t, p } = setup(),
+    chain = chainDouble();
+  const intent = await prepare(
+    buyer,
+    d.id,
+    { action: "fund", version: 1, hash: d.hash },
+    async () => chain,
+  );
+  chain.replies.set(intent.hash, {
+    status: "FAILED",
+    ledger: 90,
+    latestLedger: 99,
+    latestLedgerCloseTime: d.reserved_until - 1,
+  });
+  await reconcile(d.id, chain);
+  assert.equal(deal(d.id).phase, "Processing");
+  chain.replies.set(intent.hash, {
+    status: "FAILED",
+    ledger: 90,
+    latestLedger: 101,
+    latestLedgerCloseTime: d.reserved_until,
+  });
+  await reconcile(d.id, chain);
+  assert.equal(deal(d.id).phase, "Processing");
+  chain.replies.set(intent.hash, {
+    status: "FAILED",
+    ledger: 90,
+    latestLedger: 100,
+    latestLedgerCloseTime: d.reserved_until,
+  });
+  await reconcile(d.id, chain);
+  assert.equal(deal(d.id).phase, "AwaitingBuyer");
+  assert.equal(accept(other, t.invitation, p).buyer, other.address);
+});
+test("carrier signature, binding, event ordering and replay", async () => {
+  const { d } = await funded();
+  const shipment = label(seller, d.id, {
+    leg: "outbound",
+    tracking: "SIM-" + secret().slice(0, 12),
+  });
+  const at = now(),
+    time = String(at);
+  function webhook(kind, id, body = {}) {
+    const b = {
+      eventId: id,
+      deal: d.id,
+      leg: "outbound",
+      tracking: shipment.tracking,
+      binding: shipment.binding,
+      sender: d.seller,
+      recipient: d.buyer,
+      kind,
+      at,
+      ...body,
+    };
+    const signature = createHmac("sha256", process.env.VPAY_LOGISTICS_SECRET)
+      .update(time + "." + JSON.stringify(Object.values(b)))
+      .digest("hex");
+    return carrier(
+      b,
+      new Headers({ "x-vpay-time": time, "x-vpay-signature": signature }),
+    );
+  }
+  assert.throws(
+    () => webhook("Delivered", "mismatch", { recipient: other.address }),
+    status(409),
+  );
+  assert.equal(webhook("Delivered", "delivery").status, "Queued");
+  assert.equal(nextCarrier(d), undefined);
+  webhook("Accepted", "handover");
+  webhook("Accepted", "handover");
+  assert.throws(() => webhook("Lost", "handover"), status(409));
+  assert.equal(nextCarrier(d).action, "shipped");
+  assert.equal(
+    all("SELECT * FROM carrier_events WHERE deal=?", d.id).length,
+    2,
+  );
+});
+test("evidence is private, hashed and append-only; admin cannot approve a verdict", async () => {
+  const { d, chain } = await funded(),
+    buf = Buffer.from("255044462d312e37", "hex");
+  const f = file(seller, d.id, {
+    base64: buf.toString("base64"),
+    name: "receipt.pdf",
+    type: "application/pdf",
+  });
+  assert.equal(f.hash, digest(buf));
+  assert.throws(() => readFile(other, d.id, f.id), status(403));
+  assert.deepEqual(
+    Buffer.from(await readFile(buyer, d.id, f.id).arrayBuffer()),
+    buf,
+  );
+  chain.record = { ...escrow(d, 4, 2), resolver: resolver.address };
+  await reconcile(d.id, chain);
+  const b = {
+    action: "decide",
+    rationale: "Inspection",
+    buyerShare: "3",
+    revision: 2,
+    needsReturn: true,
+  };
+  const r = await http("transactions/" + d.id + "/prepare", administrator, b);
+  assert.equal(r.status, 403);
+  assert(one("SELECT id FROM events WHERE deal=? AND kind='Denied'", d.id));
+  assert.equal(
+    (await prepare(resolver, d.id, b, async () => chain)).status,
+    "Prepared",
+  );
+  assert.throws(
+    () =>
+      applyState(deal(d.id), {
+        ledger: 100,
+        escrow: {
+          ...chain.record,
+          offer: { ...chain.record.offer, amount: 3n },
+        },
+      }),
+    status(409),
+  );
+});
+test("worker escalates a missed shipping deadline, schedules timeout release only for inspection", async () => {
+  const { d, chain } = await funded();
+  chain.record = { ...escrow(d, 1, 2), deadline: now() - 1 };
+  await reconcile(d.id, chain);
+  const tickThis = async () => {
+    run("UPDATE deals SET next_check=?", now() + 999);
+    run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
+    await tick(async () => chain);
+  };
+  await tickThis();
+  assert(
+    one("SELECT * FROM alerts WHERE deal=? AND kind='ReviewOverdue'", d.id),
+  );
+  assert(!one("SELECT * FROM intents WHERE deal=? AND action='release'", d.id));
+  chain.record = { ...escrow(d, 3, 3), deadline: now() - 1 };
+  await tickThis();
+  assert(
+    one(
+      "SELECT * FROM intents WHERE deal=? AND action='release' AND status='Submitted'",
+      d.id,
+    ),
+  );
+  chain.record = { ...escrow(d, 4, 4), deadline: 0 };
+  await tickThis();
+  assert.equal(
+    one(
+      "SELECT count(*) AS n FROM intents WHERE deal=? AND action='release'",
+      d.id,
+    ).n,
+    1,
+  );
+});
+test("two independent database connections contend for the same buyer reservation", async () => {
+  const { t, p } = setup(false),
+    gate = new SharedArrayBuffer(4),
+    workers = [];
+  const work = (address) =>
+    new Promise((resolve, reject) => {
+      const script = `
+      const {parentPort,workerData:w}=require("node:worker_threads");
+      import(w.module).then(({accept})=>{
+        parentPort.postMessage("ready");
+        Atomics.wait(new Int32Array(w.gate),0,0);
+        try {accept({address:w.address},w.invite,w.preview);parentPort.postMessage(200);}
+        catch(e){parentPort.postMessage(e.status || 500);}
+      });
+    `;
+      const w = new Worker(script, {
+        eval: true,
+        workerData: {
+          address,
+          gate,
+          invite: t.invitation,
+          preview: p,
+          module: new URL("../lib/deals.mjs", import.meta.url).href,
+        },
+      });
+      workers.push(w);
+      w.on("error", reject);
+      w.on("message", (value) => {
+        if (value === "ready") {
+          if (++ready === 2) {
+            Atomics.store(new Int32Array(gate), 0, 1);
+            Atomics.notify(new Int32Array(gate), 0);
+          }
+        } else resolve(value);
+      });
+    });
+  let ready = 0;
+  try {
+    assert.deepEqual(
+      (await Promise.all([work(other.address), work(buyer.address)])).sort(),
+      [200, 409],
+    );
+    assert.equal(
+      one("SELECT count(*) AS n FROM acceptances WHERE deal=?", t.id).n,
+      1,
+    );
+  } finally {
+    await Promise.all(workers.map((w) => w.terminate()));
+  }
+});
+test("verified return keeps refund conditional and makes the new decision reference the current revision", async () => {
+  const { d, chain, provider } = await funded();
+  chain.record = {
+    ...escrow(d, 5, 4),
+    resolver: resolver.address,
+    buyer_share: 100n,
+    deadline: now() + 100,
+  };
+  await reconcile(d.id, chain);
+  assert.throws(
+    () => label(seller, d.id, { leg: "return", tracking: "RET-100" }),
+    status(403),
+  );
+  label(buyer, d.id, { leg: "return", tracking: "RET-100" });
+  await assert.rejects(
+    prepare(seller, d.id, { action: "release", confirm: true }, provider),
+    status(409),
+  );
+  chain.record = { ...chain.record, phase: 6, revision: 5 };
+  await reconcile(d.id, chain);
+  await assert.rejects(
+    prepare(
+      buyer,
+      d.id,
+      { action: "dispute", reason: "x", request: "y" },
+      provider,
+    ),
+    status(403),
+  );
+  await prepare(
+    seller,
+    d.id,
+    { action: "dispute", reason: "Serial khác", request: "Phân xử lại" },
+    provider,
+  );
+  chain.record = { ...chain.record, phase: 7, revision: 6 };
+  await reconcile(d.id, chain);
+  await assert.rejects(
+    prepare(
+      resolver,
+      d.id,
+      {
+        action: "decide",
+        revision: 4,
+        rationale: "old",
+        buyerShare: "100",
+        needsReturn: false,
+      },
+      provider,
+    ),
+    status(409),
+  );
+  assert.equal(deal(d.id).phase, "ReturnDisputed");
+});
+test("polling a transaction preserves the worker schedule and a conditional refund reduces seller expectations", async () => {
+  const { d, chain } = await funded();
+  const before = (await (await http("dashboard", seller)).json())
+    .sellerExpectedStroops;
+  run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
+  chain.record = { ...escrow(d, 5, 2), buyer_share: 500n };
+  await reconcile(d.id, chain);
+  await reconcile(d.id, chain);
+  assert.equal(deal(d.id).next_check, 0);
+  const updated = details(seller, d.id);
+  assert.equal(updated.financial.lockedStroops, d.terms.amount);
+  assert.equal(updated.financial.paidBuyerStroops, "0");
+  assert.equal(
+    BigInt(updated.financial.expectedSellerStroops),
+    BigInt(d.terms.amount) - 500n,
+  );
+  const summary = await (await http("dashboard", seller)).json();
+  assert.equal(BigInt(before) - BigInt(summary.sellerExpectedStroops), 500n);
+});
+test("an archived or indeterminate read cannot free a reserved payment", async () => {
+  const { d } = setup(),
+    chain = chainDouble();
+  const prepared = await prepare(
+    buyer,
+    d.id,
+    { action: "fund", hash: d.hash, version: d.version },
+    async () => chain,
+  );
+  chain.replies.set(prepared.hash, {
+    status: "NOT_FOUND",
+    latestLedger: 100,
+    latestLedgerCloseTime: d.reserved_until + 1,
+    oldestLedgerCloseTime: now() - 86400,
+  });
+  chain.absentAfter = async () => {
+    throw Error("restore required");
+  };
+  await reconcile(d.id, chain);
+  assert.equal(deal(d.id).phase, "Processing");
+  assert.equal(deal(d.id).buyer, buyer.address);
+});
