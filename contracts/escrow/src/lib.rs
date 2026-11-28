@@ -1,0 +1,258 @@
+#![no_std]
+
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, panic_with_error,
+    symbol_short, token, Address, BytesN, Env};
+
+#[contract]
+pub struct VPayEscrowContract;
+
+#[contracttype]
+#[derive(Clone)]
+pub struct Config {
+    pub token: Address,
+    pub coordinator: Address,
+    pub admin: Address,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct Offer {
+    pub buyer: Address,
+    pub seller: Address,
+    pub amount: i128,
+    pub terms: BytesN<32>,
+    pub inspection: u64,
+    pub ship_window: u64,
+    pub return_window: u64,
+    pub fund_until: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[repr(u32)]
+pub enum Phase {
+    Funded = 1, Shipped = 2, Inspecting = 3, Disputed = 4, ReturnRequired = 5,
+    ReturnInspect = 6, ReturnDisputed = 7, Released = 8, Refunded = 9, Split = 10,
+    CancelPending = 11,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct Escrow {
+    pub offer: Offer,
+    pub phase: Phase,
+    pub revision: u32,
+    pub since: u64,
+    pub deadline: u64,
+    pub resolver: Option<Address>,
+    pub cancel_at: u64,
+    pub case_hash: Option<BytesN<32>>,
+    pub decision: Option<BytesN<32>>,
+    pub buyer_share: i128,
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error { Missing = 1, Conflict = 2, Invalid = 3, Forbidden = 4, Time = 5 }
+
+fn check(e: &Env, condition: bool, err: Error) {
+    if !condition { panic_with_error!(e, err); }
+}
+
+fn config(e: &Env) -> Config {
+    e.storage().instance().get(&symbol_short!("config")).unwrap()
+}
+
+fn refresh(e: &Env, id: &BytesN<32>) {
+    let target = e.storage().max_ttl().min(518_400);
+    e.storage().instance().extend_ttl(target / 2, target);
+    e.storage().persistent().extend_ttl(id, target / 2, target);
+}
+
+fn load(e: &Env, id: &BytesN<32>) -> Escrow {
+    e.storage().persistent().get(id).unwrap_or_else(|| panic_with_error!(e, Error::Missing))
+}
+
+fn save(e: &Env, id: &BytesN<32>, s: &mut Escrow) {
+    s.revision += 1;
+    e.storage().persistent().set(id, s);
+    refresh(e, id);
+    e.events().publish((symbol_short!("escrow"), id.clone()), (s.revision, s.phase));
+}
+
+fn pay(e: &Env, id: &BytesN<32>, s: &mut Escrow, buyer_share: i128) {
+    check(e, (0..=s.offer.amount).contains(&buyer_share), Error::Invalid);
+    let seller_share = s.offer.amount - buyer_share;
+    s.phase = if buyer_share == 0 { Phase::Released } else if seller_share == 0 {
+        Phase::Refunded
+    } else { Phase::Split };
+    s.buyer_share = buyer_share;
+    s.deadline = 0;
+    save(e, id, s);
+    let asset = token::Client::new(e, &config(e).token);
+    let vault = e.current_contract_address();
+    if buyer_share > 0 { asset.transfer(&vault, &s.offer.buyer, &buyer_share); }
+    if seller_share > 0 { asset.transfer(&vault, &s.offer.seller, &seller_share); }
+}
+
+#[contractimpl]
+impl VPayEscrowContract {
+    pub fn __constructor(e: Env, token: Address, coordinator: Address, admin: Address) {
+        check(&e, coordinator != admin, Error::Invalid);
+        e.storage().instance().set(&symbol_short!("config"), &Config { token, coordinator, admin });
+    }
+
+    pub fn settings(e: Env) -> Config { config(&e) }
+    pub fn exists(e: Env, id: BytesN<32>) -> bool { e.storage().persistent().has(&id) }
+    pub fn get(e: Env, id: BytesN<32>) -> Escrow { load(&e, &id) }
+    pub fn maintain(e: Env, id: BytesN<32>) { refresh(&e, &id); }
+
+    pub fn fund(e: Env, id: BytesN<32>, offer: Offer) {
+        let c = config(&e);
+        c.coordinator.require_auth();
+        offer.buyer.require_auth();
+        let now = e.ledger().timestamp();
+        check(&e, !e.storage().persistent().has(&id), Error::Conflict);
+        check(&e, now < offer.fund_until, Error::Time);
+        check(&e, offer.amount > 0 && offer.buyer != offer.seller
+            && offer.buyer != c.coordinator && offer.seller != c.coordinator
+            && offer.buyer != c.admin && offer.seller != c.admin, Error::Invalid);
+        for window in [offer.inspection, offer.ship_window, offer.return_window] {
+            check(&e, (1..=2_592_000).contains(&window), Error::Invalid);
+        }
+        token::Client::new(&e, &c.token).transfer(&offer.buyer, &e.current_contract_address(), &offer.amount);
+        let deadline = now + offer.ship_window;
+        save(&e, &id, &mut Escrow { offer, phase: Phase::Funded, revision: 0, deadline,
+            since: now, cancel_at: 0, resolver: None, case_hash: None, decision: None, buyer_share: 0 });
+    }
+
+    pub fn request_cancel(e: Env, id: BytesN<32>) {
+        let mut s = load(&e, &id);
+        s.offer.buyer.require_auth();
+        check(&e, s.phase == Phase::Funded, Error::Conflict);
+        s.cancel_at = e.ledger().timestamp();
+        s.phase = Phase::CancelPending;
+        save(&e, &id, &mut s);
+    }
+
+    /// Coordinator attests that the carrier verified absence of handover.
+    pub fn cancel(e: Env, id: BytesN<32>, at: u64) {
+        config(&e).coordinator.require_auth();
+        let mut s = load(&e, &id);
+        check(&e, s.phase == Phase::CancelPending, Error::Conflict);
+        check(&e, at >= s.cancel_at && at <= e.ledger().timestamp(), Error::Time);
+        let total = s.offer.amount;
+        pay(&e, &id, &mut s, total);
+    }
+
+    pub fn shipped(e: Env, id: BytesN<32>, at: u64) {
+        config(&e).coordinator.require_auth();
+        let mut s = load(&e, &id);
+        check(&e, matches!(s.phase, Phase::Funded | Phase::CancelPending), Error::Conflict);
+        check(&e, s.since <= at && at <= e.ledger().timestamp(), Error::Time);
+        s.since = at;
+        s.phase = Phase::Shipped;
+        s.deadline = 0;
+        save(&e, &id, &mut s);
+    }
+
+    pub fn delivered(e: Env, id: BytesN<32>, at: u64) {
+        config(&e).coordinator.require_auth();
+        let mut s = load(&e, &id);
+        check(&e, matches!(s.phase, Phase::Shipped | Phase::ReturnRequired), Error::Conflict);
+        let now = e.ledger().timestamp();
+        check(&e, s.since <= at && at <= now && now < at + s.offer.inspection, Error::Time);
+        if s.phase == Phase::ReturnRequired { check(&e, at <= s.deadline, Error::Time); }
+        s.phase = if s.phase == Phase::Shipped { Phase::Inspecting } else { Phase::ReturnInspect };
+        s.since = at;
+        s.deadline = at + s.offer.inspection;
+        save(&e, &id, &mut s);
+    }
+
+    pub fn release(e: Env, id: BytesN<32>, early: bool) {
+        let mut s = load(&e, &id);
+        check(&e, matches!(s.phase, Phase::Inspecting | Phase::ReturnInspect), Error::Conflict);
+        if early {
+            if s.phase == Phase::Inspecting { s.offer.buyer.require_auth(); }
+            else { s.offer.seller.require_auth(); }
+        } else { check(&e, e.ledger().timestamp() >= s.deadline, Error::Time); }
+        let refund = if s.phase == Phase::ReturnInspect { s.buyer_share } else { 0 };
+        pay(&e, &id, &mut s, refund);
+    }
+
+    pub fn dispute(e: Env, id: BytesN<32>, who: Address, reason: BytesN<32>) {
+        who.require_auth();
+        let mut s = load(&e, &id);
+        check(&e, who == s.offer.buyer || who == s.offer.seller, Error::Forbidden);
+        let now = e.ledger().timestamp();
+        s.phase = match s.phase {
+            Phase::Inspecting | Phase::ReturnInspect => {
+                check(&e, now < s.deadline, Error::Time);
+                if s.phase == Phase::ReturnInspect {
+                    check(&e, who == s.offer.seller, Error::Forbidden);
+                    Phase::ReturnDisputed
+                } else { Phase::Disputed }
+            },
+            Phase::Funded | Phase::CancelPending | Phase::Shipped => Phase::Disputed,
+            Phase::ReturnRequired => {
+                check(&e, now >= s.deadline, Error::Time);
+                Phase::ReturnDisputed
+            },
+            _ => panic_with_error!(&e, Error::Conflict),
+        };
+        s.case_hash = Some(reason);
+        s.deadline = 0;
+        save(&e, &id, &mut s);
+    }
+
+    /// A verified carrier incident opens a case for the assigned resolver.
+    pub fn incident(e: Env, id: BytesN<32>, revision: u32, reason: BytesN<32>) {
+        config(&e).coordinator.require_auth();
+        let mut s = load(&e, &id);
+        check(&e, s.revision == revision, Error::Conflict);
+        if matches!(s.phase, Phase::Inspecting | Phase::ReturnInspect) {
+            check(&e, e.ledger().timestamp() < s.deadline, Error::Time);
+        }
+        s.phase = match s.phase {
+            Phase::Funded | Phase::CancelPending | Phase::Shipped | Phase::Inspecting => Phase::Disputed,
+            Phase::ReturnRequired | Phase::ReturnInspect => Phase::ReturnDisputed,
+            _ => panic_with_error!(&e, Error::Conflict),
+        };
+        s.case_hash = Some(reason);
+        s.deadline = 0;
+        save(&e, &id, &mut s);
+    }
+
+    pub fn assign(e: Env, id: BytesN<32>, revision: u32, resolver: Address) {
+        let c = config(&e);
+        c.admin.require_auth();
+        let mut s = load(&e, &id);
+        check(&e, revision == s.revision, Error::Conflict);
+        check(&e, matches!(s.phase, Phase::Disputed | Phase::ReturnDisputed), Error::Conflict);
+        check(&e, resolver != c.admin && resolver != c.coordinator &&
+            resolver != s.offer.buyer && resolver != s.offer.seller, Error::Forbidden);
+        s.resolver = Some(resolver);
+        save(&e, &id, &mut s);
+    }
+
+    pub fn decide(e: Env, id: BytesN<32>, revision: u32, decision: BytesN<32>, buyer_share: i128, needs_return: bool) {
+        let mut s = load(&e, &id);
+        check(&e, matches!(s.phase, Phase::Disputed | Phase::ReturnDisputed)
+            && s.revision == revision, Error::Conflict);
+        s.resolver.clone().unwrap_or_else(|| panic_with_error!(&e, Error::Forbidden)).require_auth();
+        check(&e, (0..=s.offer.amount).contains(&buyer_share), Error::Invalid);
+        s.decision = Some(decision);
+        if needs_return {
+            check(&e, s.phase == Phase::Disputed && buyer_share > 0, Error::Invalid);
+            s.phase = Phase::ReturnRequired;
+            s.since = e.ledger().timestamp();
+            s.deadline = s.since + s.offer.return_window;
+            s.buyer_share = buyer_share;
+            save(&e, &id, &mut s);
+        } else { pay(&e, &id, &mut s, buyer_share); }
+    }
+}
+
+#[cfg(test)]
+mod test;
