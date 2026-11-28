@@ -1,0 +1,25 @@
+{
+  "name": "@vpay/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VPay Testnet escrow backend",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "next dev -p 4000",
+    "start:dev": "next dev -p 4000",
+    "build": "next build",
+    "build:phased": "next build --experimental-build-mode compile && next build --experimental-build-mode generate-env",
+    "start": "next start -p 4000",
+    "worker": "node worker.mjs",
+    "smoke:testnet": "node ../../contracts/tests/testnet.mjs",
+    "test": "node --test --test-isolation=none tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@next/env": "15.5.29",
+    "@stellar/stellar-sdk": "13.3.0",
+    "next": "^15.5.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}
