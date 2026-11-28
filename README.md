@@ -1,1 +1,71 @@
-# VPay
+# VPay · Stellar Testnet
+
+VPay quản lý giao dịch hàng vật lý giữa hai bên. Seller tạo điều khoản, Buyer chấp nhận một phiên bản rồi ký nạp XLM Testnet bằng Varial (Freighter). Soroban giữ tài sản. API và worker đối chiếu ledger để cập nhật thanh toán, hậu kiểm, khiếu nại, trả hàng và quyết toán.
+
+| Thành phần | Nơi triển khai |
+| --- | --- |
+| Backend Next.js App Router, Node.js 24, SQLite WAL | `apps/api/app/api/v1`, `apps/api/lib` |
+| Worker đối soát và lịch giải ngân | `apps/api/worker.mjs` |
+| Contract Soroban Rust và test với Stellar Asset Contract | `contracts/escrow` |
+| Giao diện Testnet | `apps/web/src/components/live`, các trang `/join`, `/app`, `/arbitration` và `/admin` |
+
+## Chạy local
+
+Cài Node.js 24 trở lên. Từ thư mục gốc dùng PowerShell.
+
+```powershell
+npm ci
+Copy-Item apps/api/.env.example apps/api/.env.local
+npm run test:api
+npm run typecheck:web
+```
+
+Trên Windows, nếu môi trường chặn tiến trình con của Next.js với lỗi `spawn EPERM`, dùng chế độ build hai pha cho web.
+
+```powershell
+$env:VPAY_BUILD_THREADS = '1'
+npm run build:phased --workspace=apps/web
+```
+
+Điền cấu hình Testnet sau khi triển khai contract theo hướng dẫn. Chạy toàn bộ API (`4000`), worker và web (`3000`) chỉ với một lệnh từ thư mục gốc (log gắn nhãn `[api]`, `[worker]`, `[web]`, nhấn `Ctrl+C` để dừng sạch cả cây tiến trình).
+
+```powershell
+npm run dev:all
+```
+
+Hoặc chạy riêng ba tiến trình trong ba terminal từ thư mục gốc nếu cần tách log:
+
+```powershell
+npm run dev:api
+npm run worker:api
+npm run dev:web
+```
+
+Mở `http://localhost:3000`. Người bán tạo giao dịch tại `/app/transactions/new` rồi gửi liên kết `/join/<token>` cho người mua. Dùng hai tài khoản Varial Testnet có XLM thử nghiệm trong hai hồ sơ trình duyệt. Mỗi bên ký bằng ví của mình. Lời mời cũ `/testnet?invite=<token>` vẫn mở đúng điều khoản. Quản trị viên phân công tại `/admin/arbitration`. Người phân xử xem hồ sơ tại `/arbitration/cases`.
+
+API ở `http://localhost:4000/api/v1`. Web proxy cùng origin để dùng cookie HttpOnly. Chạy API và worker trên một máy với cùng file SQLite trên volume bền vững. Sao lưu nhất quán bằng cơ chế backup của SQLite. Bản demo hỗ trợ một worker, một coordinator và một Admin. Cấp quyền Resolver cho tài khoản đã đăng nhập qua API quản trị.
+
+## Lựa chọn triển khai P0
+
+| Quyết định demo | Giá trị |
+| --- | --- |
+| Tài sản và phí | Native XLM SAC trên Testnet. Giá là tổng đơn hàng bằng stroop dạng chuỗi. 1 XLM = 10.000.000 stroop. Phí nền tảng bằng 0, ví nguồn trả phí mạng. |
+| Giữ chỗ | Mặc định 15 phút, lời mời 7 ngày. Khi đã cấp quyền nạp, worker chỉ nhả Buyer sau khi đối soát Stellar. |
+| Giao nhận | Adapter mô phỏng có chữ ký độc lập. Hạn gửi mặc định 3 ngày. Mã vận đơn, hai bên và chiều giao phải khớp. |
+| Hậu kiểm | Mặc định 72 giờ từ thời điểm giao được xác minh. Ledger chứa lệnh khiếu nại phải đóng trước hạn. Từ đúng hạn trở đi contract cho phép quyết toán theo thời gian. |
+| Phân xử | Admin phân công một ví Resolver cho từng hồ sơ. Resolver ký kết luận với mã escrow và revision hiện hành. Buyer và Seller là các địa chỉ nhận duy nhất. |
+| Hoàn có điều kiện | Nếu cần hoàn hàng, kết luận chốt số tiền dự kiến và bắt đầu hạn mặc định 7 ngày để giao hoàn. Seller kiểm tra trong cùng khoảng hậu kiểm ghi ở điều khoản. Khiếu nại hàng hoàn mở lại phân xử. |
+| Quá hạn | SLA rà soát mặc định 48 giờ. Worker tạo ngoại lệ có chủ xử lý và hạn tiếp theo. Hàng hoàn quá hạn chuyển sang tái phân xử. |
+| Tài khoản | Một địa chỉ Ed25519 cá nhân tương ứng một tài khoản Testnet. Người dùng có thể đổi tên, đăng xuất mọi phiên và khôi phục ví theo phương thức của Varial. |
+| P1 và P2 | Social login, ví nhúng, hội đồng nhiều thành viên, hãng vận chuyển thực, Anchor và thanh toán VND thuộc các giai đoạn tiếp theo. |
+
+Các thời hạn ngoài 72 giờ và mô hình quyền là giả định để chạy thử DEC-01, DEC-03 đến DEC-10. Admin có thể tạo phiên bản chính sách cho điều khoản mới. Mỗi lần chỉnh giao dịch trước thanh toán tạo phiên bản và yêu cầu chấp nhận lại.
+
+## Tài liệu triển khai
+
+- [Build, triển khai và vận hành contract](contracts/README.md)
+- [API, mô phỏng hãng vận chuyển và đối soát](apps/api/README.md)
+- Stellar công bố Freighter đổi tên thành Varial và hướng dẫn tích hợp SDK. [Thông báo của Stellar](https://stellar.org/blog/foundation-news/freighter-is-now-varial) · [SDK Varial](https://github.com/stellar/freighter-developer-docs/blob/main/extension/installation.md)
+- Backend kiểm tra chữ ký đăng nhập theo SEP-53. [Đặc tả SEP-53](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0053.md)
+- Worker truy vấn biên nhận theo hash và giá trị contract data theo ledger. [getTransaction](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getTransaction) · [getLedgerEntries](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries)
+- API dùng Route Handlers trong App Router. [Tài liệu Next.js](https://nextjs.org/docs/app/getting-started/route-handlers)
