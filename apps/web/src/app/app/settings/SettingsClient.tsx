@@ -1,0 +1,171 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Shield,
+  User,
+  Wallet,
+} from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useAccount } from "@/components/live/session";
+import { VPAY_ROUTES } from "@/lib/routes";
+import { escrowService } from "@/services/escrow.service";
+
+export function SettingsClient() {
+  const session = useAccount();
+  const { user } = session;
+
+  const [name, setName] = useState(user.name);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = name.trim();
+    if (!cleaned) {
+      setError("Tên hiển thị không được để trống.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      await escrowService.updateMe(cleaned);
+      await session.load();
+      setNotice("Đã lưu tên hiển thị mới.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể cập nhật thông tin tài khoản."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      {notice && (
+        <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+          <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+          <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+            {notice}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {error && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
+
+      {/* Wallet & Role Identity */}
+      <Card>
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Wallet className="h-4 w-4 text-vpay-emerald" />
+            Danh tính ví Stellar (SEP-53)
+          </CardTitle>
+          <CardDescription>
+            Tài khoản được định danh trực tiếp bằng địa chỉ ví Varial trên
+            Stellar Testnet
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 pt-5 text-sm">
+          <div className="rounded-xl border border-border bg-surface-low p-4">
+            <div className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+              Địa chỉ công khai (Public Key)
+            </div>
+            <code className="mt-1.5 block break-all font-mono-tabular text-xs font-bold text-vpay-ink">
+              {user.address}
+            </code>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="emerald">Stellar Testnet</Badge>
+            {user.admin && <Badge variant="default">Quản trị viên (Admin)</Badge>}
+            {Boolean(user.resolver) && !user.admin && (
+              <Badge variant="info">Trọng tài viên (Resolver)</Badge>
+            )}
+            {user.disabled ? (
+              <Badge variant="destructive">Đang bị hạn chế</Badge>
+            ) : (
+              <Badge variant="secondary">Trạng thái: Hoạt động</Badge>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Profile Name Form */}
+      <Card>
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <User className="h-4 w-4 text-vpay-ink" />
+            Hồ sơ hiển thị
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-5">
+          <form onSubmit={handleSaveProfile} className="space-y-4 max-w-md">
+            <div className="space-y-2">
+              <Label htmlFor="profile-name">Tên hiển thị</Label>
+              <Input
+                id="profile-name"
+                value={name}
+                maxLength={80}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+              <p className="text-[11px] text-vpay-muted">
+                Hiển thị cho đối tác khi bạn tạo giao dịch hoặc gửi lời mời.
+              </p>
+            </div>
+            <Button type="submit" variant="accent" disabled={saving}>
+              {saving ? "Đang lưu..." : "Lưu thay đổi"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Link to Security & Sessions */}
+      <Card>
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Shield className="h-4 w-4 text-vpay-emerald" />
+            Bảo mật &amp; Phiên đăng nhập
+          </CardTitle>
+          <CardDescription>
+            Xác thực lại ví Varial cho cửa sổ bảo mật 10 phút hoặc đăng xuất tất
+            cả thiết bị
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-4">
+          <Button asChild variant="outline">
+            <Link href={VPAY_ROUTES.APP_SECURITY}>
+              Mở trang Bảo mật &amp; Phiên Varial
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

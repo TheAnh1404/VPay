@@ -1,0 +1,200 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  KeyRound,
+  LogOut,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { useAccount } from "@/components/live/session";
+import { truncateMiddle } from "@/lib/formatters";
+import { VPAY_ROUTES } from "@/lib/routes";
+import { escrowService } from "@/services/escrow.service";
+
+export function SecurityClient() {
+  const session = useAccount();
+  const { user } = session;
+
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  const handleReauth = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await session.connect();
+      setNotice(
+        "Đã xác thực lại thành công bằng chữ ký SEP-53 trên ví Varial. Cửa sổ xác thực mới có hiệu lực 10 phút."
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Không thể xác thực lại bằng ví."
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLogoutCurrent = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await session.disconnect();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Đăng xuất phiên hiện tại thất bại."
+      );
+      setBusy(false);
+    }
+  };
+
+  const handleLogoutAll = async () => {
+    if (
+      !window.confirm(
+        "Đăng xuất tất cả thiết bị đang giữ phiên của ví này? Thao tác này yêu cầu phiên xác thực mới trong vòng 10 phút."
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await escrowService.logoutAll();
+      session.clear();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể đăng xuất mọi thiết bị. Hãy xác thực lại ví Varial (cửa sổ 10 phút) rồi thử lại."
+      );
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div className="flex items-center justify-between">
+        <Button asChild variant="outline" size="sm">
+          <Link href={VPAY_ROUTES.APP_SETTINGS}>
+            <ArrowLeft className="h-4 w-4" />
+            Quay lại Cài đặt tài khoản
+          </Link>
+        </Button>
+        <Badge variant="emerald" className="font-mono-tabular">
+          {truncateMiddle(user.address, 6, 5)}
+        </Badge>
+      </div>
+
+      <Alert variant="info">
+        <Clock className="h-4 w-4" />
+        <AlertTitle>Cửa sổ xác thực đặc quyền 10 phút (600 giây)</AlertTitle>
+        <AlertDescription className="text-xs leading-relaxed">
+          Phiên đăng nhập chuẩn có thời hạn 24 giờ qua cookie HttpOnly. Tuy
+          nhiên, các thao tác nhạy cảm như <strong>Đăng xuất mọi thiết bị</strong>{" "}
+          (cũng như nghiệp vụ Trọng tài / Quản trị) yêu cầu chữ ký SEP-53 gần
+          nhất không quá <strong>10 phút</strong>. Nếu quá hạn, bấm &quot;Xác
+          thực lại bằng Varial&quot; bên dưới.
+        </AlertDescription>
+      </Alert>
+
+      {notice && (
+        <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+          <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+          <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+            {notice}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {error && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <Card>
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <KeyRound className="h-4 w-4 text-vpay-emerald" />
+              Làm mới cửa sổ xác thực SEP-53
+            </CardTitle>
+            <CardDescription>
+              Ký thông điệp mới bằng ví Varial để làm mới thời hạn 10 phút
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 pt-5 text-xs">
+            <p className="leading-relaxed text-vpay-muted">
+              Không tốn phí gas trên Stellar. Chỉ ký xác nhận quyền sở hữu khóa
+              cá nhân ngoài chuỗi (off-chain SEP-53).
+            </p>
+            <Button
+              type="button"
+              variant="accent"
+              disabled={busy}
+              onClick={() => void handleReauth()}
+            >
+              <ShieldCheck className="h-4 w-4" />
+              {busy ? "Đang mở Varial..." : "Xác thực lại bằng Varial"}
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldAlert className="h-4 w-4 text-vpay-danger" />
+              Quản lý phiên đăng nhập
+            </CardTitle>
+            <CardDescription>
+              Thu hồi phiên hiện tại hoặc toàn bộ phiên trên mọi trình duyệt
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 pt-5">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full justify-start"
+              disabled={busy}
+              onClick={() => void handleLogoutCurrent()}
+            >
+              <LogOut className="h-4 w-4" />
+              Đăng xuất phiên hiện tại
+            </Button>
+
+            <Button
+              type="button"
+              variant="destructive"
+              className="w-full justify-start"
+              disabled={busy}
+              onClick={() => void handleLogoutAll()}
+            >
+              <ShieldAlert className="h-4 w-4" />
+              Đăng xuất tất cả thiết bị (`logout-all`)
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
