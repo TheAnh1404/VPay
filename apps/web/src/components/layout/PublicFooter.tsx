@@ -26,7 +26,7 @@ export function PublicFooter() {
             <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium text-vpay-muted">
               <span className="inline-flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5 text-vpay-emerald" />
-                Ký quỹ XLM on-chain
+                Ký quỹ USDC &amp; XLM on-chain
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Globe className="h-3.5 w-3.5 text-vpay-emerald" />
@@ -53,7 +53,7 @@ export function PublicFooter() {
                   href={VPAY_ROUTES.PRICING}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Phí & tài sản XLM
+                  Phí &amp; tài sản ký quỹ
                 </Link>
               </li>
               <li>

@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <AdminShell
       pageTitle="Giao dịch toàn hệ thống"
-      pageSubtitle="Danh sách giao dịch ký quỹ XLM và trạng thái đồng bộ Stellar"
+      pageSubtitle="Danh sách giao dịch ký quỹ Stellar (USDC/XLM) và trạng thái đồng bộ"
     >
       <AdminDealsView mode="transactions" />
     </AdminShell>

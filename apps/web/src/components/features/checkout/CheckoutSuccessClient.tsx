@@ -23,7 +23,7 @@ import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
-import { usePublicIdentity } from "@/components/live/session";
+import { useSession } from "@/components/live/session";
 import {
   getDealAsset,
   getDealPrincipalMinor,
@@ -46,7 +46,8 @@ interface CheckoutSuccessClientProps {
 }
 
 export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
-  const session = usePublicIdentity();
+  const session = useSession();
+  const sessionAddress = session.user?.address ?? null;
   const [deal, setDeal] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [reconciling, setReconciling] = useState(false);
@@ -55,7 +56,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
   const [receiptDownloaded, setReceiptDownloaded] = useState(false);
 
   const loadDeal = useCallback(async () => {
-    if (!session.user) return;
+    if (!sessionAddress) return;
     setLoading(true);
     setErrorMsg(null);
     setStatusCode(null);
@@ -71,15 +72,15 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [session.user, txId]);
+  }, [sessionAddress, txId]);
 
   useEffect(() => {
-    if (session.user) {
+    if (sessionAddress) {
       void loadDeal();
     } else if (session.user === null) {
       setLoading(false);
     }
-  }, [session.user, loadDeal]);
+  }, [sessionAddress, session.user, loadDeal]);
 
   const handleReconcile = async () => {
     if (!deal) return;

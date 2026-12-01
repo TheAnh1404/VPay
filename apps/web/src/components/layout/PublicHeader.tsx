@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { usePublicIdentity } from "@/components/live/session";
+import { useSession } from "@/components/live/session";
 import { truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -34,7 +34,7 @@ const PUBLIC_NAV_LINKS = [
 export function PublicHeader({ className, compact = false }: PublicHeaderProps) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { user, connect } = usePublicIdentity();
+  const { user, connect } = useSession();
   const [connecting, setConnecting] = useState(false);
 
   const handleQuickConnect = async () => {
@@ -90,7 +90,7 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
           </Link>
 
           <Badge variant="emerald" className="hidden sm:inline-flex">
-            XLM Testnet × Soroban
+            USDC &amp; VND × Soroban
           </Badge>
         </div>
 

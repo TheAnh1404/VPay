@@ -443,7 +443,7 @@ export function SellerOrdersView() {
                   <TableHead>Sản phẩm &amp; Mã đơn</TableHead>
                   <TableHead>Người mua</TableHead>
                   <TableHead>Trạng thái</TableHead>
-                  <TableHead className="text-right">Giá trị XLM</TableHead>
+                  <TableHead className="text-right">Giá trị</TableHead>
                   <TableHead className="text-right">Thao tác</TableHead>
                 </TableRow>
               </TableHeader>

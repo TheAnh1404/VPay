@@ -30,6 +30,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { SessionProvider, useSession } from "@/components/live/session";
 import { duration, inviteToken, type Terms } from "./model";
 import {
   formatAssetFromBaseUnits,
@@ -95,12 +96,15 @@ export function TermsDetails({ t }: { t: Terms }) {
 }
 
 export function PublicFrame({ children }: { children: React.ReactNode }) {
+  const session = useSession();
   return (
-    <div className="flex min-h-screen flex-col bg-surface text-vpay-ink">
-      <PublicHeader />
-      <div className="flex-1">{children}</div>
-      <PublicFooter />
-    </div>
+    <SessionProvider value={session}>
+      <div className="flex min-h-screen flex-col bg-surface text-vpay-ink">
+        <PublicHeader />
+        <div className="flex-1">{children}</div>
+        <PublicFooter />
+      </div>
+    </SessionProvider>
   );
 }
 

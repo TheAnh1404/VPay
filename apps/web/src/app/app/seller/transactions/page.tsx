@@ -6,7 +6,7 @@ export default function Page() {
     <AppShell
       defaultRole="SELLER"
       pageTitle="Đơn hàng Người bán"
-      pageSubtitle="Quản lý toàn bộ giao dịch bán hàng, bàn giao vận đơn và tiến độ giải ngân XLM."
+      pageSubtitle="Quản lý toàn bộ giao dịch bán hàng, bàn giao vận đơn và tiến độ giải ngân ký quỹ."
     >
       <SellerOrdersView />
     </AppShell>

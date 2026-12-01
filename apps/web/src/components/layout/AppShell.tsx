@@ -29,6 +29,7 @@ import { VPAY_ROUTES } from "@/lib/routes";
 import { truncateMiddle } from "@/lib/formatters";
 import {
   hasPortalAccess,
+  SessionProvider,
   useOptionalAccount,
   usePublicIdentity,
   WalletGate,
@@ -231,7 +232,8 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen bg-surface pb-20 text-vpay-ink lg:pb-0">
+    <SessionProvider value={session}>
+      <div className="min-h-screen bg-surface pb-20 text-vpay-ink lg:pb-0">
       <header className="sticky top-0 z-40 border-b border-border bg-surface-lowest/95 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
@@ -257,7 +259,7 @@ export function AppShell({
                   VPay Workspace
                 </div>
                 <div className="mt-0.5 text-[11px] font-medium text-vpay-emerald">
-                  Ký quỹ XLM • Stellar Testnet
+                  Ký quỹ USDC &amp; VND • Stellar
                 </div>
               </div>
             </Link>
@@ -434,7 +436,7 @@ export function AppShell({
               <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
             </div>
             <p className="mt-1 font-mono-tabular text-[10px]">
-              Soroban Testnet • XLM Escrow
+              Soroban Testnet • USDC Escrow
             </p>
           </div>
         </aside>
@@ -503,7 +505,7 @@ export function AppShell({
                 <div className="font-semibold text-vpay-ink">
                   Powered by Stellar
                 </div>
-                <p className="mt-0.5">Soroban Testnet • XLM Escrow</p>
+                <p className="mt-0.5">Soroban Testnet • USDC Escrow</p>
               </div>
             </div>
           </div>
@@ -558,5 +560,6 @@ export function AppShell({
         </div>
       </nav>
     </div>
+    </SessionProvider>
   );
 }

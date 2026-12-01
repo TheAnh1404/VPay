@@ -71,6 +71,22 @@ export const usePublicIdentity = useIdentity;
 export type Session = ReturnType<typeof useIdentity>;
 const Context = createContext<Session | null>(null);
 
+export function SessionProvider({
+  value,
+  children,
+}: {
+  value: Session;
+  children: ReactNode;
+}) {
+  return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+
+export function useSession(): Session {
+  const existing = useContext(Context);
+  const local = useIdentity(!existing);
+  return existing ?? local;
+}
+
 export function useOptionalAccount(): Session | null {
   return useContext(Context);
 }

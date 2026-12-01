@@ -10,7 +10,7 @@ export default async function Page({
   return (
     <AppShell
       pageTitle="Chi tiết tài chính ký quỹ"
-      pageSubtitle="Phân bổ XLM giữa các bên và đối soát biên nhận trên Stellar Testnet."
+      pageSubtitle="Phân bổ tài sản ký quỹ giữa các bên và đối soát biên nhận trên Stellar Testnet."
     >
       <FinanceDetailView financeId={id} />
     </AppShell>

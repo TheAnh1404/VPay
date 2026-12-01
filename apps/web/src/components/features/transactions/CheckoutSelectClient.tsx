@@ -29,7 +29,7 @@ import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
-import { usePublicIdentity } from "@/components/live/session";
+import { useSession } from "@/components/live/session";
 import {
   classifyWeb3Error,
   getDealAsset,
@@ -58,7 +58,8 @@ const POLL_BACKOFF_MS = [2000, 3000, 5000, 8000, 10000, 10000, 7000];
 
 export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const router = useRouter();
-  const session = usePublicIdentity();
+  const session = useSession();
+  const sessionAddress = session.user?.address ?? null;
   const [deal, setDeal] = useState<LiveOrder | null>(null);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
@@ -100,7 +101,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   }, []);
 
   const loadDeal = useCallback(async () => {
-    if (!session.user) return;
+    if (!sessionAddress) return;
     setLoading(true);
     setLoadError(null);
     setStatusCode(null);
@@ -121,15 +122,15 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [session.user, txId, loadPreflight]);
+  }, [sessionAddress, txId, loadPreflight]);
 
   useEffect(() => {
-    if (session.user) {
+    if (sessionAddress) {
       void loadDeal();
     } else if (session.user === null) {
       setLoading(false);
     }
-  }, [session.user, loadDeal]);
+  }, [sessionAddress, session.user, loadDeal]);
 
   const activeQuote: QuoteDTO | null =
     preflight?.quote ?? deal?.activeQuote ?? null;
@@ -375,10 +376,36 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   }
 
   if (loadError || !deal) {
+    if (statusCode === 403) {
+      return (
+        <StateDisplay
+          variant="403"
+          title="Chưa có quyền mở phiên thanh toán này"
+          description={`Ví ${truncateMiddle(session.user.address, 6, 4)} chưa phải Người mua giữ chỗ đơn #${truncateMiddle(txId, 8, 5)} (hoặc giữ chỗ đã hết hạn). Hãy mở lại liên kết mời (/join/...) từ người bán để chấp nhận điều khoản, hoặc kết nối đúng ví Varial đã giữ chỗ.`}
+          actionLabel="Nhập mã mời / Tham gia đơn"
+          actionHref={VPAY_ROUTES.JOIN_ROOT}
+          secondaryActionLabel="Về danh sách giao dịch"
+          secondaryActionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+        />
+      );
+    }
+    if (statusCode === 404) {
+      return (
+        <StateDisplay
+          variant="404"
+          title={`Không tìm thấy giao dịch #${truncateMiddle(txId, 8, 5)}`}
+          description={loadError ?? undefined}
+          actionLabel="Về danh sách giao dịch"
+          actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+          secondaryActionLabel="Về bảng điều khiển"
+          secondaryActionHref={VPAY_ROUTES.APP_DASHBOARD}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant={statusCode === 403 ? "403" : statusCode === 404 ? "404" : "error"}
-        title={`Không thể mở phiên thanh toán #${txId}`}
+        variant="error"
+        title={`Không thể mở phiên thanh toán #${truncateMiddle(txId, 8, 5)}`}
         description={loadError ?? undefined}
         onAction={() => void loadDeal()}
         secondaryActionLabel="Về danh sách giao dịch"

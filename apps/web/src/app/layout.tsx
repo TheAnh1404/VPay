@@ -6,18 +6,19 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 export const metadata: Metadata = {
   title: {
-    default: "VPay — Ký quỹ XLM trên Stellar Testnet",
+    default: "VPay — Ký quỹ USDC & VND trên Stellar",
     template: "%s | VPay",
   },
   description:
-    "Tạo giao dịch hàng hóa, ký quỹ XLM thử nghiệm bằng ví Varial và theo dõi giao hàng, hậu kiểm, phân xử trên Stellar Testnet.",
+    "Tạo giao dịch hàng hóa, định giá VND hoặc Circle USDC, ký quỹ an toàn bằng ví Varial trên Stellar Soroban.",
   keywords: [
     "VPay",
     "Escrow",
     "Ký quỹ",
     "Stellar",
     "Soroban",
-    "XLM Testnet",
+    "Circle USDC",
+    "VND",
     "Varial",
     "Web3 Việt Nam",
     "Trọng tài tranh chấp",

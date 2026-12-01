@@ -9,7 +9,7 @@ export default async function Page({
   const { id } = await params;
   return (
     <AppShell
-      pageTitle="Biên nhận ký quỹ XLM"
+      pageTitle="Biên nhận ký quỹ Stellar"
       pageSubtitle="Bản in chứng từ điện tử và tải xuống tệp đối soát giao dịch."
     >
       <FinanceReceiptView financeId={id} />

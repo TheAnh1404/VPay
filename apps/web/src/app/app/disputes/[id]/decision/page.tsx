@@ -10,7 +10,7 @@ export default async function Page({
   return (
     <AppShell
       pageTitle="Phán quyết của Trọng tài viên"
-      pageSubtitle="Chi tiết phân bổ XLM, căn cứ kết luận và bước thực thi tiếp theo"
+      pageSubtitle="Chi tiết phân bổ tài sản ký quỹ, căn cứ kết luận và bước thực thi tiếp theo"
     >
       <DisputeDecisionView disputeId={decodeURIComponent(id)} />
     </AppShell>

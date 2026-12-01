@@ -6,7 +6,7 @@ export default function Page() {
     <AppShell
       defaultRole="SELLER"
       pageTitle="Tạo giao dịch ký quỹ mới"
-      pageSubtitle="Thiết lập điều khoản sản phẩm, giá XLM và thời hạn hậu kiểm trên Stellar Testnet."
+      pageSubtitle="Thiết lập điều khoản sản phẩm, giá VND/USDC và thời hạn hậu kiểm trên Stellar Testnet."
     >
       <SellerCreateWizard />
     </AppShell>

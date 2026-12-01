@@ -25,6 +25,7 @@ import { VPAY_ROUTES } from "@/lib/routes";
 import { truncateMiddle } from "@/lib/formatters";
 import {
   hasPortalAccess,
+  SessionProvider,
   useOptionalAccount,
   usePublicIdentity,
   WalletGate,
@@ -135,7 +136,8 @@ export function ArbitrationShell({
   };
 
   return (
-    <div className="min-h-screen bg-surface text-vpay-ink">
+    <SessionProvider value={session}>
+      <div className="min-h-screen bg-surface text-vpay-ink">
       <header className="sticky top-0 z-40 border-b border-white/10 bg-vpay-charcoal text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
@@ -331,5 +333,6 @@ export function ArbitrationShell({
         </main>
       </div>
     </div>
+    </SessionProvider>
   );
 }

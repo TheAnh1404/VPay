@@ -25,7 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
-import { usePublicIdentity } from "@/components/live/session";
+import { useSession } from "@/components/live/session";
 import {
   getDealAsset,
   getDealPrincipalMinor,
@@ -47,7 +47,9 @@ interface BuyerAgreementClientProps {
 
 export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
   const router = useRouter();
-  const session = usePublicIdentity();
+  const session = useSession();
+  const sessionAddress = session.user?.address ?? null;
+  const sessionKnown = session.user !== undefined;
   const [invite, setInvite] = useState<LiveInviteTerms | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -59,11 +61,11 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
   const [connecting, setConnecting] = useState(false);
 
   const loadInvite = useCallback(async () => {
-    if (session.user === undefined) return;
+    if (!sessionKnown) return;
     setLoading(true);
     setLoadError(null);
     try {
-      const data = session.user
+      const data = sessionAddress
         ? await escrowService.getInviteTerms(token)
         : await escrowService.getInvitePreview(token);
       setInvite(data);
@@ -77,7 +79,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [session.user, token]);
+  }, [sessionKnown, sessionAddress, token]);
 
   useEffect(() => {
     void loadInvite();

@@ -10,7 +10,7 @@ export default async function Page({
   return (
     <ArbitrationShell
       pageTitle="Chuẩn bị phương án phân bổ"
-      pageSubtitle="Tính toán tỷ lệ XLM và lưu dự thảo kết luận (DraftDecision)"
+      pageSubtitle="Tính toán tỷ lệ phân bổ ký quỹ và lưu dự thảo kết luận (DraftDecision)"
     >
       <ArbitrationPrepareView caseId={decodeURIComponent(id)} />
     </ArbitrationShell>

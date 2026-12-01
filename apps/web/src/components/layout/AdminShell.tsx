@@ -27,6 +27,7 @@ import { VPAY_ROUTES } from "@/lib/routes";
 import { truncateMiddle } from "@/lib/formatters";
 import {
   hasPortalAccess,
+  SessionProvider,
   useOptionalAccount,
   usePublicIdentity,
   WalletGate,
@@ -161,7 +162,8 @@ export function AdminShell({
   };
 
   return (
-    <div className="min-h-screen bg-surface text-vpay-ink">
+    <SessionProvider value={session}>
+      <div className="min-h-screen bg-surface text-vpay-ink">
       <header className="sticky top-0 z-40 border-b border-white/10 bg-primary text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
@@ -193,7 +195,7 @@ export function AdminShell({
                   </Badge>
                 </div>
                 <div className="mt-1 hidden text-[11px] text-white/65 sm:block">
-                  Giám sát ký quỹ XLM, vận chuyển mô phỏng & sổ cái Soroban
+                  Giám sát ký quỹ USDC &amp; XLM, vận chuyển mô phỏng &amp; sổ cái Soroban
                 </div>
               </div>
             </Link>
@@ -340,5 +342,6 @@ export function AdminShell({
         </main>
       </div>
     </div>
+    </SessionProvider>
   );
 }

@@ -11,7 +11,7 @@ export default async function Page({
     <AppShell
       defaultRole="SELLER"
       pageTitle="Khai báo vận đơn giao đi"
-      pageSubtitle="Nhập mã vận đơn chiều đi (outbound) sau khi XLM đã được khóa trên hợp đồng Soroban."
+      pageSubtitle="Nhập mã vận đơn chiều đi (outbound) sau khi tài sản ký quỹ đã được khóa trên hợp đồng Soroban."
     >
       <SellerShipmentView txId={id} />
     </AppShell>

@@ -4,8 +4,8 @@ import { FinanceOverviewView } from "@/components/features/finance/FinanceOvervi
 export default function Page() {
   return (
     <AppShell
-      pageTitle="Ví XLM & Biên nhận"
-      pageSubtitle="Theo dõi số dư Horizon Testnet, XLM đang ký quỹ và lịch sử lệnh Soroban."
+      pageTitle="Ví USDC/XLM & Biên nhận"
+      pageSubtitle="Theo dõi số dư Circle USDC, XLM trả phí mạng trên Horizon và lịch sử lệnh Soroban."
     >
       <FinanceOverviewView />
     </AppShell>

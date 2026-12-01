@@ -13,7 +13,7 @@ export default async function Page({
     <AppShell
       defaultRole="SELLER"
       pageTitle="Chia sẻ lời mời giao dịch"
-      pageSubtitle="Gửi liên kết hoặc mã QR để người mua xem điều khoản và nạp XLM ký quỹ."
+      pageSubtitle="Gửi liên kết hoặc mã QR để người mua xem điều khoản và nạp ký quỹ."
     >
       <SellerInviteShare txId={id} initialToken={token} />
     </AppShell>

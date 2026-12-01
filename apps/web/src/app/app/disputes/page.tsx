@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <AppShell
       pageTitle="Trung tâm Khiếu nại & Hoàn hàng"
-      pageSubtitle="Theo dõi tranh chấp, chứng cứ SHA-256 và quy trình hoàn trả XLM"
+      pageSubtitle="Theo dõi tranh chấp, chứng cứ SHA-256 và quy trình hoàn trả ký quỹ"
     >
       <DisputeCenterView />
     </AppShell>
