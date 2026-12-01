@@ -9,10 +9,10 @@ import {
   string,
 } from "./common.mjs";
 import { access, deal } from "./deals.mjs";
-import { alert, all, atomic, log, one, run } from "./db.mjs";
+import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 
-export function label(user, id, b) {
-  const d = deal(id);
+export async function label(user, id, b) {
+  const d = await deal(id);
   access(user, d);
   const leg = string(b.leg, 10),
     tracking = string(b.tracking, 80).toUpperCase();
@@ -29,16 +29,20 @@ export function label(user, id, b) {
     409,
     "Chưa thể khai báo vận đơn",
   );
-  return atomic(() => {
-    const old = one("SELECT * FROM shipments WHERE deal=? AND leg=?", id, leg);
+  return atomic(async () => {
+    const old = await one(
+      "SELECT * FROM shipments WHERE deal=? AND leg=?",
+      id,
+      leg,
+    );
     if (old?.tracking === tracking) return { ...old, provider: "simulated" };
     insist(
-      !old && !one("SELECT deal FROM shipments WHERE tracking=?", tracking),
+      !old && !(await one("SELECT deal FROM shipments WHERE tracking=?", tracking)),
       409,
       "Mã vận đơn đã liên kết",
     );
     const binding = secret();
-    run(
+    await run(
       "INSERT INTO shipments(deal,leg,tracking,binding,status) VALUES(?,?,?,?,?)",
       id,
       leg,
@@ -46,7 +50,7 @@ export function label(user, id, b) {
       binding,
       "Declared",
     );
-    log(id, user.address, "LabelDeclared", {
+    await log(id, user.address, "LabelDeclared", {
       leg,
       tracking,
       provider: "simulated",
@@ -54,7 +58,7 @@ export function label(user, id, b) {
     return { leg, tracking, binding, provider: "simulated" };
   });
 }
-export function carrier(b, headers) {
+export async function carrier(b, headers) {
   const key = process.env.VPAY_LOGISTICS_SECRET;
   insist(key?.length >= 32, 503, "Chưa cấu hình adapter vận chuyển mô phỏng");
   const timestamp = headers.get("x-vpay-time"),
@@ -90,7 +94,7 @@ export function carrier(b, headers) {
     401,
     "Chữ ký hãng không hợp lệ",
   );
-  const repeated = one(
+  const repeated = await one(
     "SELECT body_hash,state FROM carrier_events WHERE id=?",
     string(b.eventId, 100),
   );
@@ -100,7 +104,7 @@ export function carrier(b, headers) {
   }
   const eventId = string(b.eventId, 100),
     at = integer(b.at, 1, now()),
-    d = deal(string(b.deal, 64)),
+    d = await deal(string(b.deal, 64)),
     leg = string(b.leg, 10);
   insist(["outbound", "return"].includes(leg), 400, "Sai chiều vận chuyển");
   const kind = string(b.kind, 30);
@@ -125,7 +129,7 @@ export function carrier(b, headers) {
     );
   const sender = leg === "outbound" ? d.seller : d.buyer,
     recipient = leg === "outbound" ? d.buyer : d.seller;
-  const shipment = one(
+  const shipment = await one(
     "SELECT * FROM shipments WHERE deal=? AND leg=?",
     d.id,
     leg,
@@ -145,13 +149,13 @@ export function carrier(b, headers) {
     409,
     "Thông tin kiện không khớp giao dịch",
   );
-  return atomic(() => {
-    const prev = one("SELECT * FROM carrier_events WHERE id=?", eventId);
+  return atomic(async () => {
+    const prev = await one("SELECT * FROM carrier_events WHERE id=?", eventId);
     if (prev) {
       insist(prev.body_hash === hash, 409, "Trùng mã sự kiện khác nội dung");
       return { status: prev.state };
     }
-    run(
+    await run(
       "INSERT INTO carrier_events(id,deal,leg,kind,at,body_hash) VALUES(?,?,?,?,?,?)",
       eventId,
       d.id,
@@ -160,8 +164,8 @@ export function carrier(b, headers) {
       at,
       hash,
     );
-    run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
-    log(d.id, "carrier", "CarrierEvent", {
+    await run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
+    await log(d.id, "carrier", "CarrierEvent", {
       leg,
       kind,
       at,
@@ -170,13 +174,13 @@ export function carrier(b, headers) {
     return { status: "Queued" };
   });
 }
-export function nextCarrier(d) {
-  const events = all(
+export async function nextCarrier(d) {
+  const events = await all(
     "SELECT * FROM carrier_events WHERE deal=? AND state='Queued' ORDER BY at,id",
     d.id,
   );
   for (const event of events) {
-    const ship = one(
+    const ship = await one(
       "SELECT * FROM shipments WHERE deal=? AND leg=?",
       d.id,
       event.leg,
@@ -195,8 +199,8 @@ export function nextCarrier(d) {
       );
     if (["Conflict", "Lost", "Failed"].includes(event.kind)) {
       if (event.at >= (ship?.last_at ?? 0)) {
-        track();
-        alert(d, "Carrier" + event.kind);
+        await track();
+        await alert(d, "Carrier" + event.kind);
         if (
           event.kind !== "Failed" &&
           !["Disputed", "ReturnDisputed"].includes(d.phase) &&
@@ -210,22 +214,22 @@ export function nextCarrier(d) {
             data: { event: event.id, digest: event.body_hash },
           };
       }
-      mark("Reviewed");
+      await mark("Reviewed");
       continue;
     }
     if (event.kind === "NoHandover") {
       if (d.phase !== "CancelPending" || !forward) {
-        mark("Superseded");
+        await mark("Superseded");
         continue;
       }
       if (
-        one(
+        await one(
           "SELECT id FROM carrier_events WHERE deal=? AND leg='outbound' AND kind IN ('Accepted','InTransit','Delivered','Lost','Conflict','Failed')",
           d.id,
         )
       ) {
-        alert(d, "ConflictingHandover");
-        mark("Exception");
+        await alert(d, "ConflictingHandover");
+        await mark("Exception");
         continue;
       }
       return { action: "cancel", data: { event: event.id, at: event.at } };
@@ -234,13 +238,13 @@ export function nextCarrier(d) {
       if (forward && ["CancelPending", "Funded"].includes(d.phase))
         return { action: "shipped", data: { at: event.at, event: event.id } };
       if (!forward && d.phase === "ReturnRequired") {
-        track();
-        mark("Verified");
+        await track();
+        await mark("Verified");
         continue;
       }
       if (forward && d.revision >= 2) {
-        track();
-        mark("Verified");
+        await track();
+        await mark("Verified");
         continue;
       }
     }
@@ -249,18 +253,18 @@ export function nextCarrier(d) {
       ship &&
       ["Accepted", "InTransit"].includes(ship.status)
     ) {
-      track();
-      mark("Verified");
+      await track();
+      await mark("Verified");
       continue;
     }
     if (event.kind === "Delivered") {
       if (!ship || !["Accepted", "InTransit"].includes(ship.status)) {
-        if (ship?.status === "Delivered") mark("Superseded");
+        if (ship?.status === "Delivered") await mark("Superseded");
         continue;
       }
       if (event.at < ship.last_at || event.at < d.chain_since) {
-        mark("Exception");
-        alert(d, "CarrierTimestampConflict");
+        await mark("Exception");
+        await alert(d, "CarrierTimestampConflict");
         continue;
       }
       if (d.phase === (forward ? "Shipped" : "ReturnRequired"))
@@ -268,19 +272,20 @@ export function nextCarrier(d) {
     }
   }
 }
-export function finishCarrier(id) {
-  for (const row of all(
-    "SELECT i.status,i.payload,e.id,e.kind,e.leg,e.at FROM intents i JOIN carrier_events e ON e.id=json_extract(i.payload,'$.event') WHERE i.deal=? AND e.state='Queued' AND i.status IN ('Confirmed','Failed')",
+export async function finishCarrier(id) {
+  const rows = await all(
+    `SELECT i.status,i.payload,e.id,e.kind,e.leg,e.at FROM intents i JOIN carrier_events e ON e.id=${jsonText("i.payload", "event")} WHERE i.deal=? AND e.state='Queued' AND i.status IN ('Confirmed','Failed')`,
     id,
-  )) {
+  );
+  for (const row of rows) {
     const success = row.status === "Confirmed";
-    run(
+    await run(
       "UPDATE carrier_events SET state=? WHERE id=?",
       success ? "Verified" : "Exception",
       row.id,
     );
     if (success)
-      run(
+      await run(
         "UPDATE shipments SET status=?,last_at=? WHERE deal=? AND leg=? AND last_at<=?",
         row.kind,
         row.at,
@@ -288,6 +293,6 @@ export function finishCarrier(id) {
         row.leg,
         row.at,
       );
-    else alert(deal(id), "CarrierConfirmationFailed");
+    else await alert(await deal(id), "CarrierConfirmationFailed");
   }
 }

@@ -7,13 +7,13 @@ import {
   string,
   verifyMessage,
 } from "./common.mjs";
-import { atomic, log, one, run } from "./db.mjs";
+import { atomic, jsonText, log, one, run } from "./db.mjs";
 
 export const origin = () =>
   new URL(process.env.VPAY_ORIGIN || "http://localhost:3000").origin;
 export const admin = (address) =>
   Boolean(address && address === process.env.VPAY_ADMIN_ADDRESS);
-export function challenge(address) {
+export async function challenge(address) {
   publicKey(address);
   const id = secret(),
     expires = now() + 300;
@@ -24,20 +24,20 @@ export function challenge(address) {
     id,
     "Expires " + new Date(expires * 1000).toISOString(),
   ].join("\n");
-  return atomic(() => {
-    run("DELETE FROM challenges WHERE expires<=?", now());
+  return atomic(async () => {
+    await run("DELETE FROM challenges WHERE expires<=?", now());
     insist(
-      one("SELECT count(*) AS n FROM challenges WHERE address=?", address).n <
-        16,
+      (await one("SELECT count(*) AS n FROM challenges WHERE address=?", address))
+        .n < 16,
       429,
       "Quá nhiều yêu cầu",
     );
     insist(
-      one("SELECT count(*) AS n FROM challenges").n < 10000,
+      (await one("SELECT count(*) AS n FROM challenges")).n < 10000,
       429,
       "Quá nhiều yêu cầu",
     );
-    run(
+    await run(
       "INSERT INTO challenges VALUES(?,?,?,?)",
       id,
       address,
@@ -47,9 +47,12 @@ export function challenge(address) {
     return { id, message, expires };
   });
 }
-export function login(body) {
-  return atomic(() => {
-    const row = one("SELECT * FROM challenges WHERE id=?", string(body.id, 64));
+export async function login(body) {
+  return atomic(async () => {
+    const row = await one(
+      "SELECT * FROM challenges WHERE id=?",
+      string(body.id, 64),
+    );
     insist(
       row &&
         row.expires > now() &&
@@ -57,16 +60,16 @@ export function login(body) {
       401,
       "Chữ ký hoặc yêu cầu đăng nhập không hợp lệ",
     );
-    run("DELETE FROM challenges WHERE id=?", row.id);
-    run(
-      "INSERT OR IGNORE INTO users(address,name,joined) VALUES(?,?,?)",
+    await run("DELETE FROM challenges WHERE id=?", row.id);
+    await run(
+      "INSERT INTO users(address,name,joined) VALUES(?,?,?) ON CONFLICT DO NOTHING",
       row.address,
       row.address.slice(0, 8),
       now(),
     );
     const token = secret();
-    run("DELETE FROM sessions WHERE expires<=?", now());
-    run(
+    await run("DELETE FROM sessions WHERE expires<=?", now());
+    await run(
       "INSERT INTO sessions VALUES(?,?,?,?)",
       digest(token),
       row.address,
@@ -76,17 +79,17 @@ export function login(body) {
     return { address: row.address, token };
   });
 }
-export function session(req) {
+export async function session(req) {
   const value = /(?:^|;\s*)vpay_session=([0-9a-f]{64})(?:;|$)/.exec(
     req.headers.get("cookie") || "",
   )?.[1];
   const user =
     value &&
-    one(
+    (await one(
       "SELECT u.*,s.created AS authenticated FROM sessions s JOIN users u USING(address) WHERE hash=? AND expires>?",
       digest(value),
       now(),
-    );
+    ));
   insist(user, 401, "Vui lòng kết nối Varial để đăng nhập");
   return { ...user, sessionHash: digest(value) };
 }
@@ -112,12 +115,12 @@ export function privileged(user, asAdmin) {
     "Vui lòng ký lại yêu cầu đăng nhập để xác thực",
   );
 }
-export function manageUser(user, body) {
+export async function manageUser(user, body) {
   privileged(user, true);
   const reason = string(body.reason);
   publicKey(body.address);
   insist(body.address !== user.address, 409, "Cần tài khoản riêng");
-  const target = one("SELECT * FROM users WHERE address=?", body.address);
+  const target = await one("SELECT * FROM users WHERE address=?", body.address);
   insist(target, 404, "Không tìm thấy tài khoản");
   insist(
     typeof body.enabled === "boolean" &&
@@ -129,28 +132,28 @@ export function manageUser(user, body) {
   // Require reassignment on Stellar before removing an active resolver.
   if (!body.enabled && target.resolver)
     insist(
-      !one(
-        "SELECT hash FROM intents WHERE action='assign' AND json_extract(payload,'$.resolver')=? AND status IN ('Prepared','Submitted','RecoveryRequired')",
+      !(await one(
+        `SELECT hash FROM intents WHERE action='assign' AND ${jsonText("payload", "resolver")}=? AND status IN ('Prepared','Submitted','RecoveryRequired')`,
         body.address,
-      ),
+      )),
       409,
       "Đang đối soát phân công",
     );
   if (!body.enabled && target.resolver)
     insist(
-      !one(
+      !(await one(
         "SELECT id FROM deals WHERE assigned=? AND phase NOT IN ('Released','Refunded','Split')",
         body.address,
-      ),
+      )),
       409,
       "Cần chuyển hồ sơ trên Stellar trước",
     );
-  run(
+  await run(
     "UPDATE users SET " + col + "=? WHERE address=?",
     Number(col === "disabled" ? !body.enabled : body.enabled),
     body.address,
   );
-  log(
+  await log(
     null,
     user.address,
     "UserPermission",

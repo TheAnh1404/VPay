@@ -96,12 +96,15 @@ function inspectEnvironment() {
     );
     logInfo(
       "dev:all",
-      "Tip: Copy apps/api/.env.example to apps/api/.env.local and fill secrets to enable Testnet escrow, carrier webhook, and /api/v1/worker/tick.",
+      "Tip: Copy apps/api/.env.example to apps/api/.env.local and fill DATABASE_URL / secrets to enable Neon PostgreSQL and Testnet escrow.",
     );
   } else {
+    const dbMode = apiEnvInfo.env.DATABASE_URL?.trim()
+      ? "PostgreSQL (DATABASE_URL)"
+      : `SQLite (${apiEnvInfo.env.VPAY_DB || "./data/vpay.sqlite"})`;
     logInfo(
       "dev:all",
-      `Loaded API env files: ${apiEnvInfo.foundFiles.join(", ")}`,
+      `Loaded API env files: ${apiEnvInfo.foundFiles.join(", ")} | Database: ${dbMode}`,
     );
   }
 
