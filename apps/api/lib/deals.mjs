@@ -4,25 +4,100 @@ import {
   digest,
   insist,
   integer,
+  networkName,
   now,
   secret,
   string,
 } from "./common.mjs";
 import { admin, privileged } from "./accounts.mjs";
-import { alert, all, atomic, log, one, run } from "./db.mjs";
+import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
+import {
+  computeIndicativeVnd,
+  computeQuoteBindingHash,
+  computeVndQuoteMath,
+  fetchFxSnapshot,
+  formatRateDisplay,
+  fxConfig,
+  signQuoteHmac,
+} from "./fx.mjs";
+import {
+  getContractRegistry,
+  resolveContractConfig,
+  usdcIssuer,
+} from "./stellar.mjs";
 
 export const final = (phase) =>
   ["Released", "Refunded", "Split", "Cancelled"].includes(phase);
-const casePhases = ["Disputed", "ReturnRequired", "ReturnInspect", "ReturnDisputed"];
-export function deal(id) {
-  const d = one(
+const casePhases = [
+  "Disputed",
+  "ReturnRequired",
+  "ReturnInspect",
+  "ReturnDisputed",
+];
+
+function formatQuoteRow(q) {
+  if (!q) return null;
+  const expired = q.status === "Active" && Number(q.expires_at) <= now();
+  return {
+    id: q.id,
+    deal: q.deal,
+    termsVersion: Number(q.terms_version),
+    termsHash: q.terms_hash,
+    bindingHash: q.binding_hash,
+    priceVnd: q.price_vnd,
+    fxRateNum: q.fx_rate_num,
+    fxRateDen: q.fx_rate_den,
+    fxRateDisplay: formatRateDisplay(q.fx_rate_num, q.fx_rate_den),
+    spreadBps: Number(q.spread_bps),
+    rawUsdcMinor: q.raw_usdc_minor,
+    roundedUsdcMinor: q.rounded_usdc_minor,
+    roundingMode: q.rounding_mode,
+    sources: JSON.parse(q.sources_json),
+    fetchedAt: Number(q.fetched_at),
+    expiresAt: Number(q.expires_at),
+    status: expired ? "Expired" : q.status,
+  };
+}
+
+export async function deal(id) {
+  const d = await one(
     "SELECT d.*,t.body,t.hash FROM deals d JOIN terms t ON t.deal=d.id AND t.version=d.version WHERE d.id=?",
     id,
   );
   insist(d, 404, "Không tìm thấy giao dịch");
   const { body, invite, ...safe } = d;
-  return { ...safe, terms: JSON.parse(body) };
+  const parsedTerms = JSON.parse(body);
+  const qRow = d.quote_id
+    ? await one("SELECT * FROM quotes WHERE id=?", d.quote_id)
+    : null;
+  const activeQuote = formatQuoteRow(qRow);
+  const escrowAsset = d.escrow_asset || parsedTerms.escrowAsset || parsedTerms.asset || "XLM";
+  const escrowIssuer = d.escrow_issuer ?? parsedTerms.escrowIssuer ?? null;
+  const tokenContract = d.token_contract ?? parsedTerms.tokenContract ?? null;
+  const pricingMode = d.pricing_mode || parsedTerms.pricingMode || "ASSET_FIXED";
+  const amountMinor =
+    d.funded_amount_minor ||
+    d.amount_minor ||
+    (pricingMode === "VND_QUOTED"
+      ? activeQuote?.roundedUsdcMinor ?? null
+      : parsedTerms.amount);
+
+  return {
+    ...safe,
+    escrowAsset,
+    escrowIssuer,
+    tokenContract,
+    pricingMode,
+    displayCurrency: d.display_currency || "VND",
+    amountMinor,
+    quotedVnd: d.quoted_vnd ?? parsedTerms.amountVnd ?? null,
+    fundedAmountMinor: d.funded_amount_minor ?? null,
+    quoteId: d.quote_id ?? null,
+    activeQuote,
+    terms: parsedTerms,
+  };
 }
+
 export function access(user, d) {
   insist(
     user.address === d.seller ||
@@ -33,46 +108,142 @@ export function access(user, d) {
     "Không có quyền xem hồ sơ",
   );
 }
+
 function seller(user, d) {
   insist(d.seller === user.address, 403, "Cần người bán");
 }
-export function currentPolicy() {
-  const row = one("SELECT * FROM policy ORDER BY version DESC LIMIT 1");
+
+export async function currentPolicy() {
+  const row = await one("SELECT * FROM policy ORDER BY version DESC LIMIT 1");
   return { version: row.version, ...JSON.parse(row.body) };
 }
-export function policyUpdate(user, b) {
+
+export async function policyUpdate(user, b) {
   privileged(user, true);
-  const { version, ...p } = currentPolicy();
+  const { version, ...p } = await currentPolicy();
   for (const key of Object.keys(p))
     p[key] = integer(b[key] ?? p[key], key === "reserve" ? 60 : 1, 2592000);
-  run("INSERT INTO policy VALUES(?,?)", version + 1, JSON.stringify(p));
-  log(null, user.address, "PolicyChanged", { version: version + 1 }, "staff");
+  await run("INSERT INTO policy VALUES(?,?)", version + 1, JSON.stringify(p));
+  await log(
+    null,
+    user.address,
+    "PolicyChanged",
+    { version: version + 1 },
+    "staff",
+  );
   return currentPolicy();
 }
-function terms(b, p) {
+
+async function resolveTermsSpec(b, p) {
+  const reg = await getContractRegistry().catch(() => []);
+  const requestedMode = b.pricingMode ? string(b.pricingMode, 32) : null;
+  const requestedAsset = b.escrowAsset
+    ? string(b.escrowAsset, 16).toUpperCase()
+    : null;
+
+  let pricingMode = requestedMode;
+  if (!pricingMode) {
+    if (b.amountVnd !== undefined && b.amount === undefined) {
+      pricingMode = "VND_QUOTED";
+    } else if (requestedAsset === "USDC") {
+      pricingMode = "USDC_FIXED";
+    } else if (requestedAsset === "XLM") {
+      pricingMode = "XLM_FIXED";
+    } else if (reg.some((c) => c.status === "active" && c.assetCode === "USDC")) {
+      pricingMode = "USDC_FIXED";
+    } else {
+      pricingMode = "XLM_FIXED";
+    }
+  }
+  insist(
+    ["USDC_FIXED", "VND_QUOTED", "XLM_FIXED", "ASSET_FIXED"].includes(
+      pricingMode,
+    ),
+    400,
+    "Chế độ định giá không hợp lệ",
+  );
+
+  const targetAsset =
+    pricingMode === "VND_QUOTED"
+      ? "USDC"
+      : requestedAsset || (pricingMode === "USDC_FIXED" ? "USDC" : "XLM");
+  if (pricingMode === "VND_QUOTED") {
+    insist(
+      targetAsset === "USDC",
+      400,
+      "Định giá VND khóa tỷ giá chỉ hỗ trợ ký quỹ USDC",
+    );
+  }
+
+  let cfg = await resolveContractConfig(targetAsset, null);
+  if (reg.length > 0) {
+    insist(
+      cfg && cfg.status === "active",
+      409,
+      "Tài sản hoặc hợp đồng chưa được kích hoạt cho giao dịch mới",
+    );
+  } else {
+    cfg = {
+      contractId: null,
+      assetCode: targetAsset,
+      assetType: targetAsset === "XLM" ? "native" : "credit_alphanum4",
+      issuer: targetAsset === "USDC" ? usdcIssuer() : null,
+      tokenContractId: null,
+      decimals: 7,
+      status: "active",
+    };
+  }
+
+  const fxCfg = fxConfig();
+  let minorAmount = "0";
+  let priceVnd = null;
+  if (pricingMode === "VND_QUOTED") {
+    insist(b.amountVnd !== undefined, 400, "Thiếu giá trị VND");
+    priceVnd = amount(String(b.amountVnd), 1n);
+  } else {
+    minorAmount = amount(b.amount);
+  }
+
   return {
-    title: string(b.title, 160),
-    description: string(b.description),
-    quantity: integer(b.quantity, 1, 100000),
-    condition: string(b.condition, 1000),
-    commitments: string(b.commitments),
-    returnTerms: string(b.returnTerms),
-    amount: amount(b.amount),
-    asset: "XLM",
-    network: "TESTNET",
-    fee: "0",
-    inspection: integer(b.inspection ?? p.inspection, 1, 2592000),
-    ship_window: integer(b.ship_window ?? p.ship_window, 1, 2592000),
-    return_window: p.return_window,
-    reserve: p.reserve,
-    review: p.review,
-    invite: p.invite,
-    policy: p.version,
+    cfg,
+    t: {
+      title: string(b.title, 160),
+      description: string(b.description),
+      quantity: integer(b.quantity, 1, 100000),
+      condition: string(b.condition, 1000),
+      commitments: string(b.commitments),
+      returnTerms: string(b.returnTerms),
+      amount: minorAmount,
+      amountVnd: priceVnd,
+      asset: cfg.assetCode,
+      escrowAsset: cfg.assetCode,
+      escrowIssuer: cfg.issuer,
+      tokenContract: cfg.tokenContractId,
+      contractId: cfg.contractId,
+      decimals: 7,
+      pricingMode,
+      displayCurrency: "VND",
+      maxSlippageBps:
+        b.maxSlippageBps !== undefined
+          ? integer(b.maxSlippageBps, 0, 2000)
+          : fxCfg.maxSlippageBps,
+      quoteTtlSeconds: fxCfg.quoteTtlSeconds,
+      network: networkName(),
+      fee: "0",
+      inspection: integer(b.inspection ?? p.inspection, 1, 2592000),
+      ship_window: integer(b.ship_window ?? p.ship_window, 1, 2592000),
+      return_window: p.return_window,
+      reserve: p.reserve,
+      review: p.review,
+      invite: p.invite,
+      policy: p.version,
+    },
   };
 }
-function storeTerms(id, version, t) {
+
+async function storeTerms(id, version, t) {
   const body = JSON.stringify(t);
-  run(
+  await run(
     "INSERT INTO terms VALUES(?,?,?,?)",
     id,
     version,
@@ -80,12 +251,15 @@ function storeTerms(id, version, t) {
     body,
   );
 }
-export function create(user, b) {
+
+export async function create(user, b) {
   insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const key = string(b.requestId, 100, 8),
     hash = digest(JSON.stringify(b));
-  return atomic(() => {
-    const previous = one(
+  const policy = await currentPolicy();
+  const { cfg, t } = await resolveTermsSpec(b, policy);
+  return atomic(async () => {
+    const previous = await one(
       "SELECT * FROM replay WHERE actor=? AND key=?",
       user.address,
       key,
@@ -98,21 +272,40 @@ export function create(user, b) {
       );
       return JSON.parse(previous.result);
     }
-    const t = terms(b, currentPolicy()),
-      id = secret(),
+    const id = secret(),
       invitation = secret();
-    run(
-      "INSERT INTO deals(id,seller,invite,invite_until,created) VALUES(?,?,?,?,?)",
+    await run(
+      `INSERT INTO deals(
+        id,seller,invite,invite_until,created,
+        escrow_asset,escrow_issuer,token_contract,pricing_mode,display_currency,amount_minor,quoted_vnd
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       user.address,
       digest(invitation),
       now() + t.invite,
       now(),
+      cfg.assetCode,
+      cfg.issuer,
+      cfg.tokenContractId,
+      t.pricingMode,
+      "VND",
+      t.pricingMode === "VND_QUOTED" ? null : t.amount,
+      t.amountVnd,
     );
-    storeTerms(id, 1, t);
-    log(id, user.address, "Created", { version: 1 });
-    const result = { id, invitation, version: 1 };
-    run(
+    await storeTerms(id, 1, t);
+    await log(id, user.address, "Created", {
+      version: 1,
+      pricingMode: t.pricingMode,
+      escrowAsset: cfg.assetCode,
+    });
+    const result = {
+      id,
+      invitation,
+      version: 1,
+      pricingMode: t.pricingMode,
+      escrowAsset: cfg.assetCode,
+    };
+    await run(
       "INSERT INTO replay VALUES(?,?,?,?)",
       user.address,
       key,
@@ -122,8 +315,9 @@ export function create(user, b) {
     return result;
   });
 }
-function invitation(token) {
-  const row = one(
+
+async function invitation(token) {
+  const row = await one(
     "SELECT id FROM deals WHERE invite=? AND invite_until>? AND phase IN ('AwaitingBuyer','Reserved')",
     digest(string(token, 128)),
     now(),
@@ -131,18 +325,29 @@ function invitation(token) {
   insist(row, 404, "Lời mời đã dùng, hết hạn hoặc không hợp lệ");
   return deal(row.id);
 }
-export function preview(token) {
-  const d = invitation(token);
+
+export async function preview(token) {
+  const d = await invitation(token);
+  const sellerRow = await one("SELECT name FROM users WHERE address=?", d.seller);
   return {
     id: d.id,
-    sellerName: one("SELECT name FROM users WHERE address=?", d.seller).name,
+    sellerName: sellerRow.name,
     title: d.terms.title,
     ship_window: d.terms.ship_window,
     return_window: d.terms.return_window,
     quantity: d.terms.quantity,
     amount: d.terms.amount,
-    asset: d.terms.asset,
-    network: "TESTNET",
+    amountMinor: d.amountMinor,
+    amountVnd: d.quotedVnd,
+    asset: d.escrowAsset,
+    escrowAsset: d.escrowAsset,
+    escrowIssuer: d.escrowIssuer,
+    tokenContract: d.tokenContract,
+    contractId: d.terms.contractId ?? d.contract ?? null,
+    decimals: 7,
+    pricingMode: d.pricingMode,
+    displayCurrency: "VND",
+    network: networkName(),
     inspection: d.terms.inspection,
     fee: d.terms.fee,
     commitments: d.terms.commitments,
@@ -151,8 +356,9 @@ export function preview(token) {
     hash: d.hash,
   };
 }
-export function offeredTerms(user, token) {
-  const d = invitation(token);
+
+export async function offeredTerms(user, token) {
+  const d = await invitation(token);
   insist(
     !user.disabled &&
       (!d.buyer ||
@@ -162,12 +368,17 @@ export function offeredTerms(user, token) {
     409,
     "Đã có người giữ chỗ",
   );
-  return { ...preview(token), ...d.terms, ownOffer: d.seller === user.address };
+  return {
+    ...(await preview(token)),
+    ...d.terms,
+    ownOffer: d.seller === user.address,
+  };
 }
-export function accept(user, token, b) {
+
+export async function accept(user, token, b) {
   insist(!user.disabled, 403, "Tài khoản bị hạn chế");
-  return atomic(() => {
-    const d = invitation(token);
+  return atomic(async () => {
+    const d = await invitation(token);
     insist(
       user.address !== d.seller,
       403,
@@ -186,27 +397,187 @@ export function accept(user, token, b) {
       "Đã có người giữ chỗ",
     );
     if (d.buyer !== user.address || expired) {
-      run(
-        "UPDATE deals SET buyer=?,reserved_until=?,phase='Reserved' WHERE id=?",
-        user.address,
-        now() + d.terms.reserve,
+      await run(
+        "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
         d.id,
       );
-      run(
+      await run(
+        "UPDATE deals SET buyer=?,reserved_until=?,phase='Reserved',quote_id=NULL,amount_minor=? WHERE id=?",
+        user.address,
+        now() + d.terms.reserve,
+        d.pricingMode === "VND_QUOTED" ? null : d.terms.amount,
+        d.id,
+      );
+      await run(
         "INSERT INTO acceptances(deal,version,buyer,accepted) VALUES(?,?,?,?)",
         d.id,
         d.version,
         user.address,
         now(),
       );
-      log(d.id, user.address, "Accepted", { version: d.version, hash: d.hash });
+      await log(d.id, user.address, "Accepted", {
+        version: d.version,
+        hash: d.hash,
+      });
     }
     return deal(d.id);
   });
 }
-export function edit(user, id, action, b) {
-  return atomic(() => {
-    const d = deal(id);
+
+export async function createQuote(user, id) {
+  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
+  const initial = await deal(id);
+  access(user, initial);
+  insist(initial.buyer === user.address, 403, "Cần người mua đang giữ chỗ");
+  insist(
+    initial.pricingMode === "VND_QUOTED",
+    409,
+    "Giao dịch này không dùng chế độ khóa tỷ giá VND",
+    "NOT_VND_QUOTED",
+  );
+  insist(
+    initial.phase === "Reserved",
+    409,
+    "Giao dịch đang xử lý hoặc không ở trạng thái giữ chỗ",
+    initial.phase === "Processing" ? "PENDING_TX_IN_FLIGHT" : "INVALID_PHASE",
+  );
+  insist(
+    initial.reserved_until > now() + 5,
+    409,
+    "Thời gian giữ chỗ đã hết hạn",
+    "RESERVATION_EXPIRED",
+  );
+  const pendingIntent = await one(
+    "SELECT hash FROM intents WHERE deal=? AND action='fund' AND status IN ('Prepared','Submitted','RecoveryRequired') LIMIT 1",
+    id,
+  );
+  insist(
+    !pendingIntent,
+    409,
+    "Đang có lệnh ký quỹ chờ đối soát, chưa thể lấy tỷ giá mới",
+    "PENDING_TX_IN_FLIGHT",
+  );
+
+  const snapshot = await fetchFxSnapshot();
+  const cfg = fxConfig();
+  const math = computeVndQuoteMath({
+    priceVnd: initial.quotedVnd,
+    fxRateNum: snapshot.fxRateNum,
+    fxRateDen: snapshot.fxRateDen,
+    spreadBps: snapshot.spreadBps,
+  });
+
+  return atomic(async () => {
+    const d = await deal(id);
+    insist(d.buyer === user.address, 403, "Cần người mua đang giữ chỗ");
+    insist(
+      d.phase === "Reserved",
+      409,
+      "Giao dịch đang xử lý hoặc không ở trạng thái giữ chỗ",
+      d.phase === "Processing" ? "PENDING_TX_IN_FLIGHT" : "INVALID_PHASE",
+    );
+    insist(
+      d.reserved_until > now() + 5,
+      409,
+      "Thời gian giữ chỗ đã hết hạn",
+      "RESERVATION_EXPIRED",
+    );
+    const racedIntent = await one(
+      "SELECT hash FROM intents WHERE deal=? AND action='fund' AND status IN ('Prepared','Submitted','RecoveryRequired') LIMIT 1",
+      id,
+    );
+    insist(
+      !racedIntent,
+      409,
+      "Đang có lệnh ký quỹ chờ đối soát, chưa thể lấy tỷ giá mới",
+      "PENDING_TX_IN_FLIGHT",
+    );
+
+    const tNow = now();
+    const expiresAt = Math.min(d.reserved_until, tNow + cfg.quoteTtlSeconds);
+    const quoteId = secret();
+    const bindingHash = computeQuoteBindingHash({
+      termsHash: d.hash,
+      quoteId,
+      escrowAsset: d.escrowAsset,
+      escrowIssuer: d.escrowIssuer,
+      tokenContract: d.tokenContract,
+      pricingMode: d.pricingMode,
+      priceVnd: d.quotedVnd,
+      roundedUsdcMinor: math.roundedUsdcMinor,
+      expiresAt,
+    });
+    const row = {
+      id: quoteId,
+      deal: d.id,
+      terms_version: d.version,
+      terms_hash: d.hash,
+      binding_hash: bindingHash,
+      price_vnd: String(d.quotedVnd),
+      fx_rate_num: snapshot.fxRateNum,
+      fx_rate_den: snapshot.fxRateDen,
+      spread_bps: snapshot.spreadBps,
+      raw_usdc_minor: math.rawUsdcMinor,
+      rounded_usdc_minor: math.roundedUsdcMinor,
+      rounding_mode: math.roundingMode,
+      sources_json: JSON.stringify(snapshot.sources),
+      fetched_at: snapshot.fetchedAt,
+      expires_at: expiresAt,
+      status: "Active",
+      created: tNow,
+    };
+    const hmac = signQuoteHmac(row);
+
+    await run(
+      "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
+      d.id,
+    );
+    await run(
+      `INSERT INTO quotes(
+        id,deal,terms_version,terms_hash,binding_hash,price_vnd,
+        fx_rate_num,fx_rate_den,spread_bps,raw_usdc_minor,rounded_usdc_minor,
+        rounding_mode,sources_json,fetched_at,expires_at,status,hmac,created
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      row.id,
+      row.deal,
+      row.terms_version,
+      row.terms_hash,
+      row.binding_hash,
+      row.price_vnd,
+      row.fx_rate_num,
+      row.fx_rate_den,
+      row.spread_bps,
+      row.raw_usdc_minor,
+      row.rounded_usdc_minor,
+      row.rounding_mode,
+      row.sources_json,
+      row.fetched_at,
+      row.expires_at,
+      row.status,
+      hmac,
+      row.created,
+    );
+    await run(
+      "UPDATE deals SET quote_id=?,amount_minor=? WHERE id=?",
+      row.id,
+      row.rounded_usdc_minor,
+      d.id,
+    );
+    await log(d.id, user.address, "QuoteCreated", {
+      quoteId: row.id,
+      roundedUsdcMinor: row.rounded_usdc_minor,
+      priceVnd: row.price_vnd,
+      expiresAt: row.expires_at,
+    });
+    return formatQuoteRow({ ...row, hmac });
+  });
+}
+
+export async function edit(user, id, action, b) {
+  const policy = action === "terms" ? await currentPolicy() : null;
+  const spec = action === "terms" ? await resolveTermsSpec(b, policy) : null;
+  return atomic(async () => {
+    const d = await deal(id);
     insist(
       ["AwaitingBuyer", "Reserved"].includes(d.phase),
       409,
@@ -214,39 +585,68 @@ export function edit(user, id, action, b) {
     );
     if (action === "leave") {
       insist(d.buyer === user.address, 403, "Cần người mua");
-      run(
-        "UPDATE deals SET buyer=NULL,reserved_until=NULL,phase='AwaitingBuyer' WHERE id=?",
+      await run(
+        "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
+        id,
+      );
+      await run(
+        "UPDATE deals SET buyer=NULL,reserved_until=NULL,quote_id=NULL,amount_minor=?,phase='AwaitingBuyer' WHERE id=?",
+        d.pricingMode === "VND_QUOTED" ? null : d.terms.amount,
         id,
       );
     } else {
       seller(user, d);
-      if (action === "cancel")
-        run("UPDATE deals SET invite=NULL,phase='Cancelled' WHERE id=?", id);
-      else if (action === "invite") {
-        const token = secret();
-        run(
-          "UPDATE deals SET invite=?,invite_until=?,buyer=NULL,reserved_until=NULL,phase='AwaitingBuyer' WHERE id=?",
-          digest(token),
-          now() + d.terms.invite,
+      if (action === "cancel") {
+        await run(
+          "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
           id,
         );
-        log(id, user.address, "InviteRotated");
+        await run(
+          "UPDATE deals SET invite=NULL,quote_id=NULL,phase='Cancelled' WHERE id=?",
+          id,
+        );
+      } else if (action === "invite") {
+        const token = secret();
+        await run(
+          "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
+          id,
+        );
+        await run(
+          "UPDATE deals SET invite=?,invite_until=?,buyer=NULL,reserved_until=NULL,quote_id=NULL,amount_minor=?,phase='AwaitingBuyer' WHERE id=?",
+          digest(token),
+          now() + d.terms.invite,
+          d.pricingMode === "VND_QUOTED" ? null : d.terms.amount,
+          id,
+        );
+        await log(id, user.address, "InviteRotated");
         return { invitation: token };
       } else {
         insist(b.version === d.version, 409, "Phiên bản cũ");
-        const t = terms(b, currentPolicy());
-        storeTerms(id, d.version + 1, t);
-        run(
-          "UPDATE deals SET version=version+1,buyer=NULL,reserved_until=NULL,phase='AwaitingBuyer' WHERE id=?",
+        await run(
+          "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
+          id,
+        );
+        await storeTerms(id, d.version + 1, spec.t);
+        await run(
+          `UPDATE deals SET version=version+1,buyer=NULL,reserved_until=NULL,quote_id=NULL,
+            escrow_asset=?,escrow_issuer=?,token_contract=?,pricing_mode=?,amount_minor=?,quoted_vnd=?,
+            phase='AwaitingBuyer' WHERE id=?`,
+          spec.cfg.assetCode,
+          spec.cfg.issuer,
+          spec.cfg.tokenContractId,
+          spec.t.pricingMode,
+          spec.t.pricingMode === "VND_QUOTED" ? null : spec.t.amount,
+          spec.t.amountVnd,
           id,
         );
       }
     }
-    log(id, user.address, action, { version: d.version });
-    return { id, phase: deal(id).phase };
+    await log(id, user.address, action, { version: d.version });
+    return { id, phase: (await deal(id)).phase };
   });
 }
-export function list(user, role, phase, query = new URLSearchParams()) {
+
+export async function list(user, role, phase, query = new URLSearchParams()) {
   const where =
     role === "buying"
       ? "buyer=?"
@@ -276,14 +676,16 @@ export function list(user, role, phase, query = new URLSearchParams()) {
   const id = query.get("id") || "";
   const casesOnly = query.get("cases") === "1";
   // Keep settled cases discoverable, including revisions recovered after a missed poll.
-  const caseFilter = casesOnly ? ` AND (
+  const caseFilter = casesOnly
+    ? ` AND (
     phase IN (?,?,?,?) OR EXISTS (
       SELECT 1 FROM chain_receipts r WHERE r.deal=deals.id AND r.phase IN (?,?,?,?)
     ) OR EXISTS (
       SELECT 1 FROM events e WHERE e.deal=deals.id AND e.kind='EscrowConfirmed'
-      AND json_extract(e.body,'$.phase') IN (?,?,?,?)
-    ))` : "";
-  return all(
+      AND ${jsonText("e.body", "phase")} IN (?,?,?,?)
+    ))`
+    : "";
+  const rows = await all(
     "SELECT id FROM deals WHERE " +
       where +
       caseFilter +
@@ -298,99 +700,202 @@ export function list(user, role, phase, query = new URLSearchParams()) {
     id,
     limit,
     offset,
-  ).map((row) => deal(row.id));
+  );
+  return Promise.all(rows.map((row) => deal(row.id)));
 }
+
 export function financial(d) {
   const funded = d.revision > 0,
     settled = ["Released", "Refunded", "Split"].includes(d.phase);
-  const total = BigInt(d.terms.amount),
-    share = BigInt(d.buyer_share);
+  const total = BigInt(
+      d.funded_amount_minor ||
+        d.fundedAmountMinor ||
+        d.amount_minor ||
+        d.amountMinor ||
+        d.terms.amount ||
+        "0",
+    ),
+    share = BigInt(d.buyer_share || "0");
+  const asset = d.escrowAsset || d.escrow_asset || d.terms.asset || "XLM";
+  const issuer = d.escrowIssuer ?? d.escrow_issuer ?? d.terms.escrowIssuer ?? null;
+  const locked = funded && !settled ? total.toString() : "0";
+  const expectedSeller = funded && !settled ? (total - share).toString() : "0";
+  const paidBuyer = settled ? share.toString() : "0";
+  const paidSeller = settled ? (total - share).toString() : "0";
   return {
-    asset: "XLM",
-    network: "TESTNET",
+    asset,
+    issuer,
+    decimals: 7,
+    network: networkName(),
     payment: funded
       ? "Funded"
       : d.phase === "Processing"
         ? "Processing"
         : "Unpaid",
-    lockedStroops: funded && !settled ? total.toString() : "0",
-    expectedSellerStroops:
-      funded && !settled ? (total - share).toString() : "0",
-    paidBuyerStroops: settled ? share.toString() : "0",
-    paidSellerStroops: settled ? (total - share).toString() : "0",
+    lockedMinor: locked,
+    expectedSellerMinor: expectedSeller,
+    paidBuyerMinor: paidBuyer,
+    paidSellerMinor: paidSeller,
+    lockedStroops: locked,
+    expectedSellerStroops: expectedSeller,
+    paidBuyerStroops: paidBuyer,
+    paidSellerStroops: paidSeller,
   };
 }
-export function dashboard(address) {
-  const rows = all(
-    "SELECT d.seller,d.phase,d.revision,d.buyer_share,t.body FROM deals d JOIN terms t ON t.deal=d.id AND t.version=d.version WHERE d.seller=? OR d.buyer=?",
+
+export async function dashboard(address) {
+  const rows = await all(
+    `SELECT d.seller,d.phase,d.revision,d.buyer_share,d.escrow_asset,d.escrow_issuer,
+      d.amount_minor,d.funded_amount_minor,t.body
+     FROM deals d JOIN terms t ON t.deal=d.id AND t.version=d.version
+     WHERE d.seller=? OR d.buyer=?`,
     address,
     address,
   );
   let active = 0,
     disputes = 0,
-    buying = 0,
-    locked = 0n,
-    expected = 0n;
+    buying = 0;
+  const buckets = new Map();
+  const getBucket = (asset, issuer) => {
+    const key = asset === "XLM" ? "XLM" : `${asset}:${issuer || ""}`;
+    if (!buckets.has(key)) {
+      buckets.set(key, {
+        key,
+        asset,
+        issuer: issuer ?? null,
+        decimals: 7,
+        locked: 0n,
+        expected: 0n,
+      });
+    }
+    return buckets.get(key);
+  };
+
   for (const row of rows) {
-    const f = financial({ ...row, terms: JSON.parse(row.body) });
+    const parsedTerms = JSON.parse(row.body);
+    const f = financial({ ...row, terms: parsedTerms });
+    const b = getBucket(f.asset, f.issuer);
     if (!final(row.phase)) active++;
     if (casePhases.includes(row.phase)) disputes++;
-    if (row.seller === address) expected += BigInt(f.expectedSellerStroops);
+    if (row.seller === address) b.expected += BigInt(f.expectedSellerMinor);
     else {
       buying++;
-      locked += BigInt(f.lockedStroops);
+      b.locked += BigInt(f.lockedMinor);
     }
   }
+
+  const totalsByAsset = {};
+  for (const b of buckets.values()) {
+    const prev = totalsByAsset[b.asset];
+    totalsByAsset[b.asset] = prev
+      ? {
+          asset: b.asset,
+          issuer: prev.issuer === b.issuer ? b.issuer : null,
+          decimals: 7,
+          buyerLockedMinor: (
+            BigInt(prev.buyerLockedMinor) + b.locked
+          ).toString(),
+          sellerExpectedMinor: (
+            BigInt(prev.sellerExpectedMinor) + b.expected
+          ).toString(),
+        }
+      : {
+          asset: b.asset,
+          issuer: b.issuer,
+          decimals: 7,
+          buyerLockedMinor: String(b.locked),
+          sellerExpectedMinor: String(b.expected),
+        };
+  }
+
+  const xlmBucket = totalsByAsset.XLM;
+  const singleFallback =
+    !xlmBucket && Object.keys(totalsByAsset).length === 1
+      ? Object.values(totalsByAsset)[0]
+      : null;
+
   return {
     active,
     disputes,
     buying,
     selling: rows.length - buying,
-    buyerLockedStroops: String(locked),
-    sellerExpectedStroops: String(expected),
+    buyerLockedStroops: xlmBucket?.buyerLockedMinor ?? "0",
+    sellerExpectedStroops: xlmBucket?.sellerExpectedMinor ?? "0",
+    primaryAsset: xlmBucket ? "XLM" : singleFallback?.asset ?? "USDC",
+    totalsByAsset,
   };
 }
-export function details(user, id) {
-  const d = deal(id);
+
+export async function details(user, id) {
+  const d = await deal(id);
   access(user, d);
-  const staff = !user.disabled && (admin(user.address) || (user.resolver && d.assigned === user.address));
-  const receipts = all(
-    "SELECT hash,action,status,created FROM intents WHERE deal=? ORDER BY created",
-    id,
-  );
-  return {
-    ...d,
-    financial: financial(d),
+  const staff =
+    !user.disabled &&
+    (admin(user.address) || (user.resolver && d.assigned === user.address));
+  const [
     receipts,
-    ledgerReceipts: all(
+    ledgerReceipts,
+    history,
+    termsHistory,
+    acceptances,
+    shipments,
+    evidence,
+  ] = await Promise.all([
+    all(
+      "SELECT hash,action,status,created FROM intents WHERE deal=? ORDER BY created",
+      id,
+    ),
+    all(
       "SELECT revision,phase,hash,ledger,at FROM chain_receipts WHERE deal=? ORDER BY revision",
       id,
     ),
-    history: all(
+    all(
       "SELECT * FROM events WHERE deal=? AND (scope='parties' OR ?=1) ORDER BY id",
       id,
       Number(staff),
     ),
-    termsHistory: all(
-      "SELECT version,hash,body FROM terms WHERE deal=? ORDER BY version",
-      id,
-    ),
-    acceptances: all(
+    all("SELECT version,hash,body FROM terms WHERE deal=? ORDER BY version", id),
+    all(
       "SELECT version,buyer,accepted FROM acceptances WHERE deal=? ORDER BY id",
       id,
     ),
-    shipments: all(
+    all(
       "SELECT leg,tracking,status,last_at,'simulated' AS provider FROM shipments WHERE deal=?",
       id,
     ),
-    evidence: all(
+    all(
       "SELECT id,actor,name,type,hash,at FROM evidence WHERE deal=?",
       id,
     ),
+  ]);
+  let indicativeFx = null;
+  if (d.escrowAsset === "USDC" && d.pricingMode !== "VND_QUOTED") {
+    const snap = await fetchFxSnapshot().catch(() => null);
+    if (snap) {
+      indicativeFx = {
+        vndPerUsdc: snap.fxRateDisplay,
+        indicativeVnd: computeIndicativeVnd(d.amountMinor, snap),
+        source: snap.sources.map((s) => s.name).join("+"),
+        fetchedAt: snap.fetchedAt,
+      };
+    }
+  }
+  return {
+    ...d,
+    financial: financial(d),
+    indicativeFx,
+    receipts,
+    ledgerReceipts,
+    history,
+    termsHistory,
+    acceptances,
+    shipments,
+    evidence,
   };
 }
-export function file(user, id, b) {
-  const d = deal(id);
+
+export async function file(user, id, b) {
+  const d = await deal(id);
   access(user, d);
   insist(
     (d.seller === user.address ||
@@ -416,17 +921,19 @@ export function file(user, id, b) {
   );
   const eid = randomUUID(),
     hash = digest(bytes);
-  return atomic(() => {
+  return atomic(async () => {
     insist(
-      one(
-        "SELECT count(*) AS n FROM evidence WHERE deal=? AND actor=?",
-        id,
-        user.address,
+      (
+        await one(
+          "SELECT count(*) AS n FROM evidence WHERE deal=? AND actor=?",
+          id,
+          user.address,
+        )
       ).n < 32,
       429,
       "Đã đạt giới hạn tệp",
     );
-    run(
+    await run(
       "INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?)",
       eid,
       id,
@@ -437,13 +944,14 @@ export function file(user, id, b) {
       bytes,
       now(),
     );
-    log(id, user.address, "EvidenceAdded", { id: eid, hash });
+    await log(id, user.address, "EvidenceAdded", { id: eid, hash });
     return { id: eid, hash };
   });
 }
-export function readFile(user, id, eid) {
-  access(user, deal(id));
-  const f = one("SELECT * FROM evidence WHERE id=? AND deal=?", eid, id);
+
+export async function readFile(user, id, eid) {
+  access(user, await deal(id));
+  const f = await one("SELECT * FROM evidence WHERE id=? AND deal=?", eid, id);
   insist(f, 404, "Không tìm thấy tệp");
   insist(digest(f.data) === f.hash, 500, "Tệp sai mã kiểm tra");
   return new Response(f.data, {
@@ -456,8 +964,9 @@ export function readFile(user, id, eid) {
     },
   });
 }
-export function note(user, id, b) {
-  const d = deal(id);
+
+export async function note(user, id, b) {
+  const d = await deal(id);
   access(user, d);
   const kind = string(b.kind, 40),
     content = string(b.content);
@@ -491,12 +1000,13 @@ export function note(user, id, b) {
       400,
       "Cần chọn bên cung cấp bằng chứng",
     );
-  if (kind === "DeclineAssignment") alert(d, "ResolverReassignmentRequired");
+  if (kind === "DeclineAssignment")
+    await alert(d, "ResolverReassignmentRequired");
   const due =
     kind === "EvidenceRequest"
       ? integer(b.due, now() + 1, now() + 2592000)
       : null;
-  log(
+  await log(
     id,
     user.address,
     kind,

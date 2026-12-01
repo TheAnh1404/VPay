@@ -13,7 +13,7 @@ import {
   verifyMessage,
 } from "../lib/common.mjs";
 import { challenge, login } from "../lib/accounts.mjs";
-import { all, db, one, run } from "../lib/db.mjs";
+import { all, closeDb, one, run } from "../lib/db.mjs";
 import {
   accept,
   create,
@@ -29,14 +29,15 @@ import { label, carrier, nextCarrier } from "../lib/logistics.mjs";
 import { handle } from "../lib/http.mjs";
 import { tick } from "../lib/worker.mjs";
 
+delete process.env.DATABASE_URL;
 const testDir = mkdtempSync(join(tmpdir(), "vpay-test-"));
 process.env.VPAY_DB = join(testDir, "test.sqlite");
-after(() => {
-  db().close();
+after(async () => {
+  await closeDb();
   rmSync(testDir, { recursive: true, force: true });
 });
 process.env.VPAY_LOGISTICS_SECRET = secret();
-function identity() {
+async function identity() {
   const keys = generateKeyPairSync("ed25519");
   const raw = Buffer.concat([
     Buffer.from([48]),
@@ -56,13 +57,13 @@ function identity() {
     .match(/.{5}/g)
     .map((s) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(s, 2)])
     .join("");
-  const c = challenge(address);
+  const c = await challenge(address);
   const signature = sign(
     null,
     Buffer.from(digest("Stellar Signed Message:\n" + c.message), "hex"),
     keys.privateKey,
   ).toString("base64");
-  const session = login({ id: c.id, signature });
+  const session = await login({ id: c.id, signature });
   return {
     address,
     token: session.token,
@@ -73,13 +74,13 @@ function identity() {
     signature,
   };
 }
-const seller = identity(),
-  buyer = identity(),
-  other = identity(),
-  resolver = identity(),
-  administrator = identity();
+const seller = await identity(),
+  buyer = await identity(),
+  other = await identity(),
+  resolver = await identity(),
+  administrator = await identity();
 process.env.VPAY_ADMIN_ADDRESS = administrator.address;
-run("UPDATE users SET resolver=1 WHERE address=?", resolver.address);
+await run("UPDATE users SET resolver=1 WHERE address=?", resolver.address);
 resolver.resolver = 1;
 const body = () => ({
   requestId: secret(),
@@ -91,11 +92,11 @@ const body = () => ({
   amount: "9007199254740993",
   quantity: 1,
 });
-function setup(join = true) {
-  const t = create(seller, body()),
-    p = preview(t.invitation);
-  if (join) accept(buyer, t.invitation, p);
-  return { t, p, d: deal(t.id) };
+async function setup(join = true) {
+  const t = await create(seller, body()),
+    p = await preview(t.invitation);
+  if (join) await accept(buyer, t.invitation, p);
+  return { t, p, d: await deal(t.id) };
 }
 function escrow(d, phase = 1, revision = 1) {
   return {
@@ -159,7 +160,7 @@ function chainDouble() {
   };
 }
 async function funded() {
-  const { d } = setup(),
+  const { d } = await setup(),
     chain = chainDouble(),
     provider = async () => chain;
   const intent = await prepare(
@@ -171,7 +172,7 @@ async function funded() {
   chain.record = escrow(d);
   chain.replies.set(intent.hash, { status: "SUCCESS", ledger: 100 });
   await reconcile(d.id, chain);
-  return { d: deal(d.id), chain, provider };
+  return { d: await deal(d.id), chain, provider };
 }
 function status(n) {
   return (err) => err instanceof ApiError && err.status === n;
@@ -191,14 +192,23 @@ async function http(path, u, body, headers = {}) {
   );
 }
 test("case list keeps settled disputes scoped to parties and filters before pagination", async () => {
-  const {d} = await funded();
-  const ordinary = setup().d;
-  applyState(d, {ledger:101, escrow:escrow(d,4,2)});
-  const rows = async (user, suffix) => (await http("transactions?cases=1&" + suffix, user)).json();
-  assert.deepEqual((await rows(buyer, "role=buying&id=" + d.id)).map(row=>row.id), [d.id]);
+  const { d } = await funded();
+  const ordinary = (await setup()).d;
+  await applyState(d, { ledger: 101, escrow: escrow(d, 4, 2) });
+  const rows = async (user, suffix) =>
+    (await http("transactions?cases=1&" + suffix, user)).json();
+  assert.deepEqual(
+    (await rows(buyer, "role=buying&id=" + d.id)).map((row) => row.id),
+    [d.id],
+  );
   assert.deepEqual(await rows(seller, "id=" + ordinary.id), []);
-  applyState(deal(d.id), {ledger:102, escrow:escrow(d,8,3)});
-  assert.deepEqual((await rows(seller, "role=selling&phase=Released&id=" + d.id + "&limit=1")).map(row=>row.id), [d.id]);
+  await applyState(await deal(d.id), { ledger: 102, escrow: escrow(d, 8, 3) });
+  assert.deepEqual(
+    (await rows(seller, "role=selling&phase=Released&id=" + d.id + "&limit=1")).map(
+      (row) => row.id,
+    ),
+    [d.id],
+  );
   assert.deepEqual(await rows(other, "id=" + d.id), []);
 });
 test("SEP-53 published vector, single-use login and cross-origin request rejection", async () => {
@@ -209,7 +219,7 @@ test("SEP-53 published vector, single-use login and cross-origin request rejecti
       "fO5dbYhXUhBMhe6kId/cuVq/AfEnHRHEvsP8vXh03M1uLpi5e46yO2Q8rEBzu3feXQewcQE5GArp88u6ePK6BA==",
     ),
   );
-  assert.throws(
+  await assert.rejects(
     () => login({ id: buyer.challenge.id, signature: buyer.signature }),
     status(401),
   );
@@ -220,37 +230,40 @@ test("SEP-53 published vector, single-use login and cross-origin request rejecti
     403,
   );
 });
-test("guest preview, versioned acceptance, unique reservation, cancel and invite rotation", () => {
+test("guest preview, versioned acceptance, unique reservation, cancel and invite rotation", async () => {
   const b = body(),
-    t = create(seller, b);
-  assert.deepEqual(create(seller, b), t);
-  const p = preview(t.invitation);
+    t = await create(seller, b);
+  assert.deepEqual(await create(seller, b), t);
+  const p = await preview(t.invitation);
   assert(!("buyer" in p || "seller" in p));
-  assert.throws(() => details(other, t.id), status(403));
-  edit(seller, t.id, "terms", { ...b, title: "Phiên bản 2", version: 1 });
-  assert.throws(() => accept(buyer, t.invitation, p), status(409));
-  const current = preview(t.invitation);
-  accept(buyer, t.invitation, current);
-  accept(buyer, t.invitation, current);
-  assert.throws(() => accept(other, t.invitation, current), status(409));
-  assert.equal(all("SELECT * FROM acceptances WHERE deal=?", t.id).length, 1);
-  edit(buyer, t.id, "leave", {});
-  const fresh = edit(seller, t.id, "invite", {});
-  assert.throws(() => preview(t.invitation), status(404));
-  accept(other, fresh.invitation, current);
-  edit(seller, t.id, "cancel", {});
-  assert.equal(deal(t.id).phase, "Cancelled");
+  await assert.rejects(() => details(other, t.id), status(403));
+  await edit(seller, t.id, "terms", { ...b, title: "Phiên bản 2", version: 1 });
+  await assert.rejects(() => accept(buyer, t.invitation, p), status(409));
+  const current = await preview(t.invitation);
+  await accept(buyer, t.invitation, current);
+  await accept(buyer, t.invitation, current);
+  await assert.rejects(() => accept(other, t.invitation, current), status(409));
   assert.equal(
-    one("SELECT count(*) AS n FROM intents WHERE deal=?", t.id).n,
+    (await all("SELECT * FROM acceptances WHERE deal=?", t.id)).length,
+    1,
+  );
+  await edit(buyer, t.id, "leave", {});
+  const fresh = await edit(seller, t.id, "invite", {});
+  await assert.rejects(() => preview(t.invitation), status(404));
+  await accept(other, fresh.invitation, current);
+  await edit(seller, t.id, "cancel", {});
+  assert.equal((await deal(t.id)).phase, "Cancelled");
+  assert.equal(
+    (await one("SELECT count(*) AS n FROM intents WHERE deal=?", t.id)).n,
     0,
   );
 });
 test("pending signature freezes terms, simulation racing an edit never returns funding permission", async () => {
-  const { d } = setup();
+  const { d } = await setup();
   const chain = chainDouble();
   const original = chain.prepare;
   chain.prepare = async (...args) => {
-    edit(seller, d.id, "terms", { ...body(), version: 1 });
+    await edit(seller, d.id, "terms", { ...body(), version: 1 });
     return original.apply(chain, args);
   };
   await assert.rejects(
@@ -262,21 +275,21 @@ test("pending signature freezes terms, simulation racing an edit never returns f
     ),
     status(409),
   );
-  assert.equal(deal(d.id).phase, "AwaitingBuyer");
+  assert.equal((await deal(d.id)).phase, "AwaitingBuyer");
   assert.equal(
-    one("SELECT count(*) AS n FROM intents WHERE deal=?", d.id).n,
+    (await one("SELECT count(*) AS n FROM intents WHERE deal=?", d.id)).n,
     0,
   );
 });
 test("RPC timeout retains one signed envelope and deduplicates confirmed financial history", async () => {
-  const { d } = setup(),
+  const { d } = await setup(),
     chain = chainDouble(),
     provider = async () => chain,
     cmd = { action: "fund", version: 1, hash: d.hash };
   const intent = await prepare(buyer, d.id, cmd, provider);
   assert.equal((await prepare(buyer, d.id, cmd, provider)).hash, intent.hash);
-  assert.throws(() => edit(seller, d.id, "cancel", {}), status(409));
-  assert.throws(
+  await assert.rejects(() => edit(seller, d.id, "cancel", {}), status(409));
+  await assert.rejects(
     () => label(seller, d.id, { leg: "outbound", tracking: "TEST-123" }),
     status(409),
   );
@@ -290,24 +303,28 @@ test("RPC timeout retains one signed envelope and deduplicates confirmed financi
     "Submitted",
   );
   assert.equal(
-    one("SELECT signed FROM intents WHERE hash=?", intent.hash).signed,
+    (await one("SELECT signed FROM intents WHERE hash=?", intent.hash)).signed,
     signedXdr,
   );
-  assert.equal(deal(d.id).phase, "Processing");
+  assert.equal((await deal(d.id)).phase, "Processing");
   chain.record = escrow(d);
   chain.replies.set(intent.hash, { status: "SUCCESS", ledger: 100 });
   await reconcile(d.id, chain);
   await reconcile(d.id, chain);
-  assert.equal(deal(d.id).phase, "Funded");
+  assert.equal((await deal(d.id)).phase, "Funded");
   assert.equal(
-    all("SELECT * FROM events WHERE deal=? AND kind='EscrowConfirmed'", d.id)
-      .length,
+    (
+      await all(
+        "SELECT * FROM events WHERE deal=? AND kind='EscrowConfirmed'",
+        d.id,
+      )
+    ).length,
     1,
   );
-  assert.equal(deal(d.id).terms.amount, "9007199254740993");
+  assert.equal((await deal(d.id)).terms.amount, "9007199254740993");
 });
 test("ledger beyond reservation cutoff required before buyer can be replaced", async () => {
-  const { d, t, p } = setup(),
+  const { d, t, p } = await setup(),
     chain = chainDouble();
   const intent = await prepare(
     buyer,
@@ -322,7 +339,7 @@ test("ledger beyond reservation cutoff required before buyer can be replaced", a
     latestLedgerCloseTime: d.reserved_until - 1,
   });
   await reconcile(d.id, chain);
-  assert.equal(deal(d.id).phase, "Processing");
+  assert.equal((await deal(d.id)).phase, "Processing");
   chain.replies.set(intent.hash, {
     status: "FAILED",
     ledger: 90,
@@ -330,7 +347,7 @@ test("ledger beyond reservation cutoff required before buyer can be replaced", a
     latestLedgerCloseTime: d.reserved_until,
   });
   await reconcile(d.id, chain);
-  assert.equal(deal(d.id).phase, "Processing");
+  assert.equal((await deal(d.id)).phase, "Processing");
   chain.replies.set(intent.hash, {
     status: "FAILED",
     ledger: 90,
@@ -338,12 +355,12 @@ test("ledger beyond reservation cutoff required before buyer can be replaced", a
     latestLedgerCloseTime: d.reserved_until,
   });
   await reconcile(d.id, chain);
-  assert.equal(deal(d.id).phase, "AwaitingBuyer");
-  assert.equal(accept(other, t.invitation, p).buyer, other.address);
+  assert.equal((await deal(d.id)).phase, "AwaitingBuyer");
+  assert.equal((await accept(other, t.invitation, p)).buyer, other.address);
 });
 test("carrier signature, binding, event ordering and replay", async () => {
   const { d } = await funded();
-  const shipment = label(seller, d.id, {
+  const shipment = await label(seller, d.id, {
     leg: "outbound",
     tracking: "SIM-" + secret().slice(0, 12),
   });
@@ -370,33 +387,33 @@ test("carrier signature, binding, event ordering and replay", async () => {
       new Headers({ "x-vpay-time": time, "x-vpay-signature": signature }),
     );
   }
-  assert.throws(
+  await assert.rejects(
     () => webhook("Delivered", "mismatch", { recipient: other.address }),
     status(409),
   );
-  assert.equal(webhook("Delivered", "delivery").status, "Queued");
-  assert.equal(nextCarrier(d), undefined);
-  webhook("Accepted", "handover");
-  webhook("Accepted", "handover");
-  assert.throws(() => webhook("Lost", "handover"), status(409));
-  assert.equal(nextCarrier(d).action, "shipped");
+  assert.equal((await webhook("Delivered", "delivery")).status, "Queued");
+  assert.equal(await nextCarrier(d), undefined);
+  await webhook("Accepted", "handover");
+  await webhook("Accepted", "handover");
+  await assert.rejects(() => webhook("Lost", "handover"), status(409));
+  assert.equal((await nextCarrier(d)).action, "shipped");
   assert.equal(
-    all("SELECT * FROM carrier_events WHERE deal=?", d.id).length,
+    (await all("SELECT * FROM carrier_events WHERE deal=?", d.id)).length,
     2,
   );
 });
 test("evidence is private, hashed and append-only; admin cannot approve a verdict", async () => {
   const { d, chain } = await funded(),
     buf = Buffer.from("255044462d312e37", "hex");
-  const f = file(seller, d.id, {
+  const f = await file(seller, d.id, {
     base64: buf.toString("base64"),
     name: "receipt.pdf",
     type: "application/pdf",
   });
   assert.equal(f.hash, digest(buf));
-  assert.throws(() => readFile(other, d.id, f.id), status(403));
+  await assert.rejects(() => readFile(other, d.id, f.id), status(403));
   assert.deepEqual(
-    Buffer.from(await readFile(buyer, d.id, f.id).arrayBuffer()),
+    Buffer.from(await (await readFile(buyer, d.id, f.id)).arrayBuffer()),
     buf,
   );
   chain.record = { ...escrow(d, 4, 2), resolver: resolver.address };
@@ -410,12 +427,12 @@ test("evidence is private, hashed and append-only; admin cannot approve a verdic
   };
   const r = await http("transactions/" + d.id + "/prepare", administrator, b);
   assert.equal(r.status, 403);
-  assert(one("SELECT id FROM events WHERE deal=? AND kind='Denied'", d.id));
+  assert(await one("SELECT id FROM events WHERE deal=? AND kind='Denied'", d.id));
   assert.equal(
     (await prepare(resolver, d.id, b, async () => chain)).status,
     "Prepared",
   );
-  assert.throws(
+  await assert.rejects(
     () =>
       applyState(deal(d.id), {
         ledger: 100,
@@ -432,19 +449,24 @@ test("worker escalates a missed shipping deadline, schedules timeout release onl
   chain.record = { ...escrow(d, 1, 2), deadline: now() - 1 };
   await reconcile(d.id, chain);
   const tickThis = async () => {
-    run("UPDATE deals SET next_check=?", now() + 999);
-    run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
+    await run("UPDATE deals SET next_check=?", now() + 999);
+    await run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
     await tick(async () => chain);
   };
   await tickThis();
   assert(
-    one("SELECT * FROM alerts WHERE deal=? AND kind='ReviewOverdue'", d.id),
+    await one("SELECT * FROM alerts WHERE deal=? AND kind='ReviewOverdue'", d.id),
   );
-  assert(!one("SELECT * FROM intents WHERE deal=? AND action='release'", d.id));
+  assert(
+    !(await one(
+      "SELECT * FROM intents WHERE deal=? AND action='release'",
+      d.id,
+    )),
+  );
   chain.record = { ...escrow(d, 3, 3), deadline: now() - 1 };
   await tickThis();
   assert(
-    one(
+    await one(
       "SELECT * FROM intents WHERE deal=? AND action='release' AND status='Submitted'",
       d.id,
     ),
@@ -452,25 +474,27 @@ test("worker escalates a missed shipping deadline, schedules timeout release onl
   chain.record = { ...escrow(d, 4, 4), deadline: 0 };
   await tickThis();
   assert.equal(
-    one(
-      "SELECT count(*) AS n FROM intents WHERE deal=? AND action='release'",
-      d.id,
+    (
+      await one(
+        "SELECT count(*) AS n FROM intents WHERE deal=? AND action='release'",
+        d.id,
+      )
     ).n,
     1,
   );
 });
 test("two independent database connections contend for the same buyer reservation", async () => {
-  const { t, p } = setup(false),
+  const { t, p } = await setup(false),
     gate = new SharedArrayBuffer(4),
     workers = [];
   const work = (address) =>
     new Promise((resolve, reject) => {
       const script = `
       const {parentPort,workerData:w}=require("node:worker_threads");
-      import(w.module).then(({accept})=>{
+      import(w.module).then(async ({accept})=>{
         parentPort.postMessage("ready");
         Atomics.wait(new Int32Array(w.gate),0,0);
-        try {accept({address:w.address},w.invite,w.preview);parentPort.postMessage(200);}
+        try {await accept({address:w.address},w.invite,w.preview);parentPort.postMessage(200);}
         catch(e){parentPort.postMessage(e.status || 500);}
       });
     `;
@@ -502,7 +526,7 @@ test("two independent database connections contend for the same buyer reservatio
       [200, 409],
     );
     assert.equal(
-      one("SELECT count(*) AS n FROM acceptances WHERE deal=?", t.id).n,
+      (await one("SELECT count(*) AS n FROM acceptances WHERE deal=?", t.id)).n,
       1,
     );
   } finally {
@@ -518,11 +542,11 @@ test("verified return keeps refund conditional and makes the new decision refere
     deadline: now() + 100,
   };
   await reconcile(d.id, chain);
-  assert.throws(
+  await assert.rejects(
     () => label(seller, d.id, { leg: "return", tracking: "RET-100" }),
     status(403),
   );
-  label(buyer, d.id, { leg: "return", tracking: "RET-100" });
+  await label(buyer, d.id, { leg: "return", tracking: "RET-100" });
   await assert.rejects(
     prepare(seller, d.id, { action: "release", confirm: true }, provider),
     status(409),
@@ -561,18 +585,18 @@ test("verified return keeps refund conditional and makes the new decision refere
     ),
     status(409),
   );
-  assert.equal(deal(d.id).phase, "ReturnDisputed");
+  assert.equal((await deal(d.id)).phase, "ReturnDisputed");
 });
 test("polling a transaction preserves the worker schedule and a conditional refund reduces seller expectations", async () => {
   const { d, chain } = await funded();
   const before = (await (await http("dashboard", seller)).json())
     .sellerExpectedStroops;
-  run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
+  await run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
   chain.record = { ...escrow(d, 5, 2), buyer_share: 500n };
   await reconcile(d.id, chain);
   await reconcile(d.id, chain);
-  assert.equal(deal(d.id).next_check, 0);
-  const updated = details(seller, d.id);
+  assert.equal((await deal(d.id)).next_check, 0);
+  const updated = await details(seller, d.id);
   assert.equal(updated.financial.lockedStroops, d.terms.amount);
   assert.equal(updated.financial.paidBuyerStroops, "0");
   assert.equal(
@@ -583,7 +607,7 @@ test("polling a transaction preserves the worker schedule and a conditional refu
   assert.equal(BigInt(before) - BigInt(summary.sellerExpectedStroops), 500n);
 });
 test("an archived or indeterminate read cannot free a reserved payment", async () => {
-  const { d } = setup(),
+  const { d } = await setup(),
     chain = chainDouble();
   const prepared = await prepare(
     buyer,
@@ -601,6 +625,6 @@ test("an archived or indeterminate read cannot free a reserved payment", async (
     throw Error("restore required");
   };
   await reconcile(d.id, chain);
-  assert.equal(deal(d.id).phase, "Processing");
-  assert.equal(deal(d.id).buyer, buyer.address);
+  assert.equal((await deal(d.id)).phase, "Processing");
+  assert.equal((await deal(d.id)).buyer, buyer.address);
 });

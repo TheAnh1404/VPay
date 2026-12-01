@@ -6,19 +6,28 @@ import {
   verify,
 } from "node:crypto";
 
-export const network = "Test SDF Network ; September 2015";
+export const DEFAULT_TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
+export const DEFAULT_CIRCLE_TESTNET_USDC_ISSUER =
+  "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+export const networkPassphrase = () =>
+  process.env.STELLAR_NETWORK_PASSPHRASE?.trim() || DEFAULT_TESTNET_PASSPHRASE;
+export const networkName = () =>
+  networkPassphrase().includes("Public Global") ? "PUBLIC" : "TESTNET";
+export const network = DEFAULT_TESTNET_PASSPHRASE;
 export const now = () => Math.floor(Date.now() / 1000);
 export const secret = () => randomBytes(32).toString("hex");
 export const digest = (value) =>
   createHash("sha256").update(value).digest("hex");
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, errorCode = null, details = null) {
     super(message);
     this.status = status;
+    this.errorCode = errorCode;
+    this.details = details;
   }
 }
-export function insist(ok, status, message) {
-  if (!ok) throw new ApiError(status, message);
+export function insist(ok, status, message, errorCode = null, details = null) {
+  if (!ok) throw new ApiError(status, message, errorCode, details);
 }
 export function string(v, max = 4000, min = 1) {
   insist(

@@ -1,25 +1,461 @@
-import { ApiError, insist, network, now } from "./common.mjs";
+import {
+  ApiError,
+  DEFAULT_CIRCLE_TESTNET_USDC_ISSUER,
+  insist,
+  networkPassphrase,
+  now,
+} from "./common.mjs";
 
-// Load the server-only SDK when an operation actually needs the network.
-let client;
-export async function stellar() {
-  const contractId = process.env.SOROBAN_ESCROW_CONTRACT_ID,
-    key = process.env.VPAY_COORDINATOR_SECRET;
+const BASE_RESERVE_STROOPS = 5_000_000n;
+const SCALE = 10_000_000n;
+
+const clients = new Map();
+let sdkPromise = null;
+let horizonFetcher = null;
+let classicSubmitter = null;
+
+export function setHorizonFetcher(fn) {
+  horizonFetcher = fn;
+}
+
+export function resetHorizonFetcher() {
+  horizonFetcher = null;
+}
+
+export function setClassicSubmitter(fn) {
+  classicSubmitter = fn;
+}
+
+export function resetClassicSubmitter() {
+  classicSubmitter = null;
+}
+
+export function resetStellarClients() {
+  clients.clear();
+}
+
+async function loadSdk() {
+  if (!sdkPromise) {
+    sdkPromise = import(/* webpackIgnore: true */ "@stellar/stellar-sdk").then(
+      (m) => m.default ?? m,
+    );
+  }
+  return sdkPromise;
+}
+
+export function rpcUrl() {
+  return (
+    process.env.STELLAR_RPC_URL?.trim() || "https://soroban-testnet.stellar.org"
+  );
+}
+
+export function rpcFallbackUrl() {
+  return process.env.STELLAR_RPC_FALLBACK_URL?.trim() || "";
+}
+
+export function horizonUrl() {
+  return (
+    process.env.STELLAR_HORIZON_URL?.trim() ||
+    "https://horizon-testnet.stellar.org"
+  );
+}
+
+export function usdcIssuer() {
+  return (
+    process.env.VPAY_USDC_ISSUER?.trim() || DEFAULT_CIRCLE_TESTNET_USDC_ISSUER
+  );
+}
+
+export function maxTxFeeStroops() {
+  const raw = process.env.MAX_TX_FEE_STROOPS?.trim() || "2000000";
+  return BigInt(raw);
+}
+
+export function decimalToMinor(valStr) {
+  const s = String(valStr ?? "0").trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return "0";
+  const [i, f = ""] = s.split(".");
+  return (BigInt(i) * SCALE + BigInt((f + "0000000").slice(0, 7))).toString();
+}
+
+export function minorToDecimal(minorStr) {
+  const v = BigInt(minorStr ?? "0");
+  const intPart = v / SCALE;
+  const fracPart = (v % SCALE).toString().padStart(7, "0");
+  return `${intPart}.${fracPart}`;
+}
+
+export async function getContractRegistry() {
+  const sdk = await loadSdk();
+  const passphrase = networkPassphrase();
+  const rawJson = process.env.VPAY_ESCROW_CONTRACTS?.trim();
+  let entries;
+  if (rawJson) {
+    try {
+      entries = JSON.parse(rawJson);
+    } catch {
+      throw new ApiError(503, "Cấu hình VPAY_ESCROW_CONTRACTS không hợp lệ");
+    }
+    insist(
+      Array.isArray(entries) && entries.length > 0,
+      503,
+      "Danh sách contract trống",
+    );
+  } else {
+    const contractId = process.env.SOROBAN_ESCROW_CONTRACT_ID?.trim();
+    if (!contractId) return [];
+    const assetCode =
+      process.env.VPAY_ESCROW_ASSET?.trim()?.toUpperCase() === "USDC"
+        ? "USDC"
+        : "XLM";
+    entries = [
+      {
+        contractId,
+        assetCode,
+        assetType: assetCode === "XLM" ? "native" : "credit_alphanum4",
+        issuer: assetCode === "XLM" ? null : usdcIssuer(),
+        status: "active",
+      },
+    ];
+  }
+
+  return entries.map((e) => {
+    const assetCode = String(e.assetCode || "XLM").toUpperCase();
+    const assetType =
+      e.assetType || (assetCode === "XLM" ? "native" : "credit_alphanum4");
+    const issuer = assetType === "native" ? null : e.issuer || usdcIssuer();
+    const expectedTokenId =
+      assetType === "native"
+        ? sdk.Asset.native().contractId(passphrase)
+        : new sdk.Asset(assetCode, issuer).contractId(passphrase);
+    if (e.tokenContractId) {
+      insist(
+        e.tokenContractId === expectedTokenId,
+        503,
+        "Token SAC trong cấu hình không khớp tài sản",
+      );
+    }
+    return {
+      contractId: e.contractId,
+      assetCode,
+      assetType,
+      issuer,
+      tokenContractId: expectedTokenId,
+      decimals: 7,
+      status: e.status === "legacy_read_only" ? "legacy_read_only" : "active",
+    };
+  });
+}
+
+export async function resolveContractConfig(
+  requestedAsset = null,
+  explicitContractId = null,
+) {
+  const reg = await getContractRegistry();
+  if (explicitContractId) {
+    return reg.find((c) => c.contractId === explicitContractId) || null;
+  }
+  if (requestedAsset) {
+    const upper = String(requestedAsset).toUpperCase();
+    return (
+      reg.find((c) => c.status === "active" && c.assetCode === upper) || null
+    );
+  }
+  return (
+    reg.find((c) => c.status === "active" && c.assetCode === "USDC") ||
+    reg.find((c) => c.status === "active") ||
+    reg[0] ||
+    null
+  );
+}
+
+export async function stellarPolicyInfo() {
+  const sdk = await loadSdk();
+  const passphrase = networkPassphrase();
+  const issuer = usdcIssuer();
+  const usdcTokenContract = new sdk.Asset("USDC", issuer).contractId(passphrase);
+  const contracts = await getContractRegistry().catch(() => []);
+  const active =
+    contracts.find((c) => c.status === "active" && c.assetCode === "USDC") ||
+    contracts.find((c) => c.status === "active") ||
+    contracts[0] ||
+    null;
+  return {
+    networkPassphrase: passphrase,
+    asset: active?.assetCode || "XLM",
+    usdcIssuer: issuer,
+    usdcTokenContract,
+    activeContractId: active?.contractId || "",
+    contracts,
+  };
+}
+
+export async function fetchHorizonAccount(address, expectedIssuer = usdcIssuer()) {
+  if (horizonFetcher) {
+    return horizonFetcher(address, expectedIssuer);
+  }
+  const res = await fetch(`${horizonUrl()}/accounts/${address}`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
   insist(
-    contractId && key && process.env.VPAY_ADMIN_ADDRESS,
+    res.ok || res.status === 404,
+    503,
+    "Chưa đọc được số dư Stellar từ Horizon",
+  );
+  if (res.status === 404) {
+    return {
+      address,
+      exists: false,
+      asOfLedger: null,
+      nativeBalanceStroops: "0",
+      minReserveStroops: "0",
+      nativeSellingLiabilitiesStroops: "0",
+      spendableXlmStroops: "0",
+      wrongIssuerUsdcCount: 0,
+      usdcTrustline: {
+        exists: false,
+        authorized: false,
+        authorizedToMaintainLiabilities: false,
+        clawbackEnabled: false,
+        balanceMinor: "0",
+        limitMinor: "0",
+        buyingLiabilitiesMinor: "0",
+        sellingLiabilitiesMinor: "0",
+        spendableMinor: "0",
+        receivingRoomMinor: "0",
+      },
+    };
+  }
+  const acct = await res.json();
+  const balances = Array.isArray(acct.balances) ? acct.balances : [];
+  const native = balances.find((b) => b.asset_type === "native");
+  const nativeBal = BigInt(decimalToMinor(native?.balance ?? "0"));
+  const nativeSellLiab = BigInt(
+    decimalToMinor(native?.selling_liabilities ?? "0"),
+  );
+  const entries =
+    2 +
+    Number(acct.subentry_count || 0) +
+    Number(acct.num_sponsoring || 0) -
+    Number(acct.num_sponsored || 0);
+  const minReserve = BigInt(Math.max(2, entries)) * BASE_RESERVE_STROOPS;
+  const spendableXlm =
+    nativeBal > minReserve + nativeSellLiab
+      ? nativeBal - minReserve - nativeSellLiab
+      : 0n;
+
+  const usdcLine = balances.find(
+    (b) =>
+      b.asset_type === "credit_alphanum4" &&
+      b.asset_code === "USDC" &&
+      b.asset_issuer === expectedIssuer,
+  );
+  const wrongIssuerUsdcCount = balances.filter(
+    (b) =>
+      (b.asset_type === "credit_alphanum4" ||
+        b.asset_type === "credit_alphanum12") &&
+      b.asset_code === "USDC" &&
+      b.asset_issuer !== expectedIssuer,
+  ).length;
+
+  let usdcTrustline;
+  if (!usdcLine) {
+    usdcTrustline = {
+      exists: false,
+      authorized: false,
+      authorizedToMaintainLiabilities: false,
+      clawbackEnabled: false,
+      balanceMinor: "0",
+      limitMinor: "0",
+      buyingLiabilitiesMinor: "0",
+      sellingLiabilitiesMinor: "0",
+      spendableMinor: "0",
+      receivingRoomMinor: "0",
+    };
+  } else {
+    const bal = BigInt(decimalToMinor(usdcLine.balance ?? "0"));
+    const limit = BigInt(decimalToMinor(usdcLine.limit ?? "0"));
+    const buyLiab = BigInt(decimalToMinor(usdcLine.buying_liabilities ?? "0"));
+    const sellLiab = BigInt(
+      decimalToMinor(usdcLine.selling_liabilities ?? "0"),
+    );
+    const spendable = bal > sellLiab ? bal - sellLiab : 0n;
+    const room = limit > bal + buyLiab ? limit - bal - buyLiab : 0n;
+    usdcTrustline = {
+      exists: true,
+      authorized: usdcLine.is_authorized !== false,
+      authorizedToMaintainLiabilities:
+        usdcLine.is_authorized_to_maintain_liabilities === true,
+      clawbackEnabled: usdcLine.is_clawback_enabled === true,
+      balanceMinor: bal.toString(),
+      limitMinor: limit.toString(),
+      buyingLiabilitiesMinor: buyLiab.toString(),
+      sellingLiabilitiesMinor: sellLiab.toString(),
+      spendableMinor: spendable.toString(),
+      receivingRoomMinor: room.toString(),
+    };
+  }
+
+  return {
+    address,
+    exists: true,
+    asOfLedger: acct.last_modified_ledger ? Number(acct.last_modified_ledger) : null,
+    nativeBalanceStroops: nativeBal.toString(),
+    minReserveStroops: minReserve.toString(),
+    nativeSellingLiabilitiesStroops: nativeSellLiab.toString(),
+    spendableXlmStroops: spendableXlm.toString(),
+    wrongIssuerUsdcCount,
+    usdcTrustline,
+  };
+}
+
+export async function prepareChangeTrust(
+  address,
+  assetCode = "USDC",
+  assetIssuer = usdcIssuer(),
+) {
+  insist(
+    assetCode === "USDC" && assetIssuer === usdcIssuer(),
+    400,
+    "Chỉ hỗ trợ kích hoạt trustline Circle USDC được cấu hình",
+    "ISSUER_MISMATCH",
+  );
+  const acctInfo = await fetchHorizonAccount(address, assetIssuer);
+  insist(
+    acctInfo.exists,
+    409,
+    "Ví chưa được kích hoạt trên Stellar",
+    "ACCOUNT_NOT_FOUND_BUYER",
+  );
+  const feeReserveNeeded = acctInfo.usdcTrustline.exists
+    ? 1000n
+    : BASE_RESERVE_STROOPS + 1000n;
+  insist(
+    BigInt(acctInfo.spendableXlmStroops) >= feeReserveNeeded,
+    409,
+    "Số dư XLM khả dụng không đủ cho mức dự trữ 0,5 XLM và phí mạng",
+    "INSUFFICIENT_XLM_RESERVE_OR_FEE",
+  );
+
+  const sdk = await loadSdk();
+  const passphrase = networkPassphrase();
+  const hServer = new sdk.Horizon.Server(horizonUrl(), { timeout: 15000 });
+  const account = await hServer.loadAccount(address);
+  const tx = new sdk.TransactionBuilder(account, {
+    fee: String(Math.max(1000, Number(sdk.BASE_FEE))),
+    networkPassphrase: passphrase,
+  })
+    .addOperation(
+      sdk.Operation.changeTrust({
+        asset: new sdk.Asset(assetCode, assetIssuer),
+      }),
+    )
+    .setTimeout(120)
+    .build();
+
+  return {
+    hash: tx.hash().toString("hex"),
+    xdr: tx.toXDR(),
+    expires: Number(tx.timeBounds.maxTime),
+    assetCode,
+    assetIssuer,
+    reserveImpactStroops: acctInfo.usdcTrustline.exists
+      ? "0"
+      : BASE_RESERVE_STROOPS.toString(),
+    feeStroops: String(tx.fee),
+  };
+}
+
+export async function submitChangeTrust(actor, hash, signedXdr) {
+  const sdk = await loadSdk();
+  const passphrase = networkPassphrase();
+  let tx;
+  try {
+    tx = sdk.TransactionBuilder.fromXDR(signedXdr, passphrase);
+  } catch {
+    throw new ApiError(400, "XDR không hợp lệ");
+  }
+  insist(
+    tx instanceof sdk.Transaction &&
+      tx.source === actor &&
+      tx.hash().toString("hex") === hash &&
+      tx.operations.length === 1 &&
+      tx.operations[0].type === "changeTrust" &&
+      tx.signatures.some((sig) =>
+        sdk.Keypair.fromPublicKey(actor).verify(tx.hash(), sig.signature()),
+      ),
+    400,
+    "Giao dịch changeTrust đã ký không khớp",
+  );
+
+  if (classicSubmitter) {
+    return classicSubmitter(tx, signedXdr);
+  }
+  const hServer = new sdk.Horizon.Server(horizonUrl(), { timeout: 20000 });
+  try {
+    const res = await hServer.submitTransaction(tx);
+    return {
+      hash: res.hash || hash,
+      status: res.successful === false ? "Failed" : "Confirmed",
+      ledger: res.ledger,
+    };
+  } catch (err) {
+    const resultXdr = err?.response?.data?.extras?.result_xdr;
+    return {
+      hash,
+      status: "Failed",
+      errorResultXdr: resultXdr || err?.message || "submit_failed",
+    };
+  }
+}
+
+export async function coordinatorXlmStatus() {
+  const key = process.env.VPAY_COORDINATOR_SECRET?.trim();
+  if (!key) return null;
+  const sdk = await loadSdk();
+  const coordinator = sdk.Keypair.fromSecret(key);
+  const info = await fetchHorizonAccount(coordinator.publicKey());
+  const minRequired = BigInt(
+    process.env.VPAY_COORDINATOR_MIN_XLM_STROOPS || "50000000",
+  );
+  return {
+    address: coordinator.publicKey(),
+    exists: info.exists,
+    spendableXlmStroops: info.spendableXlmStroops,
+    lowBalance: !info.exists || BigInt(info.spendableXlmStroops) < minRequired,
+    minRequiredStroops: minRequired.toString(),
+  };
+}
+
+export async function stellar(requestedContractId = null) {
+  const key = process.env.VPAY_COORDINATOR_SECRET?.trim();
+  const adminAddr = process.env.VPAY_ADMIN_ADDRESS?.trim();
+  const cfg = await resolveContractConfig(null, requestedContractId);
+  const contractId = cfg?.contractId;
+
+  insist(
+    contractId && key && adminAddr,
     503,
     "Chưa cấu hình escrow Testnet",
   );
-  if (client) return client;
-  const module = await import(/* webpackIgnore: true */ "@stellar/stellar-sdk");
-  const sdk = module.default ?? module;
-  const rpcUrl = "https://soroban-testnet.stellar.org";
-  const server = new sdk.rpc.Server(rpcUrl, { timeout: 15000 });
-  const contract = new sdk.Contract(contractId),
-    coordinator = sdk.Keypair.fromSecret(key);
-  const token = sdk.Asset.native().contractId(network);
+
+  const sdk = await loadSdk();
+  const passphrase = networkPassphrase();
+  const primaryRpc = rpcUrl();
+  const fallbackRpc = rpcFallbackUrl();
+  const coordinator = sdk.Keypair.fromSecret(key);
+  const cacheKey = `${passphrase}|${primaryRpc}|${contractId}|${adminAddr}|${coordinator.publicKey()}`;
+  if (clients.has(cacheKey)) return clients.get(cacheKey);
+
+  const server = new sdk.rpc.Server(primaryRpc, { timeout: 15000 });
+  const contract = new sdk.Contract(contractId);
   const endpointNetwork = await server.getNetwork();
-  insist(endpointNetwork.passphrase === network, 503, "Stellar RPC sai mạng");
+  insist(
+    endpointNetwork.passphrase === passphrase,
+    503,
+    "Stellar RPC sai mạng",
+  );
   const instance = await server.getContractData(
     contractId,
     sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
@@ -33,32 +469,34 @@ export async function stellar() {
   const c = item && sdk.scValToNative(item.val());
   insist(
     c &&
-      c.admin === process.env.VPAY_ADMIN_ADDRESS &&
+      c.admin === adminAddr &&
       c.coordinator === coordinator.publicKey() &&
-      c.token === token,
+      c.token === cfg.tokenContractId,
     503,
     "Cấu hình triển khai khác hợp đồng",
   );
+
   const bytes = (hex) => sdk.xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
   const addr = (a) => new sdk.Address(a).toScVal();
   const num = (n, type) => sdk.nativeToScVal(BigInt(n), { type });
+
   function argsFor(d, action, data) {
     const args = [bytes(d.id)];
     switch (action) {
       case "fund": {
         const fields = {
-          amount: num(d.terms.amount, "i128"),
+          amount: num(data.amountMinor ?? d.amount_minor ?? d.terms.amount, "i128"),
           buyer: addr(d.buyer),
-          fund_until: num(d.reserved_until, "u64"),
+          fund_until: num(data.fundUntil ?? d.reserved_until, "u64"),
           inspection: num(d.terms.inspection, "u64"),
           return_window: num(d.terms.return_window, "u64"),
           seller: addr(d.seller),
           ship_window: num(d.terms.ship_window, "u64"),
-          terms: bytes(d.hash),
+          terms: bytes(data.termsHash ?? d.hash),
         };
         const entries = Object.entries(fields).map(
-          ([key, val]) =>
-            new sdk.xdr.ScMapEntry({ key: sdk.xdr.ScVal.scvSymbol(key), val }),
+          ([k, val]) =>
+            new sdk.xdr.ScMapEntry({ key: sdk.xdr.ScVal.scvSymbol(k), val }),
         );
         args.push(sdk.xdr.ScVal.scvMap(entries));
         break;
@@ -96,39 +534,82 @@ export async function stellar() {
     }
     return args;
   }
+
   async function rpc(method, params) {
-    const res = await fetch(rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(15000),
-    });
-    insist(res.ok, 503, "RPC chưa sẵn sàng");
-    const data = await res.json();
-    insist(data.result && !data.error, 503, "RPC chưa xác minh được kết quả");
-    return data.result;
+    const urls = fallbackRpc ? [primaryRpc, fallbackRpc] : [primaryRpc];
+    let lastErr;
+    for (const url of urls) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) {
+          lastErr = new ApiError(503, "RPC chưa sẵn sàng");
+          continue;
+        }
+        const data = await res.json();
+        if (!data.result || data.error) {
+          lastErr = new ApiError(503, "RPC chưa xác minh được kết quả");
+          continue;
+        }
+        return data.result;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr instanceof ApiError
+      ? lastErr
+      : new ApiError(503, "RPC chưa sẵn sàng");
   }
-  client = {
+
+  const client = {
     contractId,
+    assetCode: cfg.assetCode,
+    assetType: cfg.assetType,
+    issuer: cfg.issuer,
+    tokenContractId: cfg.tokenContractId,
+    statusMode: cfg.status,
     operator: coordinator.publicKey(),
     async prepare(d, source, action, data) {
+      let txTimeout = 120;
+      let authLedgerWindow = 30;
+      if (action === "fund" && data?.fundUntil) {
+        const remaining = Number(data.fundUntil) - now();
+        insist(
+          remaining >= 30,
+          409,
+          "Báo giá hoặc giữ chỗ sắp hết hạn, vui lòng lấy báo giá mới",
+          "QUOTE_EXPIRED",
+        );
+        txTimeout = Math.min(120, remaining);
+        authLedgerWindow = Math.max(1, Math.min(30, Math.floor(remaining / 5)));
+      }
       const acct = await server.getAccount(source),
         args = argsFor(d, action, data);
       const raw = new sdk.TransactionBuilder(acct, {
         fee: sdk.BASE_FEE,
-        networkPassphrase: network,
+        networkPassphrase: passphrase,
       })
         .addOperation(contract.call(action, ...args))
-        .setTimeout(120)
+        .setTimeout(txTimeout)
         .build();
       const sim = await server.simulateTransaction(raw);
+      if (sdk.rpc.Api.isSimulationSuccess(sim) && sim.restorePreamble) {
+        throw new ApiError(
+          409,
+          "Dữ liệu hợp đồng cần phục hồi trước khi thực thi",
+          "RESTORE_REQUIRED",
+        );
+      }
       insist(
-        sdk.rpc.Api.isSimulationSuccess(sim) &&
-          sim.result &&
-          !sim.restorePreamble,
+        sdk.rpc.Api.isSimulationSuccess(sim) && sim.result,
         409,
         "Mô phỏng thất bại hoặc cần phục hồi ledger",
+        "SIMULATION_FAILED",
       );
       if (action === "fund") {
         let signed = 0;
@@ -156,15 +637,19 @@ export async function stellar() {
           sim.result.auth[index] = await sdk.authorizeEntry(
             entry,
             coordinator,
-            sim.latestLedger + 30,
-            network,
+            sim.latestLedger + authLedgerWindow,
+            passphrase,
           );
           signed++;
         }
         insist(signed === 1, 409, "Thiếu xác thực điều khoản");
       }
       const tx = sdk.rpc.assembleTransaction(raw, sim).build();
-      insist(BigInt(tx.fee) <= 1000000n, 409, "Phí mạng vượt giới hạn demo");
+      insist(
+        BigInt(tx.fee) <= maxTxFeeStroops(),
+        409,
+        "Phí mạng vượt giới hạn cấu hình",
+      );
       const unsigned = tx.toXDR();
       if (source === coordinator.publicKey()) tx.sign(coordinator);
       return {
@@ -172,12 +657,13 @@ export async function stellar() {
         xdr: unsigned,
         signed: source === coordinator.publicKey() ? tx.toXDR() : null,
         expires: Number(tx.timeBounds.maxTime),
+        feeStroops: String(tx.fee),
       };
     },
     verify(envelope, intent) {
       let tx;
       try {
-        tx = sdk.TransactionBuilder.fromXDR(envelope, network);
+        tx = sdk.TransactionBuilder.fromXDR(envelope, passphrase);
       } catch {
         throw new ApiError(400, "XDR không hợp lệ");
       }
@@ -239,7 +725,7 @@ export async function stellar() {
       const source = await server.getAccount(coordinator.publicKey());
       const tx = new sdk.TransactionBuilder(source, {
         fee: sdk.BASE_FEE,
-        networkPassphrase: network,
+        networkPassphrase: passphrase,
       })
         .addOperation(contract.call("exists", bytes(id)))
         .setTimeout(60)
@@ -272,5 +758,6 @@ export async function stellar() {
       };
     },
   };
+  clients.set(cacheKey, client);
   return client;
 }
