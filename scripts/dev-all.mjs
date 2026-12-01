@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
@@ -111,7 +111,6 @@ function inspectEnvironment() {
   const optionalApiVars = [
     ["VPAY_WORKER_SECRET", "POST /api/v1/worker/tick auth"],
     ["VPAY_LOGISTICS_SECRET", "POST /api/v1/logistics/webhook HMAC"],
-    ["SOROBAN_ESCROW_CONTRACT_ID", "Soroban Testnet contract calls"],
     ["VPAY_ADMIN_ADDRESS", "Admin role & contract verification"],
     ["VPAY_COORDINATOR_SECRET", "Coordinator signing & worker reconciliation"],
   ];
@@ -119,6 +118,15 @@ function inspectEnvironment() {
   const missingApiVars = optionalApiVars.filter(
     ([key]) => !apiEnvInfo.env[key] || !String(apiEnvInfo.env[key]).trim(),
   );
+  if (
+    !apiEnvInfo.env.SOROBAN_ESCROW_CONTRACT_ID?.trim() &&
+    !apiEnvInfo.env.VPAY_ESCROW_CONTRACTS?.trim()
+  ) {
+    missingApiVars.unshift([
+      "SOROBAN_ESCROW_CONTRACT_ID / VPAY_ESCROW_CONTRACTS",
+      "Soroban Testnet contract calls",
+    ]);
+  }
   if (missingApiVars.length > 0) {
     logInfo(
       "dev:all",
@@ -323,6 +331,15 @@ async function main() {
       `Port(s) already in use: ${busyPorts.join(", ")}. Stop the existing process(es) before running npm run dev:all.`,
     );
     process.exit(1);
+  }
+
+  // Clear stale .next build/dev artifacts only when neither server is running so a prior
+  // `npm run build` cannot leave mismatched chunks for `next dev`.
+  for (const dir of [apiDir, webDir]) {
+    const nextDir = path.join(dir, ".next");
+    if (existsSync(nextDir)) {
+      rmSync(nextDir, { recursive: true, force: true });
+    }
   }
 
   logInfo("dev:all", `Starting API on http://localhost:${API_PORT}...`);
