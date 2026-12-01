@@ -165,3 +165,106 @@ fn resolver_and_inspector_signatures_are_distinct() {
     assert_eq!(auths[0].0, f.seller);
 }
 
+#[test]
+fn version_and_admin_controls() {
+    let f = Fixture::new();
+    assert_eq!(f.c().version(), 2);
+    assert!(!f.c().is_paused());
+    assert!(f.c().try_set_coordinator(&f.admin).is_err());
+    assert!(f.c().try_set_coordinator(&f.asset).is_err());
+    assert!(f.c().try_set_coordinator(&f.contract).is_err());
+
+    let next_coord = Address::generate(&f.e);
+    f.c().set_coordinator(&next_coord);
+    assert_eq!(f.c().settings().coordinator, next_coord);
+
+    f.c().set_paused(&true);
+    assert!(f.c().is_paused());
+    assert!(f.c().try_fund(&f.id, &f.offer).is_err());
+    f.c().set_paused(&false);
+    f.fund();
+
+    // Pausing new deposits must not freeze settlement of active escrows.
+    f.c().set_paused(&true);
+    f.c().shipped(&f.id, &1000);
+    f.at(1100);
+    f.c().delivered(&f.id, &1100);
+    f.c().release(&f.id, &true);
+    assert_eq!(f.balance(&f.seller), 100);
+}
+
+#[test]
+fn maintain_requires_existing_escrow() {
+    let f = Fixture::new();
+    assert!(f.c().try_maintain(&f.id).is_err());
+    f.fund();
+    f.c().maintain(&f.id);
+}
+
+#[test]
+fn shipped_rejects_expired_ship_window() {
+    let f = Fixture::new();
+    f.fund();
+    f.at(1601);
+    assert!(f.c().try_shipped(&f.id, &1601).is_err());
+}
+
+#[test]
+fn seven_decimal_usdc_scale_and_split() {
+    let mut f = Fixture::new();
+    let total: i128 = 12_345_678_901;
+    let buyer_award: i128 = 4_115_226_300;
+    let seller_award: i128 = total - buyer_award;
+    token::StellarAssetClient::new(&f.e, &f.asset).mint(&f.buyer, &total);
+    f.offer.amount = total;
+    f.delivered();
+    f.dispute();
+    f.decide(buyer_award, false);
+    assert_eq!(f.balance(&f.buyer), 1000 + buyer_award);
+    assert_eq!(f.balance(&f.seller), seller_award);
+    assert_eq!(f.balance(&f.contract), 0);
+}
+
+#[test]
+fn incident_and_return_required_expiry() {
+    let f = Fixture::new();
+    f.delivered();
+    let rev = f.c().get(&f.id).revision;
+    assert!(f.c().try_incident(&f.id, &(rev - 1), &f.offer.terms).is_err());
+    f.c().incident(&f.id, &rev, &f.offer.terms);
+    f.c().assign(&f.id, &f.c().get(&f.id).revision, &f.resolver);
+    f.decide(90, true);
+    f.at(8299);
+    assert!(f.c().try_dispute(&f.id, &f.buyer, &f.offer.terms).is_err());
+    f.at(8300);
+    f.c().dispute(&f.id, &f.buyer, &f.offer.terms);
+    f.decide(100, false);
+    assert_eq!(f.balance(&f.buyer), 1000);
+    assert_eq!(f.balance(&f.contract), 0);
+}
+
+#[test]
+fn frozen_recipient_falls_back_to_claim() {
+    let f = Fixture::new();
+    f.delivered();
+    f.dispute();
+    let sac_admin = token::StellarAssetClient::new(&f.e, &f.asset);
+    sac_admin.set_authorized(&f.seller, &false);
+    f.decide(40, false);
+
+    assert_eq!(f.balance(&f.buyer), 940);
+    assert_eq!(f.balance(&f.seller), 0);
+    assert_eq!(f.balance(&f.contract), 60);
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), 60);
+    assert_eq!(f.c().unclaimed(&f.id, &f.buyer), 0);
+    assert!(f.c().try_claim(&f.id, &f.seller).is_err());
+
+    sac_admin.set_authorized(&f.seller, &true);
+    f.c().maintain(&f.id);
+    f.c().claim(&f.id, &f.seller);
+    assert_eq!(f.balance(&f.seller), 60);
+    assert_eq!(f.balance(&f.contract), 0);
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), 0);
+    assert!(f.c().try_claim(&f.id, &f.seller).is_err());
+}
+

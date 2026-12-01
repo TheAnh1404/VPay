@@ -51,6 +51,35 @@ pub struct Escrow {
     pub buyer_share: i128,
 }
 
+#[contracttype]
+#[derive(Clone)]
+pub enum ClaimKey {
+    Unclaimed(BytesN<32>, Address),
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct FundedEvent {
+    pub token: Address,
+    pub buyer: Address,
+    pub seller: Address,
+    pub amount: i128,
+    pub terms: BytesN<32>,
+    pub fund_until: u64,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct SettledEvent {
+    pub token: Address,
+    pub phase: Phase,
+    pub amount: i128,
+    pub buyer_share: i128,
+    pub seller_share: i128,
+    pub buyer_unclaimed: i128,
+    pub seller_unclaimed: i128,
+}
+
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -64,8 +93,21 @@ fn config(e: &Env) -> Config {
     e.storage().instance().get(&symbol_short!("config")).unwrap()
 }
 
+fn paused(e: &Env) -> bool {
+    e.storage().instance().get(&symbol_short!("paused")).unwrap_or(false)
+}
+
+fn ttl_target(e: &Env) -> u32 {
+    e.storage().max_ttl().min(518_400)
+}
+
+fn extend_instance(e: &Env) {
+    let target = ttl_target(e);
+    e.storage().instance().extend_ttl(target / 2, target);
+}
+
 fn refresh(e: &Env, id: &BytesN<32>) {
-    let target = e.storage().max_ttl().min(518_400);
+    let target = ttl_target(e);
     e.storage().instance().extend_ttl(target / 2, target);
     e.storage().persistent().extend_ttl(id, target / 2, target);
 }
@@ -81,6 +123,31 @@ fn save(e: &Env, id: &BytesN<32>, s: &mut Escrow) {
     e.events().publish((symbol_short!("escrow"), id.clone()), (s.revision, s.phase));
 }
 
+/// Attempts a direct SAC push transfer; on failure (e.g. missing/frozen trustline),
+/// records an unclaimed balance so the counterparty's payout is never blocked.
+fn try_payout(
+    e: &Env,
+    id: &BytesN<32>,
+    asset: &token::Client,
+    vault: &Address,
+    to: &Address,
+    amount: i128,
+) -> i128 {
+    if amount == 0 {
+        return 0;
+    }
+    if matches!(asset.try_transfer(vault, to, &amount), Ok(Ok(()))) {
+        return 0;
+    }
+    let key = ClaimKey::Unclaimed(id.clone(), to.clone());
+    let next = e.storage().persistent().get::<_, i128>(&key).unwrap_or(0) + amount;
+    e.storage().persistent().set(&key, &next);
+    let target = ttl_target(e);
+    e.storage().persistent().extend_ttl(&key, target / 2, target);
+    e.events().publish((symbol_short!("unclaimed"), id.clone(), to.clone()), next);
+    amount
+}
+
 fn pay(e: &Env, id: &BytesN<32>, s: &mut Escrow, buyer_share: i128) {
     check(e, (0..=s.offer.amount).contains(&buyer_share), Error::Invalid);
     let seller_share = s.offer.amount - buyer_share;
@@ -90,25 +157,77 @@ fn pay(e: &Env, id: &BytesN<32>, s: &mut Escrow, buyer_share: i128) {
     s.buyer_share = buyer_share;
     s.deadline = 0;
     save(e, id, s);
-    let asset = token::Client::new(e, &config(e).token);
+    let token_addr = config(e).token;
+    let asset = token::Client::new(e, &token_addr);
     let vault = e.current_contract_address();
-    if buyer_share > 0 { asset.transfer(&vault, &s.offer.buyer, &buyer_share); }
-    if seller_share > 0 { asset.transfer(&vault, &s.offer.seller, &seller_share); }
+    let buyer_unclaimed = try_payout(e, id, &asset, &vault, &s.offer.buyer, buyer_share);
+    let seller_unclaimed = try_payout(e, id, &asset, &vault, &s.offer.seller, seller_share);
+    e.events().publish(
+        (symbol_short!("settled"), id.clone()),
+        SettledEvent {
+            token: token_addr,
+            phase: s.phase,
+            amount: s.offer.amount,
+            buyer_share,
+            seller_share,
+            buyer_unclaimed,
+            seller_unclaimed,
+        },
+    );
 }
 
 #[contractimpl]
 impl VPayEscrowContract {
     pub fn __constructor(e: Env, token: Address, coordinator: Address, admin: Address) {
-        check(&e, coordinator != admin, Error::Invalid);
+        let vault = e.current_contract_address();
+        check(&e, coordinator != admin
+            && token != coordinator && token != admin && token != vault, Error::Invalid);
         e.storage().instance().set(&symbol_short!("config"), &Config { token, coordinator, admin });
+        e.storage().instance().set(&symbol_short!("paused"), &false);
     }
 
+    pub fn version(_e: Env) -> u32 { 2 }
+    pub fn is_paused(e: Env) -> bool { paused(&e) }
     pub fn settings(e: Env) -> Config { config(&e) }
     pub fn exists(e: Env, id: BytesN<32>) -> bool { e.storage().persistent().has(&id) }
     pub fn get(e: Env, id: BytesN<32>) -> Escrow { load(&e, &id) }
-    pub fn maintain(e: Env, id: BytesN<32>) { refresh(&e, &id); }
+
+    pub fn unclaimed(e: Env, id: BytesN<32>, party: Address) -> i128 {
+        e.storage().persistent().get(&ClaimKey::Unclaimed(id, party)).unwrap_or(0)
+    }
+
+    pub fn set_coordinator(e: Env, new_coordinator: Address) {
+        let mut c = config(&e);
+        c.admin.require_auth();
+        check(&e, new_coordinator != c.admin && new_coordinator != c.token
+            && new_coordinator != e.current_contract_address(), Error::Invalid);
+        c.coordinator = new_coordinator.clone();
+        e.storage().instance().set(&symbol_short!("config"), &c);
+        extend_instance(&e);
+        e.events().publish((symbol_short!("admin"), symbol_short!("coord")), new_coordinator);
+    }
+
+    pub fn set_paused(e: Env, is_paused: bool) {
+        config(&e).admin.require_auth();
+        e.storage().instance().set(&symbol_short!("paused"), &is_paused);
+        extend_instance(&e);
+        e.events().publish((symbol_short!("admin"), symbol_short!("paused")), is_paused);
+    }
+
+    pub fn maintain(e: Env, id: BytesN<32>) {
+        let s = load(&e, &id);
+        refresh(&e, &id);
+        let target = ttl_target(&e);
+        for party in [s.offer.buyer, s.offer.seller] {
+            let key = ClaimKey::Unclaimed(id.clone(), party);
+            if e.storage().persistent().has(&key) {
+                e.storage().persistent().extend_ttl(&key, target / 2, target);
+            }
+        }
+    }
 
     pub fn fund(e: Env, id: BytesN<32>, offer: Offer) {
+        check(&e, !paused(&e), Error::Conflict);
         let c = config(&e);
         c.coordinator.require_auth();
         offer.buyer.require_auth();
@@ -123,8 +242,34 @@ impl VPayEscrowContract {
         }
         token::Client::new(&e, &c.token).transfer(&offer.buyer, &e.current_contract_address(), &offer.amount);
         let deadline = now + offer.ship_window;
+        let ev = FundedEvent {
+            token: c.token,
+            buyer: offer.buyer.clone(),
+            seller: offer.seller.clone(),
+            amount: offer.amount,
+            terms: offer.terms.clone(),
+            fund_until: offer.fund_until,
+        };
         save(&e, &id, &mut Escrow { offer, phase: Phase::Funded, revision: 0, deadline,
             since: now, cancel_at: 0, resolver: None, case_hash: None, decision: None, buyer_share: 0 });
+        e.events().publish((symbol_short!("funded"), id), ev);
+    }
+
+    /// Withdraws an unclaimed payout once the recipient restores their trustline/authorization.
+    pub fn claim(e: Env, id: BytesN<32>, party: Address) {
+        party.require_auth();
+        let key = ClaimKey::Unclaimed(id.clone(), party.clone());
+        let amount: i128 = e.storage().persistent().get(&key)
+            .unwrap_or_else(|| panic_with_error!(&e, Error::Missing));
+        check(&e, amount > 0, Error::Missing);
+        e.storage().persistent().remove(&key);
+        extend_instance(&e);
+        if e.storage().persistent().has(&id) {
+            let target = ttl_target(&e);
+            e.storage().persistent().extend_ttl(&id, target / 2, target);
+        }
+        token::Client::new(&e, &config(&e).token).transfer(&e.current_contract_address(), &party, &amount);
+        e.events().publish((symbol_short!("claimed"), id, party), amount);
     }
 
     pub fn request_cancel(e: Env, id: BytesN<32>) {
@@ -150,7 +295,7 @@ impl VPayEscrowContract {
         config(&e).coordinator.require_auth();
         let mut s = load(&e, &id);
         check(&e, matches!(s.phase, Phase::Funded | Phase::CancelPending), Error::Conflict);
-        check(&e, s.since <= at && at <= e.ledger().timestamp(), Error::Time);
+        check(&e, s.since <= at && at <= e.ledger().timestamp() && at <= s.deadline, Error::Time);
         s.since = at;
         s.phase = Phase::Shipped;
         s.deadline = 0;

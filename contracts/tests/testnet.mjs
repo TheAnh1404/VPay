@@ -22,7 +22,17 @@ assert(
 const arbitrated = ["split", "refund", "return", "return-dispute"].includes(
   scenario,
 );
-const contractId = process.env.SOROBAN_ESCROW_CONTRACT_ID,
+const network = sdk.Networks.TESTNET;
+const contractId =
+    process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC ||
+    process.env.SOROBAN_ESCROW_CONTRACT_ID,
+  usdcIssuer = process.env.VPAY_USDC_ISSUER || "",
+  expectedTokenSac =
+    process.env.VPAY_TOKEN_SAC_ADDRESS ||
+    (usdcIssuer
+      ? new sdk.Asset("USDC", usdcIssuer).contractId(network)
+      : sdk.Asset.native().contractId(network)),
+  isUsdc = Boolean(usdcIssuer || process.env.VPAY_TOKEN_SAC_ADDRESS),
   carrierKey = process.env.VPAY_LOGISTICS_SECRET;
 assert(contractId, "Set the deployed Testnet contract ID");
 new sdk.Contract(contractId);
@@ -43,8 +53,7 @@ const url =
   (process.env.VPAY_LOCAL_API || "http://localhost:4000") + "/api/v1/";
 const rpc = new sdk.rpc.Server("https://soroban-testnet.stellar.org");
 const horizon = new sdk.Horizon.Server("https://horizon-testnet.stellar.org");
-const amount = 10000000n,
-  network = sdk.Networks.TESTNET;
+const amount = 10000000n;
 let id;
 async function request(path, body, cookie, headers = {}) {
   const res = await fetch(url + path, {
@@ -72,13 +81,65 @@ async function login(key) {
   assert(cookie);
   return { address, key, cookie };
 }
-async function testActor() {
-  const keys = sdk.Keypair.random();
-  const res = await fetch(
-    "https://friendbot.stellar.org?addr=" + keys.publicKey(),
-    { signal: AbortSignal.timeout(60000) },
+async function ensureUsdcTrustlineAndFunds(keys, fundUsdc) {
+  if (!isUsdc) return;
+  assert(
+    usdcIssuer,
+    "Set VPAY_USDC_ISSUER to verify Circle USDC trustline and balances",
   );
-  assert(res.ok, "Testnet Friendbot returned " + res.status);
+  const usdc = new sdk.Asset("USDC", usdcIssuer);
+  const acct = await horizon.loadAccount(keys.publicKey());
+  const hasTrustline = acct.balances.some(
+    (b) =>
+      b.asset_type !== "native" &&
+      b.asset_code === "USDC" &&
+      b.asset_issuer === usdcIssuer,
+  );
+  if (!hasTrustline) {
+    const tx = new sdk.TransactionBuilder(acct, {
+      fee: sdk.BASE_FEE,
+      networkPassphrase: network,
+    })
+      .addOperation(sdk.Operation.changeTrust({ asset: usdc }))
+      .setTimeout(60)
+      .build();
+    tx.sign(keys);
+    await horizon.submitTransaction(tx);
+  }
+  const distSecret = process.env.VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET;
+  if (fundUsdc && distSecret) {
+    const dist = sdk.Keypair.fromSecret(distSecret);
+    const distAcct = await horizon.loadAccount(dist.publicKey());
+    const tx = new sdk.TransactionBuilder(distAcct, {
+      fee: sdk.BASE_FEE,
+      networkPassphrase: network,
+    })
+      .addOperation(
+        sdk.Operation.payment({
+          destination: keys.publicKey(),
+          asset: usdc,
+          amount: "2.0000000",
+        }),
+      )
+      .setTimeout(60)
+      .build();
+    tx.sign(dist);
+    await horizon.submitTransaction(tx);
+  }
+}
+async function testActor(secretEnv, fundUsdc = false) {
+  const existingSecret = secretEnv ? process.env[secretEnv] : "";
+  const keys = existingSecret
+    ? sdk.Keypair.fromSecret(existingSecret)
+    : sdk.Keypair.random();
+  if (!existingSecret) {
+    const res = await fetch(
+      "https://friendbot.stellar.org?addr=" + keys.publicKey(),
+      { signal: AbortSignal.timeout(60000) },
+    );
+    assert(res.ok, "Testnet Friendbot returned " + res.status);
+  }
+  await ensureUsdcTrustlineAndFunds(keys, fundUsdc);
   return login(keys);
 }
 async function invoke(who, action, params = {}) {
@@ -169,20 +230,75 @@ async function ship(leg, sender, recipient) {
   await carrier("Delivered", leg, sender, recipient, label);
   return phase(leg === "outbound" ? "Inspecting" : "ReturnInspect", recipient);
 }
-async function balance(address) {
+function toBaseUnits(decimalStr) {
+  const [units, fraction = ""] = String(decimalStr).split(".");
+  return BigInt(units) * 10000000n + BigInt(fraction.padEnd(7, "0").slice(0, 7));
+}
+async function verifyContractSettings() {
+  const instance = await rpc.getContractData(
+    contractId,
+    sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+  );
+  const item = instance.val
+    .contractData()
+    .val()
+    .instance()
+    .storage()
+    .find((k) => sdk.scValToNative(k.key()) === "config");
+  const cfg = item && sdk.scValToNative(item.val());
+  assert(cfg, "Missing contract instance config");
+  assert.equal(
+    cfg.token,
+    expectedTokenSac,
+    `Contract token SAC mismatch: got ${cfg.token}, expected ${expectedTokenSac}`,
+  );
+  if (process.env.VPAY_ADMIN_ADDRESS) {
+    assert.equal(cfg.admin, process.env.VPAY_ADMIN_ADDRESS);
+  }
+}
+async function xlmBalance(address) {
   const acct = await horizon.loadAccount(address);
-  const xlm = acct.balances.find((b) => b.asset_type === "native").balance;
-  const [units, fraction = ""] = xlm.split(".");
-  return BigInt(units) * 10000000n + BigInt(fraction.padEnd(7, "0"));
+  const native = acct.balances.find((b) => b.asset_type === "native");
+  assert(native, "Missing native XLM balance for " + address);
+  return toBaseUnits(native.balance);
+}
+async function escrowAssetBalance(address) {
+  const acct = await horizon.loadAccount(address);
+  if (!isUsdc) {
+    const native = acct.balances.find((b) => b.asset_type === "native");
+    assert(native, "Missing native XLM balance for " + address);
+    return toBaseUnits(native.balance);
+  }
+  const line = acct.balances.find(
+    (b) =>
+      b.asset_type !== "native" &&
+      b.asset_code === "USDC" &&
+      b.asset_issuer === usdcIssuer,
+  );
+  assert(line, `Account ${address} is missing USDC trustline for ${usdcIssuer}`);
+  assert.equal(
+    line.is_authorized,
+    true,
+    `Account ${address} USDC trustline is not authorized`,
+  );
+  return toBaseUnits(line.balance);
 }
 async function run() {
   const { data: health } = await request("health");
   assert.equal(health.network, "TESTNET");
   assert.equal(health.logistics, "simulated");
   assert.equal((await rpc.getNetwork()).passphrase, network);
-  const seller = await testActor(),
-    buyer = await testActor();
-  const before = await balance(seller.address);
+  await verifyContractSettings();
+  const seller = await testActor("VPAY_TESTNET_SELLER_SECRET", false),
+    buyer = await testActor("VPAY_TESTNET_BUYER_SECRET", true);
+  assert((await xlmBalance(buyer.address)) >= 15000000n, "Buyer needs XLM for gas & reserve");
+  assert((await xlmBalance(seller.address)) >= 15000000n, "Seller needs XLM for gas & reserve");
+  const buyerAssetBefore = await escrowAssetBalance(buyer.address);
+  assert(
+    buyerAssetBefore >= amount,
+    `Buyer needs at least ${amount} base units of ${isUsdc ? "USDC" : "XLM"}`,
+  );
+  const before = await escrowAssetBalance(seller.address);
   const { data: t } = await request(
     "transactions",
     {
@@ -298,13 +414,13 @@ async function run() {
   assert.equal(e.phase, { Released: 8, Refunded: 9, Split: 10 }[expected]);
   assert.equal(e.buyer_share, share);
   assert.equal(done.buyer_share, String(share));
-  if (!scenario.startsWith("return")) {
-    // In these scenarios Seller submitted no fee-bearing transaction.
+  if (isUsdc || !scenario.startsWith("return")) {
+    // In USDC mode XLM gas fees never alter USDC principal; in XLM mode only non-return sellers pay no gas.
     const target = before + amount - share;
-    let after = await balance(seller.address);
+    let after = await escrowAssetBalance(seller.address);
     for (let i = 0; after !== target && i < 10; i++) {
       await wait(2000);
-      after = await balance(seller.address);
+      after = await escrowAssetBalance(seller.address);
     }
     assert.equal(after, target);
   }
