@@ -30,16 +30,25 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { duration, inviteToken, xlm, type Terms } from "./model";
-import { formatDurationVi } from "@/lib/formatters";
+import { duration, inviteToken, type Terms } from "./model";
+import {
+  formatAssetFromBaseUnits,
+  formatDurationVi,
+  formatVndInteger,
+} from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 
 export function TermsDetails({ t }: { t: Terms }) {
+  const asset = (t.escrowAsset || t.asset || "XLM").toUpperCase();
+  const valueDisplay =
+    t.pricingMode === "VND_QUOTED" && t.amountVnd
+      ? `${formatVndInteger(t.amountVnd)} (${asset})`
+      : formatAssetFromBaseUnits(t.amount, asset, { showUnit: true });
   const facts = [
     ["Hàng hóa", t.title],
     ["Số lượng", String(t.quantity)],
-    ["Tổng giá trị", `${xlm(t.amount)} XLM`],
-    ["Phí nền tảng", "0 XLM"],
+    ["Tổng giá trị", valueDisplay],
+    ["Phí nền tảng", `0 ${asset}`],
     ["Hậu kiểm", duration(t.inspection)],
     ["Hạn gửi hàng", duration(t.ship_window)],
     ["Hạn hoàn hàng", duration(t.return_window)],

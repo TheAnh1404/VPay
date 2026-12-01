@@ -1,10 +1,21 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/services/stellar.service";
 import { useAccount } from "./session";
-import { stroops, type Order, type Policy } from "./model";
+import { type Order, type Policy } from "./model";
+import {
+  formatBaseUnitsInput,
+  parseAssetToBaseUnits,
+  parseVndInteger,
+} from "@/lib/formatters";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  saveInviteToken,
+} from "@/components/features/transactions/transaction-helpers";
+import type { EscrowAsset, PricingMode } from "@/types/vpay";
 import {
   Feedback,
   Field,
@@ -17,7 +28,6 @@ import {
   type Values,
 } from "./ui";
 import { VPAY_ROUTES } from "@/lib/routes";
-import { saveInviteToken } from "@/components/features/transactions/transaction-helpers";
 
 export const inviteKey = (address: string, id: string) =>
   "vpay:invite:" + address + ":" + id;
@@ -36,8 +46,28 @@ export function TermsForm({
   const router = useRouter();
   const key = useRef<{ body: string; id: string } | null>(null);
   const v = order?.terms;
+  const defaultAsset: EscrowAsset = order
+    ? getDealAsset(order)
+    : policy?.asset === "USDC"
+      ? "USDC"
+      : "XLM";
+  const defaultMode: PricingMode = order
+    ? ((order.pricingMode || order.terms.pricingMode || (defaultAsset === "USDC" ? "USDC_FIXED" : "XLM_FIXED")) as PricingMode)
+    : defaultAsset === "USDC"
+      ? "VND_QUOTED"
+      : "XLM_FIXED";
+  const [pricingMode, setPricingMode] = useState<PricingMode>(defaultMode);
+  const escrowAsset: EscrowAsset =
+    pricingMode === "XLM_FIXED" ? "XLM" : "USDC";
 
   async function save(b: Values) {
+    const isVndMode = pricingMode === "VND_QUOTED";
+    const parsedVal = isVndMode
+      ? parseVndInteger(b.amount)
+      : parseAssetToBaseUnits(b.amount, escrowAsset);
+    if (!isVndMode && BigInt(parsedVal) === 0n) {
+      throw new Error(`Tổng giá phải lớn hơn 0 ${escrowAsset}.`);
+    }
     const body = {
       title: b.title,
       quantity: Number(b.quantity),
@@ -45,13 +75,12 @@ export function TermsForm({
       condition: b.condition,
       commitments: b.commitments,
       returnTerms: b.returnTerms,
-      amount: stroops(b.amount),
+      pricingMode,
+      escrowAsset,
+      ...(isVndMode ? { amountVnd: parsedVal } : { amount: parsedVal }),
       inspection: Number(b.inspection),
       ship_window: Number(b.ship_window),
     };
-    if (BigInt(body.amount) === 0n) {
-      throw new Error("Tổng giá phải lớn hơn 0 XLM.");
-    }
     if (order) {
       if (
         !window.confirm(
@@ -81,10 +110,10 @@ export function TermsForm({
     );
   }
 
-  const price = v
-    ? String(BigInt(v.amount) / 10000000n) +
-      "." +
-      (BigInt(v.amount) % 10000000n).toString().padStart(7, "0")
+  const price = order
+    ? pricingMode === "VND_QUOTED"
+      ? order.quotedVnd || v?.amountVnd || ""
+      : formatBaseUnitsInput(getDealPrincipalMinor(order))
     : "";
 
   return (
@@ -102,8 +131,27 @@ export function TermsForm({
           value={v?.title}
           maxLength={160}
         />
+        <label className="vp-field">
+          Chế độ định giá
+          <select
+            value={pricingMode}
+            onChange={(e) => setPricingMode(e.target.value as PricingMode)}
+          >
+            <option value="VND_QUOTED">VND (Khóa tỷ giá USDC khi ký quỹ)</option>
+            <option value="USDC_FIXED">Cố định Circle USDC</option>
+            <option value="XLM_FIXED">Cố định XLM (Legacy)</option>
+          </select>
+        </label>
         <div className="vp-pair">
-          <Field name="amount" title="Tổng giá giao dịch (XLM)" value={price} />
+          <Field
+            name="amount"
+            title={
+              pricingMode === "VND_QUOTED"
+                ? "Tổng giá giao dịch (VND)"
+                : `Tổng giá giao dịch (${escrowAsset})`
+            }
+            value={price}
+          />
           <Field
             name="quantity"
             title="Số lượng"

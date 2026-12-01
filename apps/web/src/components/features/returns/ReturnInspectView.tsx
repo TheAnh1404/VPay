@@ -26,7 +26,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { getDealAsset } from "@/components/features/transactions/transaction-helpers";
 import {
   extractDecisionSummary,
   getErrorMessage,
@@ -164,14 +165,19 @@ export function ReturnInspectView({ disputeId }: ReturnInspectViewProps) {
                       <div className="text-xs text-vpay-muted">
                         Hoàn về Người mua
                       </div>
-                      <XlmAmount amount={decision.buyerShareStroops} size="md" />
+                      <EscrowAmount
+                        amount={decision.buyerShareStroops}
+                        asset={getDealAsset(order)}
+                        size="md"
+                      />
                     </div>
                     <div>
                       <div className="text-xs text-vpay-muted">
                         Thanh toán Người bán
                       </div>
-                      <XlmAmount
+                      <EscrowAmount
                         amount={decision.sellerShareStroops}
+                        asset={getDealAsset(order)}
                         size="md"
                       />
                     </div>

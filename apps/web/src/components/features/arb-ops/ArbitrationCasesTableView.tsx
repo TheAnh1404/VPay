@@ -23,7 +23,12 @@ import {
 } from "@/components/ui/table";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   getArbStageMeta,
   useArbitrationCases,
@@ -150,7 +155,13 @@ export function ArbitrationCasesTableView() {
                       </TableCell>
                       <TableCell>
                         {item.order ? (
-                          <XlmAmount amount={item.order.terms.amount} size="sm" />
+                          <EscrowAmount
+                            amount={getDealPrincipalMinor(item.order)}
+                            asset={getDealAsset(item.order)}
+                            vndAmount={getDealVndInfo(item.order).vndAmount}
+                            vndLabelMode={getDealVndInfo(item.order).mode}
+                            size="sm"
+                          />
                         ) : (
                           "—"
                         )}

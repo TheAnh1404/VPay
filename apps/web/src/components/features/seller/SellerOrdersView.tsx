@@ -28,16 +28,19 @@ import {
 import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
   isDisputeEscrowPhase,
   isFinalEscrowPhase,
   needsUserAction,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
 import {
+  formatAssetFromBaseUnits,
   formatUnixTimestampVi,
-  formatXlmFromStroops,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
@@ -119,12 +122,15 @@ export function SellerOrdersView() {
   );
 
   const kpis = useMemo(() => {
-    let lockedStroops = 0n;
-    let inspectingStroops = 0n;
+    let lockedUsdc = 0n;
+    let lockedXlm = 0n;
+    let inspectingUsdc = 0n;
+    let inspectingXlm = 0n;
     let lockedCount = 0;
 
     for (const o of orders) {
-      const amt = BigInt(o.terms.amount || "0");
+      const asset = getDealAsset(o);
+      const amt = BigInt(getDealPrincipalMinor(o) || "0");
       if (
         [
           "Funded",
@@ -137,18 +143,22 @@ export function SellerOrdersView() {
           "ReturnDisputed",
         ].includes(o.phase)
       ) {
-        lockedStroops += amt;
+        if (asset === "USDC") lockedUsdc += amt;
+        else lockedXlm += amt;
         lockedCount++;
       }
       if (o.phase === "Inspecting") {
-        inspectingStroops += amt;
+        if (asset === "USDC") inspectingUsdc += amt;
+        else inspectingXlm += amt;
       }
     }
 
     return {
-      lockedStroops: String(lockedStroops),
+      lockedUsdc: String(lockedUsdc),
+      lockedXlm: String(lockedXlm),
       lockedCount,
-      inspectingStroops: String(inspectingStroops),
+      inspectingUsdc: String(inspectingUsdc),
+      inspectingXlm: String(inspectingXlm),
     };
   }, [orders]);
 
@@ -171,18 +181,27 @@ export function SellerOrdersView() {
       "DealId",
       "Title",
       "BuyerAddress",
-      "AmountXLM",
+      "Asset",
+      "Amount",
+      "QuotedVND",
       "Phase",
       "CreatedAt",
     ];
-    const rows = filteredOrders.map((o) => [
-      o.id,
-      `"${o.terms.title.replace(/"/g, '""')}"`,
-      o.buyer ?? "Chua tham gia",
-      formatXlmFromStroops(o.terms.amount),
-      o.phase,
-      formatUnixTimestampVi(o.created),
-    ]);
+    const rows = filteredOrders.map((o) => {
+      const asset = getDealAsset(o);
+      const minor = getDealPrincipalMinor(o);
+      const vnd = getDealVndInfo(o).vndAmount ?? "";
+      return [
+        o.id,
+        `"${o.terms.title.replace(/"/g, '""')}"`,
+        o.buyer ?? "Chua tham gia",
+        asset,
+        formatAssetFromBaseUnits(minor, asset),
+        vnd,
+        o.phase,
+        formatUnixTimestampVi(o.created),
+      ];
+    });
     const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob(["\uFEFF" + csv], {
       type: "text/csv;charset=utf-8",
@@ -259,14 +278,22 @@ export function SellerOrdersView() {
           <CardContent className="flex flex-col justify-between gap-3 p-5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                Tổng XLM đang khóa
+                Tổng ký quỹ đang khóa
               </span>
               <Lock className="h-4 w-4 text-vpay-ink" />
             </div>
-            <XlmAmount amount={kpis.lockedStroops} size="lg" />
+            <EscrowAmount amount={kpis.lockedUsdc} asset="USDC" size="lg" />
+            {BigInt(kpis.lockedXlm) > 0n && (
+              <div className="text-[11px] text-vpay-muted">
+                Legacy:{" "}
+                {formatAssetFromBaseUnits(kpis.lockedXlm, "XLM", {
+                  showUnit: true,
+                })}
+              </div>
+            )}
             <div className="text-xs text-vpay-muted">
               <strong className="text-vpay-ink">{kpis.lockedCount} đơn</strong>{" "}
-              đang có XLM trên Soroban
+              đang khóa trên Soroban
             </div>
           </CardContent>
         </Card>
@@ -303,7 +330,15 @@ export function SellerOrdersView() {
               </span>
               <ShieldCheck className="h-4 w-4 text-vpay-emerald" />
             </div>
-            <XlmAmount amount={kpis.inspectingStroops} size="lg" />
+            <EscrowAmount amount={kpis.inspectingUsdc} asset="USDC" size="lg" />
+            {BigInt(kpis.inspectingXlm) > 0n && (
+              <div className="text-[11px] text-vpay-muted">
+                Legacy:{" "}
+                {formatAssetFromBaseUnits(kpis.inspectingXlm, "XLM", {
+                  showUnit: true,
+                })}
+              </div>
+            )}
             <div className="text-xs text-vpay-muted">
               {counts.INSPECTING} đơn người mua đang kiểm tra
             </div>
@@ -445,8 +480,11 @@ export function SellerOrdersView() {
                         <StatusBadge status={deal.phase} />
                       </TableCell>
                       <TableCell className="text-right">
-                        <XlmAmount
-                          amount={deal.terms.amount}
+                        <EscrowAmount
+                          amount={getDealPrincipalMinor(deal)}
+                          asset={getDealAsset(deal)}
+                          vndAmount={getDealVndInfo(deal).vndAmount}
+                          vndLabelMode={getDealVndInfo(deal).mode}
                           size="sm"
                           className="items-end"
                         />

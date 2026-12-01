@@ -19,7 +19,6 @@ import {
   label,
   phases,
   short,
-  xlm,
   type Activity,
   type Portfolio,
   type Receipt,
@@ -41,6 +40,12 @@ import {
 import { InviteEntry } from "./public";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+} from "@/components/features/transactions/transaction-helpers";
+import { formatAssetFromBaseUnits } from "@/lib/formatters";
+import type { LiveWalletOverview } from "@/types/vpay";
 
 export function OrderRows({
   items,
@@ -77,7 +82,11 @@ export function OrderRows({
           <div className="flex items-center gap-3">
             <StatusBadge status={d.phase} />
             <span className="font-mono-tabular text-sm font-bold text-vpay-ink">
-              {xlm(d.terms.amount)} XLM
+              {formatAssetFromBaseUnits(
+                getDealPrincipalMinor(d),
+                getDealAsset(d),
+                { showUnit: true }
+              )}
             </span>
             <ArrowRight size={16} className="text-vpay-muted" />
           </div>
@@ -103,13 +112,20 @@ export function Dashboard() {
       </Heading>
       {p.data ? (
         <div className="vp-metrics">
-          <div className="vp-metric featured">
-            <WalletCards />
-            <span>XLM của bạn đang ký quỹ</span>
-            <b>
-              {xlm(p.data.buyerLockedStroops)} <small>XLM</small>
-            </b>
-          </div>
+          {(() => {
+            const usdc = p.data.totalsByAsset?.USDC;
+            const asset = usdc ? "USDC" : "XLM";
+            const locked = usdc?.buyerLockedMinor ?? p.data.buyerLockedStroops;
+            return (
+              <div className="vp-metric featured">
+                <WalletCards />
+                <span>{asset} của bạn đang ký quỹ</span>
+                <b>
+                  {formatAssetFromBaseUnits(locked, asset)} <small>{asset}</small>
+                </b>
+              </div>
+            );
+          })()}
           <div className="vp-metric">
             <PackageOpen />
             <span>Giao dịch đang hoạt động</span>
@@ -337,11 +353,7 @@ export function ReceiptRows({ rows }: { rows: Receipt[] }) {
 }
 
 export function Wallet() {
-  const r = useRemote<{
-    walletBalanceXlm: string;
-    buyerLockedStroops: string;
-    sellerExpectedStroops: string;
-  }>("wallet");
+  const r = useRemote<LiveWalletOverview>("wallet");
   const h = useRemote<Receipt[]>("wallet/history", 20000);
 
   return (
@@ -350,15 +362,40 @@ export function Wallet() {
       {r.data ? (
         <div className="vp-metrics">
           {[
-            ["Số dư ví", r.data.walletBalanceXlm],
-            ["Đang ký quỹ", xlm(r.data.buyerLockedStroops)],
-            ["Dự kiến nhận khi bán", xlm(r.data.sellerExpectedStroops)],
-          ].map(([k, v], i) => (
+            [
+              "Số dư USDC Circle",
+              r.data.walletBalanceUsdc ?? "0",
+              "USDC",
+            ],
+            [
+              "Số dư XLM (phí & dự trữ)",
+              r.data.walletBalanceXlm,
+              "XLM",
+            ],
+            [
+              "Đang ký quỹ",
+              formatAssetFromBaseUnits(
+                r.data.balancesByAsset?.USDC?.buyerLockedMinor ??
+                  r.data.buyerLockedStroops,
+                r.data.balancesByAsset?.USDC ? "USDC" : "XLM"
+              ),
+              r.data.balancesByAsset?.USDC ? "USDC" : "XLM",
+            ],
+            [
+              "Dự kiến nhận khi bán",
+              formatAssetFromBaseUnits(
+                r.data.balancesByAsset?.USDC?.sellerExpectedMinor ??
+                  r.data.sellerExpectedStroops,
+                r.data.balancesByAsset?.USDC ? "USDC" : "XLM"
+              ),
+              r.data.balancesByAsset?.USDC ? "USDC" : "XLM",
+            ],
+          ].map(([k, v, unit], i) => (
             <div key={k} className={"vp-metric " + (!i ? "featured" : "")}>
               <WalletCards />
               <span>{k}</span>
               <b>
-                {v} <small>XLM</small>
+                {v} <small>{unit}</small>
               </b>
             </div>
           ))}

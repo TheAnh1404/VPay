@@ -1,7 +1,5 @@
 import {
   formatDurationVi,
-  parseXlmToStroops,
-  STROOPS_PER_XLM,
   truncateMiddle,
 } from "@/lib/formatters";
 import { api, stellarService } from "@/services/stellar.service";
@@ -37,9 +35,13 @@ import type {
   LiveUser,
   LiveWalletOverview,
   PostNoteInput,
+  PreflightResult,
   PrepareActionCommand,
   PreparedIntent,
+  QuoteDTO,
   SubmitTxResult,
+  TrustlinePrepareResult,
+  TrustlineSubmitResult,
   UpdateLiveTermsInput,
   VPayParticipant,
 } from "@/types/vpay";
@@ -48,12 +50,37 @@ function enc(value: string): string {
   return encodeURIComponent(value);
 }
 
-function stroopsToNumericXlm(stroopsValue: string): number {
-  try {
-    return Number(BigInt(stroopsValue || "0")) / Number(STROOPS_PER_XLM);
-  } catch {
-    return 0;
-  }
+function parseVndNumberSafe(vndRaw: string | null | undefined): number {
+  if (!vndRaw || !/^\d+$/.test(vndRaw)) return 0;
+  const n = Number(vndRaw);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+function resolveDealAsset(src: {
+  escrowAsset?: string;
+  terms?: { asset?: string; escrowAsset?: string };
+}): "USDC" | "XLM" {
+  const raw = (
+    src.escrowAsset ||
+    src.terms?.escrowAsset ||
+    src.terms?.asset ||
+    "XLM"
+  ).toUpperCase();
+  return raw === "USDC" ? "USDC" : "XLM";
+}
+
+function resolveDealVndValue(
+  src: Pick<
+    LiveDealSummary,
+    "quotedVnd" | "activeQuote" | "indicativeFx" | "terms"
+  >
+): number {
+  return parseVndNumberSafe(
+    src.quotedVnd ??
+      src.activeQuote?.priceVnd ??
+      src.terms.amountVnd ??
+      src.indicativeFx?.indicativeVnd
+  );
 }
 
 function mapPhaseToLegacyStatus(phase: string): EscrowStatus {
@@ -138,7 +165,8 @@ function mapOrderOrSummaryToLegacyTx(
   src: LiveDealSummary | LiveOrder
 ): EscrowTransaction {
   const order = "financial" in src ? src : undefined;
-  const amountXlm = stroopsToNumericXlm(src.terms.amount);
+  const asset = resolveDealAsset(src);
+  const amountVnd = resolveDealVndValue(src);
   const contractId = src.contract || stellarService.getContractAddress();
   const outbound = order?.shipments.find((s) => s.leg === "outbound");
 
@@ -147,13 +175,13 @@ function mapOrderOrSummaryToLegacyTx(
     code: src.id,
     inviteToken: src.hash,
     title: src.terms.title,
-    category: "Ký quỹ Stellar Testnet",
+    category: `Ký quỹ Stellar (${asset})`,
     description: src.terms.description || src.terms.commitments || "",
     conditionNotes: src.terms.condition || src.terms.returnTerms || "",
-    amountVnd: amountXlm,
+    amountVnd,
     escrowFeeVnd: 0,
     feePayer: "BUYER",
-    paymentMethod: "STELLAR_XLM",
+    paymentMethod: asset === "USDC" ? "STELLAR_USDC" : "STELLAR_XLM",
     status: mapPhaseToLegacyStatus(src.phase),
     inspectionHours: Math.max(1, Math.round(src.terms.inspection / 3600)),
     seller: participantFromAddress(src.seller, "Người bán"),
@@ -249,20 +277,22 @@ function mapOrderToLegacyDispute(order: LiveOrder): DisputeCase {
             ? "UNDER_ARBITRATION"
             : "OPEN";
 
+  const amountVnd = resolveDealVndValue(order);
+
   return {
     id: order.id,
     code: order.id,
     transactionId: order.id,
     transactionCode: order.id,
     transactionTitle: order.terms.title,
-    amountVnd: stroopsToNumericXlm(order.terms.amount),
+    amountVnd,
     reason: "OTHER",
     reasonLabel: `Tranh chấp (${order.phase})`,
     status,
     openedBy: "BUYER",
     summary: order.terms.description || order.terms.commitments,
     requestedAction: order.terms.returnTerms || formatDurationVi(order.terms.return_window),
-    requestedRefundVnd: stroopsToNumericXlm(order.terms.amount),
+    requestedRefundVnd: amountVnd,
     evidence: order.evidence.map((e) => ({
       id: e.id,
       submittedBy: e.actor === order.seller ? "SELLER" : "BUYER",
@@ -308,8 +338,8 @@ function mapOrderToLegacyArbitration(order: LiveOrder): ArbitrationCase {
     transactionId: order.id,
     transactionCode: order.id,
     title: order.terms.title,
-    category: "Stellar Soroban Escrow",
-    amountVnd: stroopsToNumericXlm(order.terms.amount),
+    category: `Stellar Soroban Escrow (${resolveDealAsset(order)})`,
+    amountVnd: resolveDealVndValue(order),
     priority: remainingSec < 14400 ? "HIGH" : "MEDIUM",
     slaRemainingHours: Math.ceil(remainingSec / 3600),
     assignedArbitrator: {
@@ -360,6 +390,15 @@ export const escrowService = {
 
   getWalletHistory: () => api<LiveReceipt[]>("wallet/history"),
 
+  prepareTrustline: (body?: { assetCode?: "USDC"; assetIssuer?: string }) =>
+    api<TrustlinePrepareResult>("wallet/trustline/prepare", body ?? { assetCode: "USDC" }),
+
+  submitTrustline: (body: { hash: string; signedXdr: string }) =>
+    api<TrustlineSubmitResult>("wallet/trustline/submit", body),
+
+  enableUsdcTrustline: (address: string, assetIssuer?: string) =>
+    stellarService.enableUsdcTrustline(address, assetIssuer),
+
   getNotifications: () => api<LiveActivity[]>("notifications"),
 
   /* -------------------------------------------------------------------------
@@ -380,12 +419,21 @@ export const escrowService = {
   },
 
   createDeal: (input: CreateLiveDealInput) =>
-    api<{ id: string; invitation: string; version: number }>(
-      "transactions",
-      input
-    ),
+    api<{
+      id: string;
+      invitation: string;
+      version: number;
+      pricingMode?: string;
+      escrowAsset?: string;
+    }>("transactions", input),
 
   getDeal: (id: string) => api<LiveOrder>(`transactions/${enc(id)}`),
+
+  createQuote: (id: string, body?: { version?: number; hash?: string }) =>
+    api<QuoteDTO>(`transactions/${enc(id)}/quotes`, body ?? {}),
+
+  getPreflight: (id: string) =>
+    api<PreflightResult>(`transactions/${enc(id)}/preflight`),
 
   updateDealTerms: (id: string, input: UpdateLiveTermsInput) =>
     api<{ id: string; phase: EscrowPhase }>(
@@ -465,7 +513,7 @@ export const escrowService = {
   async getDashboardStats(): Promise<DashboardStats> {
     const p = await escrowService.getDashboard();
     return {
-      totalProtectedVnd: stroopsToNumericXlm(p.buyerLockedStroops),
+      totalProtectedVnd: 0,
       activeEscrowCount: p.active,
       pendingInspectionCount: 0,
       openDisputeCount: p.disputes,
@@ -503,18 +551,28 @@ export const escrowService = {
   ): Promise<EscrowTransaction | null> {
     try {
       const invite = await escrowService.getInvitePreview(token);
+      const asset = resolveDealAsset({
+        escrowAsset: invite.escrowAsset,
+        terms: { asset: invite.asset },
+      });
+      const amountVnd = parseVndNumberSafe(
+        invite.quotedVnd ??
+          invite.activeQuote?.priceVnd ??
+          invite.amountVnd ??
+          invite.indicativeFx?.indicativeVnd
+      );
       return {
         id: invite.id,
         code: invite.id,
         inviteToken: token,
         title: invite.title,
-        category: "Ký quỹ Stellar Testnet",
+        category: `Ký quỹ Stellar (${asset})`,
         description: invite.description || invite.commitments,
         conditionNotes: invite.condition || invite.returnTerms,
-        amountVnd: stroopsToNumericXlm(invite.amount),
+        amountVnd,
         escrowFeeVnd: 0,
         feePayer: "BUYER",
-        paymentMethod: "STELLAR_XLM",
+        paymentMethod: asset === "USDC" ? "STELLAR_USDC" : "STELLAR_XLM",
         status: "PENDING_BUYER_JOIN",
         inspectionHours: Math.max(1, Math.round(invite.inspection / 3600)),
         seller: {
@@ -549,7 +607,9 @@ export const escrowService = {
       condition: input.conditionNotes || "Mới / Đúng mô tả",
       commitments: input.conditionNotes || input.description,
       returnTerms: "Theo chính sách VPay",
-      amount: parseXlmToStroops(String(input.amountVnd)),
+      pricingMode: "VND_QUOTED",
+      escrowAsset: input.paymentMethod === "STELLAR_XLM" ? "XLM" : "USDC",
+      amountVnd: String(Math.max(1, Math.round(input.amountVnd))),
       inspection: input.inspectionHours * 3600,
     });
     const order = await escrowService.getDeal(res.id);
@@ -618,20 +678,24 @@ export const escrowService = {
     decision: ArbitrationVerdict;
     buyerSharePercent: number;
     sellerSharePercent: number;
+    buyerShareMinor?: string;
     rationale: string;
   }): Promise<ArbitrationCase | null> {
     const [me, order] = await Promise.all([
       escrowService.getMe(),
       escrowService.getDeal(params.caseId),
     ]);
-    const totalStroops = BigInt(order.terms.amount);
-    const buyerShare =
-      params.decision === "REFUND_BUYER"
-        ? totalStroops
+    const totalMinor = BigInt(
+      order.fundedAmountMinor || order.terms.amount || "0"
+    );
+    const buyerShare = params.buyerShareMinor
+      ? BigInt(params.buyerShareMinor)
+      : params.decision === "REFUND_BUYER"
+        ? totalMinor
         : params.decision === "RELEASE_SELLER"
           ? 0n
-          : (totalStroops * BigInt(Math.round(params.buyerSharePercent))) /
-            100n;
+          : (totalMinor * BigInt(Math.round(params.buyerSharePercent * 100))) /
+            10000n;
 
     await escrowService.invokeAction(params.caseId, me.address, {
       action: "decide",

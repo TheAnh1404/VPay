@@ -1,17 +1,20 @@
 import {
+  formatAssetFromBaseUnits,
   formatDurationVi,
   formatUnixTimestampVi,
-  formatXlmFromStroops,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
+import { ApiFailure, WalletFailure } from "@/services/stellar.service";
 import type {
+  EscrowAsset,
   EscrowPhase,
   EscrowStatus,
   EscrowTransaction,
   LiveActivity,
   LiveDealSummary,
+  LiveInvitePreview,
   LiveOrder,
 } from "@/types/vpay";
 
@@ -81,9 +84,9 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   PolicyChanged: "Ban hành chính sách",
   Denied: "Từ chối truy cập",
   Escalated: "Đã chuyển xử lý",
-  fund: "Nạp ký quỹ XLM",
+  fund: "Nạp ký quỹ",
   request_cancel: "Yêu cầu hủy đơn",
-  release: "Giải ngân XLM",
+  release: "Giải ngân ký quỹ",
   dispute: "Mở khiếu nại",
   assign: "Phân công Trọng tài",
   decide: "Thực thi phán quyết",
@@ -142,12 +145,249 @@ export function getDealActiveDeadline(
   return deal.deadline || 0;
 }
 
+export function getDealAsset(
+  deal?:
+    | Partial<Pick<LiveDealSummary, "escrowAsset" | "terms">>
+    | Partial<Pick<LiveInvitePreview, "escrowAsset" | "asset">>
+    | null
+): EscrowAsset {
+  const raw = (
+    deal?.escrowAsset ||
+    (deal && "terms" in deal ? deal.terms?.escrowAsset || deal.terms?.asset : undefined) ||
+    (deal && "asset" in deal ? deal.asset : undefined) ||
+    "XLM"
+  ).toUpperCase();
+  return raw === "USDC" ? "USDC" : "XLM";
+}
+
+export function getDealPrincipalMinor(
+  deal?: Partial<
+    Pick<
+      LiveDealSummary,
+      "fundedAmountMinor" | "activeQuote" | "amountMinor" | "terms"
+    >
+  > | null
+): string {
+  if (!deal) return "0";
+  return (
+    deal.fundedAmountMinor ||
+    deal.activeQuote?.roundedUsdcMinor ||
+    deal.amountMinor ||
+    deal.terms?.amount ||
+    "0"
+  );
+}
+
+export function getDealVndInfo(
+  deal?: Partial<
+    Pick<
+      LiveDealSummary,
+      "pricingMode" | "quotedVnd" | "activeQuote" | "indicativeFx" | "terms"
+    >
+  > | null
+): {
+  vndAmount: string | null;
+  mode: "locked" | "indicative";
+  fxDisplay: string | null;
+} {
+  if (!deal) return { vndAmount: null, mode: "indicative", fxDisplay: null };
+  const pricingMode = deal.pricingMode || deal.terms?.pricingMode;
+  const lockedVnd =
+    deal.quotedVnd ?? deal.activeQuote?.priceVnd ?? deal.terms?.amountVnd ?? null;
+  if (pricingMode === "VND_QUOTED" && lockedVnd) {
+    return {
+      vndAmount: lockedVnd,
+      mode: "locked",
+      fxDisplay: deal.activeQuote?.fxRateDisplay ?? null,
+    };
+  }
+  return {
+    vndAmount: deal.indicativeFx?.indicativeVnd ?? null,
+    mode: "indicative",
+    fxDisplay: deal.indicativeFx?.vndPerUsdc ?? null,
+  };
+}
+
+export interface Web3ErrorGuidance {
+  code: string;
+  title: string;
+  message: string;
+  recovery:
+    | "enable_trustline"
+    | "refresh_quote"
+    | "reconcile"
+    | "reconnect_wallet"
+    | "reload_terms"
+    | "retry"
+    | "none";
+}
+
+export function classifyWeb3Error(
+  err: unknown,
+  fallback = "Không thể thực hiện giao dịch Stellar."
+): Web3ErrorGuidance {
+  if (err instanceof WalletFailure) {
+    switch (err.errorCode) {
+      case "WALLET_ACCOUNT_MISMATCH":
+        return {
+          code: err.errorCode,
+          title: "Ví Varial không khớp phiên đăng nhập",
+          message: err.message,
+          recovery: "reconnect_wallet",
+        };
+      case "WRONG_NETWORK":
+        return {
+          code: err.errorCode,
+          title: "Sai mạng lưới Stellar trên Varial",
+          message: err.message,
+          recovery: "retry",
+        };
+      case "USER_REJECTED_SIGN":
+        return {
+          code: err.errorCode,
+          title: "Bạn đã hủy thao tác ký ví",
+          message: "Giao dịch chưa được gửi lên mạng Stellar. Bạn có thể kiểm tra lại và ký lại.",
+          recovery: "retry",
+        };
+      default:
+        return {
+          code: err.errorCode,
+          title: "Ví Varial chưa sẵn sàng",
+          message: err.message,
+          recovery: "reconnect_wallet",
+        };
+    }
+  }
+
+  if (err instanceof ApiFailure) {
+    const code = err.errorCode || "";
+    switch (code) {
+      case "TRUSTLINE_MISSING_BUYER":
+      case "TRUSTLINE_UNAUTHORIZED_BUYER":
+        return {
+          code,
+          title: "Ví người mua chưa kích hoạt USDC Circle",
+          message:
+            err.message ||
+            "Tài khoản của bạn cần bật trustline USDC Circle (+0,5 XLM dự trữ tối thiểu) trước khi ký quỹ.",
+          recovery: "enable_trustline",
+        };
+      case "TRUSTLINE_MISSING_SELLER":
+      case "TRUSTLINE_UNAUTHORIZED_SELLER":
+      case "TRUSTLINE_LIMIT_SELLER":
+        return {
+          code,
+          title: "Ví người bán chưa sẵn sàng nhận USDC Circle",
+          message:
+            err.message ||
+            "Người bán chưa kích hoạt trustline USDC Circle (hoặc hạn mức nhận không đủ). Không thể khóa ký quỹ để tránh kẹt giải ngân.",
+          recovery: "none",
+        };
+      case "ISSUER_MISMATCH":
+        return {
+          code,
+          title: "Sai nhà phát hành USDC (Issuer Mismatch)",
+          message:
+            err.message ||
+            "Ví đang giữ USDC không khớp địa chỉ phát hành chính thức của Circle. Hãy kích hoạt trustline USDC Circle chuẩn.",
+          recovery: "enable_trustline",
+        };
+      case "INSUFFICIENT_USDC":
+        return {
+          code,
+          title: "Số dư USDC Circle không đủ",
+          message: err.message,
+          recovery: "none",
+        };
+      case "INSUFFICIENT_XLM_RESERVE_OR_FEE":
+      case "ACCOUNT_NOT_FOUND_BUYER":
+        return {
+          code,
+          title: "Không đủ XLM khả dụng cho phí mạng hoặc dự trữ tối thiểu",
+          message:
+            err.message ||
+            "XLM chỉ dùng cho dự trữ tài khoản (0,5 XLM/trustline) và phí Soroban. Hãy nạp thêm XLM.",
+          recovery: "none",
+        };
+      case "QUOTE_EXPIRED":
+      case "QUOTE_REQUIRED":
+        return {
+          code,
+          title: "Tỷ giá VND → USDC đã hết hạn hoặc chưa khóa",
+          message:
+            err.message ||
+            "Cửa sổ tỷ giá đã hết hạn trước khi ký. Vui lòng lấy tỷ giá mới trước khi tiếp tục.",
+          recovery: "refresh_quote",
+        };
+      case "PENDING_TX_IN_FLIGHT":
+        return {
+          code,
+          title: "Đang có giao dịch nạp ký quỹ chờ xác nhận",
+          message:
+            err.message ||
+            "Hệ thống đã ghi nhận một giao dịch đang xử lý. Hãy đối soát Stellar trước khi thử lại để tránh nạp trùng.",
+          recovery: "reconcile",
+        };
+      case "TERMS_VERSION_STALE":
+      case "TERMS_OR_QUOTE_STALE":
+        return {
+          code,
+          title: "Điều khoản hoặc tỷ giá vừa được cập nhật",
+          message:
+            err.message ||
+            "Điều khoản hoặc báo giá đã thay đổi. Vui lòng tải lại hoặc lấy tỷ giá mới.",
+          recovery: "refresh_quote",
+        };
+      case "RESERVATION_EXPIRED":
+        return {
+          code,
+          title: "Đã hết thời gian giữ chỗ",
+          message: err.message,
+          recovery: "reconcile",
+        };
+      default:
+        if (err.status >= 502 || /timeout|timed out|rpc/i.test(err.message)) {
+          return {
+            code: code || "RPC_TIMEOUT_RECOVERY",
+            title: "Mạng Stellar RPC phản hồi chậm",
+            message:
+              "Giao dịch có thể đã được phát lên mạng. Hãy bấm Đối soát Stellar để kiểm tra trạng thái sổ cái trước khi ký lại.",
+            recovery: "reconcile",
+          };
+        }
+        return {
+          code: code || "SIMULATION_FAILED",
+          title: "Giao dịch không thực hiện được",
+          message: err.message,
+          recovery: "retry",
+        };
+    }
+  }
+
+  const msg = err instanceof Error && err.message ? err.message : fallback;
+  if (/timeout|network|fetch/i.test(msg)) {
+    return {
+      code: "RPC_TIMEOUT_RECOVERY",
+      title: "Gián đoạn kết nối RPC / Máy chủ",
+      message: msg,
+      recovery: "reconcile",
+    };
+  }
+  return {
+    code: "UNKNOWN",
+    title: "Lỗi thao tác",
+    message: msg,
+    recovery: "retry",
+  };
+}
+
 export function getDealNextStepMessage(
-  deal: Pick<LiveDealSummary, "phase" | "buyer" | "seller">,
+  deal: Pick<LiveDealSummary, "phase" | "buyer" | "seller" | "escrowAsset" | "terms">,
   address?: string | null
 ): string {
   const isBuyer = Boolean(address && deal.buyer === address);
   const isSeller = Boolean(address && deal.seller === address);
+  const asset = getDealAsset(deal);
 
   switch (deal.phase as EscrowPhase) {
     case "AwaitingBuyer":
@@ -156,14 +396,14 @@ export function getDealNextStepMessage(
         : "Chờ người mua mở liên kết mời và chấp nhận điều khoản.";
     case "Reserved":
       return isBuyer
-        ? "Kiểm tra số dư XLM và ký nạp ký quỹ bằng ví Varial trước khi hết hạn giữ chỗ."
-        : "Người mua đã giữ chỗ. Chờ người mua ký nạp XLM và Stellar xác nhận.";
+        ? `Kiểm tra trustline, số dư ${asset}, XLM phí mạng và ký nạp bằng ví Varial trước khi hết hạn giữ chỗ.`
+        : `Người mua đã giữ chỗ. Chờ người mua ký nạp ${asset} và Stellar xác nhận.`;
     case "Processing":
-      return "Giao dịch nạp XLM đang được đối soát trên sổ cái Stellar Testnet.";
+      return `Giao dịch nạp ${asset} đang được đối soát trên sổ cái Stellar Testnet.`;
     case "Funded":
       return isSeller
-        ? "XLM đã khóa an toàn. Người bán cần khai báo mã vận đơn giao đi trong hạn gửi hàng."
-        : "XLM đã khóa trên hợp đồng Soroban. Chờ người bán khai vận đơn và bàn giao.";
+        ? `${asset} đã khóa an toàn. Người bán cần khai báo mã vận đơn giao đi trong hạn gửi hàng.`
+        : `${asset} đã khóa trên hợp đồng Soroban. Chờ người bán khai vận đơn và bàn giao.`;
     case "CancelPending":
       return "Đã ghi nhận yêu cầu hủy. Hệ thống đang xác minh tình trạng bàn giao với đơn vị vận chuyển.";
     case "Shipped":
@@ -171,7 +411,7 @@ export function getDealNextStepMessage(
     case "Inspecting":
       return isBuyer
         ? "Kiểm tra thực tế hàng hóa. Xác nhận giải ngân sớm hoặc mở khiếu nại trước khi hết hạn."
-        : "Đang trong thời gian người mua hậu kiểm. Nếu hết hạn không khiếu nại, XLM tự động giải ngân.";
+        : `Đang trong thời gian người mua hậu kiểm. Nếu hết hạn không khiếu nại, ${asset} tự động giải ngân.`;
     case "Disputed":
       return "Hồ sơ đang tranh chấp. Các bên nộp chứng cứ SHA-256 và phản hồi để Trọng tài viên xem xét.";
     case "ReturnRequired":
@@ -185,11 +425,11 @@ export function getDealNextStepMessage(
     case "ReturnDisputed":
       return "Tranh chấp hàng hoàn đang được Trọng tài viên thẩm định để quyết toán cuối cùng.";
     case "Released":
-      return "Đã giải ngân XLM cho người bán trên Stellar Testnet.";
+      return `Đã giải ngân ${asset} cho người bán trên Stellar Testnet.`;
     case "Refunded":
-      return "Đã hoàn trả XLM cho người mua trên Stellar Testnet.";
+      return `Đã hoàn trả ${asset} cho người mua trên Stellar Testnet.`;
     case "Split":
-      return "Đã phân chia XLM giữa hai bên theo phán quyết Trọng tài.";
+      return `Đã phân chia ${asset} giữa hai bên theo phán quyết Trọng tài.`;
     case "Cancelled":
       return "Giao dịch đã hủy trước khi ký quỹ trên hợp đồng.";
     default:
@@ -218,11 +458,12 @@ export function needsUserAction(
     };
   }
   if (deal.phase === "Reserved" && role === "BUYER") {
+    const asset = getDealAsset(deal);
     return {
       urgent: true,
-      label: "Cần ký nạp XLM trước khi hết hạn giữ chỗ",
+      label: `Cần ký nạp ${asset} trước khi hết hạn giữ chỗ`,
       href: VPAY_ROUTES.CHECKOUT(id),
-      ctaLabel: "Nạp XLM ký quỹ",
+      ctaLabel: `Nạp ${asset} ký quỹ`,
     };
   }
   if (deal.phase === "Funded" && role === "SELLER") {
@@ -317,7 +558,10 @@ export function formatActivitySummary(row: LiveActivity): string {
   if (typeof b.reason === "string") parts.push(b.reason);
   if (typeof b.request === "string") parts.push(`Yêu cầu: ${b.request}`);
   if (typeof b.buyerShare === "string") {
-    parts.push(`Hoàn người mua: ${formatXlmFromStroops(b.buyerShare, { showUnit: true })}`);
+    const shareAsset = typeof b.asset === "string" ? b.asset : "đơn vị ký quỹ";
+    parts.push(
+      `Hoàn người mua: ${formatAssetFromBaseUnits(b.buyerShare, shareAsset, { showUnit: typeof b.asset === "string" })}`
+    );
   }
   if (b.target === "buyer" || b.target === "seller") {
     parts.push(

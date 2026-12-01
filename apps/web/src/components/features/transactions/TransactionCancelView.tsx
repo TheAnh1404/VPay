@@ -25,14 +25,18 @@ import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
+  getDealAsset,
+  getDealPrincipalMinor,
   getDealRoleForAddress,
+  getDealVndInfo,
   getLiveLabel,
 } from "@/components/features/transactions/transaction-helpers";
 import {
-  formatXlmFromStroops,
-  parseXlmToStroops,
+  formatBaseUnitsInput,
+  parseAssetToBaseUnits,
+  parseVndInteger,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
@@ -74,8 +78,11 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
       const data = await escrowService.getDeal(txId);
       setOrder(data);
       setTitle(data.terms.title);
+      const mode = data.pricingMode || data.terms.pricingMode;
       setAmountXlm(
-        formatXlmFromStroops(data.terms.amount).replace(/\./g, "").replace(",", ".")
+        mode === "VND_QUOTED"
+          ? data.quotedVnd || data.terms.amountVnd || ""
+          : formatBaseUnitsInput(getDealPrincipalMinor(data))
       );
       setQuantity(data.terms.quantity);
       setCondition(data.terms.condition || "");
@@ -182,15 +189,24 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     if (!order) return;
     setActionError("");
     setNotice("");
-    let stroopsVal = "0";
+    const assetCode = getDealAsset(order);
+    const mode = order.pricingMode || order.terms.pricingMode;
+    const isVndMode = mode === "VND_QUOTED";
+    let parsedValue = "0";
     try {
-      stroopsVal = parseXlmToStroops(amountXlm);
-      if (BigInt(stroopsVal) <= 0n) {
-        throw new Error("Giá trị phải lớn hơn 0 XLM.");
+      if (isVndMode) {
+        parsedValue = parseVndInteger(amountXlm);
+      } else {
+        parsedValue = parseAssetToBaseUnits(amountXlm, assetCode);
+        if (BigInt(parsedValue) <= 0n) {
+          throw new Error(`Giá trị phải lớn hơn 0 ${assetCode}.`);
+        }
       }
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : "Số XLM không hợp lệ."
+        err instanceof Error
+          ? err.message
+          : `Số ${isVndMode ? "VND" : assetCode} không hợp lệ.`
       );
       return;
     }
@@ -213,7 +229,13 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
         condition: condition.trim(),
         commitments: commitments.trim(),
         returnTerms: returnTerms.trim(),
-        amount: stroopsVal,
+        pricingMode: isVndMode
+          ? "VND_QUOTED"
+          : assetCode === "USDC"
+            ? "USDC_FIXED"
+            : "XLM_FIXED",
+        escrowAsset: assetCode,
+        ...(isVndMode ? { amountVnd: parsedValue } : { amount: parsedValue }),
         inspection: inspectionSec,
         ship_window: shipWindowSec,
       });
@@ -298,7 +320,14 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
               {order.terms.title}
             </h1>
           </div>
-          <XlmAmount amount={order.terms.amount} size="lg" showNetwork />
+          <EscrowAmount
+            amount={getDealPrincipalMinor(order)}
+            asset={getDealAsset(order)}
+            vndAmount={getDealVndInfo(order).vndAmount}
+            vndLabelMode={getDealVndInfo(order).mode}
+            size="lg"
+            showNetwork
+          />
         </CardContent>
       </Card>
 
@@ -397,7 +426,11 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="edit-amount">Giá trị XLM</Label>
+                  <Label htmlFor="edit-amount">
+                    {(order.pricingMode || order.terms.pricingMode) === "VND_QUOTED"
+                      ? "Giá trị niêm yết (VND)"
+                      : `Giá trị (${getDealAsset(order)})`}
+                  </Label>
                   <Input
                     id="edit-amount"
                     value={amountXlm}

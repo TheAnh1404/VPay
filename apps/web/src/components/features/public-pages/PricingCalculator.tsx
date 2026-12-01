@@ -8,39 +8,41 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { useLivePolicy } from "@/components/features/public-pages/policy-helper";
-import { formatDurationVi, parseXlmToStroops } from "@/lib/formatters";
+import { formatDurationVi, parseAssetToBaseUnits } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
-const PRESET_XLM = [
-  { label: "50 XLM", value: "50" },
-  { label: "250 XLM", value: "250" },
-  { label: "1.000 XLM", value: "1000" },
-  { label: "5.000 XLM", value: "5000" },
+const PRESET_AMOUNTS = [
+  { label: "50", value: "50" },
+  { label: "250", value: "250" },
+  { label: "1.000", value: "1000" },
+  { label: "5.000", value: "5000" },
 ];
 
 export function PricingCalculator() {
   const { policy, live } = useLivePolicy();
-  const [rawXlm, setRawXlm] = useState("250");
+  const assetCode = (policy.asset || "USDC").toUpperCase();
+  const [rawAmount, setRawAmount] = useState("250");
 
   const parsed = useMemo(() => {
-    const normalized = rawXlm.trim().replace(",", ".");
+    const normalized = rawAmount.trim().replace(",", ".");
     if (!normalized) {
-      return { stroops: "0", valid: true, error: "" };
+      return { minor: "0", valid: true, error: "" };
     }
     try {
-      const stroops = parseXlmToStroops(normalized);
-      return { stroops, valid: true, error: "" };
+      const minor = parseAssetToBaseUnits(normalized, assetCode);
+      return { minor, valid: true, error: "" };
     } catch (err) {
       return {
-        stroops: "0",
+        minor: "0",
         valid: false,
-        error: err instanceof Error ? err.message : "Số XLM không hợp lệ",
+        error:
+          err instanceof Error ? err.message : `Số ${assetCode} không hợp lệ`,
       };
     }
-  }, [rawXlm]);
+  }, [rawAmount, assetCode]);
 
   const feePercent = policy.fee ?? "0";
 
@@ -55,10 +57,10 @@ export function PricingCalculator() {
               </div>
               <div>
                 <h3 className="text-lg font-bold text-vpay-ink">
-                  Dự toán ký quỹ XLM (Stellar Testnet)
+                  Dự toán ký quỹ {assetCode} (Stellar Testnet)
                 </h3>
                 <p className="text-xs text-vpay-muted">
-                  Tính chính xác đơn vị stroops và phần giải ngân on-chain
+                  Tính chính xác 7 chữ số thập phân (10⁻⁷) và phần giải ngân on-chain
                 </p>
               </div>
             </div>
@@ -70,10 +72,10 @@ export function PricingCalculator() {
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <Label htmlFor="escrow-xlm-amount" className="text-sm font-semibold">
-                Giá trị giao dịch thỏa thuận (XLM)
+                Giá trị giao dịch thỏa thuận ({assetCode})
               </Label>
               <span className="font-mono-tabular text-xs text-vpay-muted">
-                1 XLM = 10.000.000 stroops
+                1 {assetCode} = 10.000.000 đơn vị nhỏ nhất
               </span>
             </div>
 
@@ -81,13 +83,13 @@ export function PricingCalculator() {
               <Input
                 id="escrow-xlm-amount"
                 inputMode="decimal"
-                value={rawXlm}
-                onChange={(e) => setRawXlm(e.target.value)}
+                value={rawAmount}
+                onChange={(e) => setRawAmount(e.target.value)}
                 placeholder="Ví dụ: 250 hoặc 125.5"
                 className="font-mono-tabular h-12 pr-16 text-base font-semibold"
               />
               <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-vpay-muted">
-                XLM
+                {assetCode}
               </span>
             </div>
 
@@ -98,13 +100,13 @@ export function PricingCalculator() {
             )}
 
             <div className="flex flex-wrap gap-2 pt-1">
-              {PRESET_XLM.map((preset) => {
-                const active = rawXlm.trim() === preset.value;
+              {PRESET_AMOUNTS.map((preset) => {
+                const active = rawAmount.trim() === preset.value;
                 return (
                   <button
                     key={preset.value}
                     type="button"
-                    onClick={() => setRawXlm(preset.value)}
+                    onClick={() => setRawAmount(preset.value)}
                     className={cn(
                       "rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
                       active
@@ -112,7 +114,7 @@ export function PricingCalculator() {
                         : "border-border bg-surface-low text-vpay-ink hover:bg-surface-container"
                     )}
                   >
-                    {preset.label}
+                    {preset.label} {assetCode}
                   </button>
                 );
               })}
@@ -163,21 +165,21 @@ export function PricingCalculator() {
 
             <div className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-white/75">Quy đổi stroops</span>
+                <span className="text-white/75">Đơn vị on-chain (10⁻⁷)</span>
                 <span className="font-mono-tabular text-xs font-semibold text-white">
-                  {parsed.stroops} stroops
+                  {parsed.minor}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-white/75">Phí nền tảng VPay</span>
                 <span className="font-mono-tabular font-semibold text-vpay-lime">
-                  0 XLM (0%)
+                  0 {assetCode} (0%)
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 text-xs text-white/70">
                 <span>Phí mạng Stellar (gas)</span>
                 <span className="font-mono-tabular text-vpay-emerald-soft">
-                  ~0,00001 XLM / lệnh ký
+                  ~0,01 XLM / lệnh ký
                 </span>
               </div>
             </div>
@@ -187,8 +189,9 @@ export function PricingCalculator() {
                 <span className="block text-xs text-white/70">
                   Người mua ký khóa vào Escrow Contract
                 </span>
-                <XlmAmount
-                  amount={parsed.stroops}
+                <EscrowAmount
+                  amount={parsed.minor}
+                  asset={assetCode}
                   size="lg"
                   className="mt-1 [&>span]:text-white"
                 />
@@ -198,8 +201,9 @@ export function PricingCalculator() {
                 <span className="block text-xs text-vpay-emerald-soft">
                   Người bán nhận khi hoàn tất (100%)
                 </span>
-                <XlmAmount
-                  amount={parsed.stroops}
+                <EscrowAmount
+                  amount={parsed.minor}
+                  asset={assetCode}
                   size="lg"
                   className="mt-1 [&>span]:text-white"
                 />
@@ -215,7 +219,7 @@ export function PricingCalculator() {
             <Button variant="accent" className="w-full" asChild>
               <Link href={VPAY_ROUTES.APP_TX_NEW}>
                 <ShieldCheck className="h-4 w-4" />
-                Tạo giao dịch XLM ngay
+                Tạo giao dịch {assetCode} ngay
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </Button>

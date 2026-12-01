@@ -44,7 +44,12 @@ import { SharedTransactionTimeline } from "@/components/shared/SharedTransaction
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   extractDisputeNotes,
   getErrorMessage,
@@ -222,7 +227,14 @@ export function ArbitrationCaseView({ caseId }: ArbitrationCaseViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <XlmAmount amount={order.terms.amount} size="lg" className="mr-2" />
+          <EscrowAmount
+            amount={getDealPrincipalMinor(order)}
+            asset={getDealAsset(order)}
+            vndAmount={getDealVndInfo(order).vndAmount}
+            vndLabelMode={getDealVndInfo(order).mode}
+            size="lg"
+            className="mr-2"
+          />
           <Button
             type="button"
             variant="outline"

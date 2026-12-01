@@ -151,20 +151,47 @@ export function duration(seconds: number) {
   return seconds + " giây";
 }
 
+const BASE_UNITS = 10_000_000n;
+const MAX_UNITS = 9_223_372_036_854_775_807n;
+
+function formatBase(value: string, minDecimals = 0) {
+  let n: bigint;
+  try {
+    n = BigInt(value || "0");
+  } catch {
+    n = 0n;
+  }
+  const neg = n < 0n;
+  const abs = neg ? -n : n;
+  const whole = abs / BASE_UNITS;
+  let tail = (abs % BASE_UNITS).toString().padStart(7, "0").replace(/0+$/, "");
+  if (minDecimals > 0 && tail.length < minDecimals) {
+    tail = tail.padEnd(minDecimals, "0");
+  }
+  return (neg ? "-" : "") + whole.toLocaleString("vi-VN") + (tail ? "," + tail : "");
+}
+
+function parseBase(text: string, unitLabel = "XLM") {
+  const m = /^(\d+)(?:[.,](\d{1,7}))?$/.exec(text.trim());
+  if (!m) throw new Error(`Nhập số ${unitLabel} với tối đa 7 chữ số thập phân.`);
+  const n = BigInt(m[1]) * BASE_UNITS + BigInt((m[2] || "").padEnd(7, "0"));
+  if (n > MAX_UNITS) {
+    throw new Error(`Số ${unitLabel} vượt giới hạn của Stellar.`);
+  }
+  return String(n);
+}
+
 export function xlm(value: string) {
-  const n = BigInt(value || "0");
-  const tail = (n % 10000000n).toString().padStart(7, "0").replace(/0+$/, "");
-  return (n / 10000000n).toLocaleString("vi-VN") + (tail ? "," + tail : "");
+  return formatBase(value, 0);
 }
 
 export function stroops(text: string) {
-  const m = /^(\d+)(?:[.,](\d{1,7}))?$/.exec(text.trim());
-  if (!m) throw new Error("Nhập số XLM với tối đa 7 chữ số thập phân.");
-  const n = BigInt(m[1]) * 10000000n + BigInt((m[2] || "").padEnd(7, "0"));
-  if (n > 9223372036854775807n) {
-    throw new Error("Số XLM vượt giới hạn của Stellar.");
-  }
-  return String(n);
+  return parseBase(text, "XLM");
+}
+
+export function assetAmount(value: string, asset = "USDC") {
+  const code = asset.toUpperCase();
+  return `${formatBase(value, code === "USDC" ? 2 : 0)} ${code}`;
 }
 
 export const dealPath = (id: string) =>

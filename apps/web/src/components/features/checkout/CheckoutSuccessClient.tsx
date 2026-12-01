@@ -22,12 +22,18 @@ import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { usePublicIdentity } from "@/components/live/session";
 import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatAssetFromBaseUnits,
   formatDurationVi,
   formatUnixTimestampVi,
-  formatXlmFromStroops,
+  formatVndInteger,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
@@ -112,14 +118,18 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
   }
 
   const contractId = deal.contract || stellarService.getContractAddress();
+  const assetCode = getDealAsset(deal);
+  const principalMinor = getDealPrincipalMinor(deal);
+  const vndInfo = getDealVndInfo(deal);
   const primaryLedger = deal.ledgerReceipts[0];
   const primaryIntent =
-    deal.receipts.find((r) => r.action === "fund") ?? deal.receipts[0];
+    [...deal.receipts].reverse().find((r) => r.action === "fund") ??
+    deal.receipts[deal.receipts.length - 1];
   const primaryHash = primaryLedger?.hash || primaryIntent?.hash || "";
 
   const handleDownloadReceipt = () => {
     const content = [
-      "VPAY ESCROW PROTOCOL - BIEN NHAN KY QUY XLM",
+      `VPAY ESCROW PROTOCOL - BIEN NHAN KY QUY ${assetCode}`,
       "===========================================",
       `Ma giao dich: ${deal.id}`,
       `San pham: ${deal.terms.title}`,
@@ -127,8 +137,14 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
       `Trang thai: ${deal.phase} (revision ${deal.revision})`,
       `Nguoi mua: ${deal.buyer ?? "—"}`,
       `Nguoi ban: ${deal.seller}`,
-      `Gia tri ky quy: ${formatXlmFromStroops(deal.terms.amount, { showUnit: true })} (${deal.terms.amount} stroops)`,
-      `Phi nen tang: 0 XLM`,
+      `Tai san ky quy: ${assetCode}${deal.escrowIssuer ? ` (Issuer: ${deal.escrowIssuer})` : ""}`,
+      `Gia tri ky quy: ${formatAssetFromBaseUnits(principalMinor, assetCode, { showUnit: true })} (${principalMinor} base units)`,
+      ...(vndInfo.vndAmount
+        ? [
+            `Gia tri quy doi VND (${vndInfo.mode === "locked" ? "khoa ty gia" : "tham khao"}): ${formatVndInteger(vndInfo.vndAmount)}`,
+          ]
+        : []),
+      `Phi nen tang: 0 ${assetCode} (Phi gas mang tra rieng bang XLM)`,
       `Hau kiem: ${formatDurationVi(deal.terms.inspection)}`,
       `Soroban Contract ID: ${contractId || "—"}`,
       `Stellar Tx Hash: ${primaryHash || "Dang doi soat"}`,
@@ -159,13 +175,13 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
         <Badge variant="emerald" className="mb-3 px-3 py-1 uppercase">
           {deal.phase === "Processing"
             ? "Đang đối soát xác nhận Stellar"
-            : "Đã khóa XLM trên Soroban • Bảo vệ 100%"}
+            : `Đã khóa ${assetCode} trên Soroban • Bảo vệ 100%`}
         </Badge>
 
         <h1 className="text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
           {deal.phase === "Processing"
             ? "Giao dịch đã gửi lên Stellar Testnet"
-            : "Khoản XLM đã được khóa an toàn vào Hợp đồng thông minh"}
+            : `Khoản ${assetCode} đã được khóa an toàn vào Hợp đồng thông minh`}
         </h1>
 
         <p className="mt-3 text-sm leading-relaxed text-vpay-muted">
@@ -175,9 +191,19 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
           </span>{" "}
           • Giá trị ký quỹ:{" "}
           <strong className="font-mono-tabular text-vpay-ink">
-            {formatXlmFromStroops(deal.terms.amount, { showUnit: true })}
-          </strong>{" "}
-          trên mạng Stellar Testnet.
+            {formatAssetFromBaseUnits(principalMinor, assetCode, { showUnit: true })}
+          </strong>
+          {vndInfo.vndAmount && (
+            <>
+              {" "}
+              (
+              <strong className="font-mono-tabular text-vpay-ink">
+                {formatVndInteger(vndInfo.vndAmount)}
+              </strong>
+              )
+            </>
+          )}{" "}
+          trên mạng Stellar.
         </p>
 
         {deal.phase === "Processing" && (
@@ -202,7 +228,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
       <Alert variant="emerald" className="rounded-xl p-5">
         <Lock className="h-5 w-5" />
         <AlertTitle className="flex flex-wrap items-center gap-2 text-base">
-          <span>Quỹ XLM được cô lập trên hợp đồng Soroban</span>
+          <span>Quỹ {assetCode} được cô lập trên hợp đồng Soroban</span>
           <StatusBadge status={deal.phase} />
         </AlertTitle>
         <AlertDescription className="mt-1 text-sm leading-relaxed">
@@ -244,13 +270,20 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
 
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-vpay-muted">Số XLM đang khóa</span>
-                  <XlmAmount amount={deal.financial.lockedStroops || deal.terms.amount} size="sm" />
+                  <span className="text-vpay-muted">Số {assetCode} đang khóa</span>
+                  <EscrowAmount
+                    amount={deal.financial.lockedMinor || deal.financial.lockedStroops || principalMinor}
+                    asset={assetCode}
+                    vndAmount={vndInfo.vndAmount}
+                    vndLabelMode={vndInfo.mode}
+                    size="sm"
+                    className="items-end"
+                  />
                 </div>
                 <div className="flex justify-between">
                   <span className="text-vpay-muted">Phí nền tảng VPay</span>
                   <span className="font-mono-tabular font-semibold text-vpay-emerald">
-                    0 XLM
+                    0 {assetCode} (Gas mạng trả bằng XLM)
                   </span>
                 </div>
                 <Separator />

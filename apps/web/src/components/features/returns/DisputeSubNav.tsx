@@ -17,7 +17,11 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { formatXlmFromStroops, truncateMiddle } from "@/lib/formatters";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+} from "@/components/features/transactions/transaction-helpers";
+import { formatAssetFromBaseUnits, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import type { LiveOrder } from "@/types/vpay";
@@ -113,7 +117,11 @@ export function DisputeSubNav({
             Xem giao dịch gốc
           </Link>
           <Badge variant="outline" className="font-mono-tabular">
-            {formatXlmFromStroops(order.terms.amount, { showUnit: true })}
+            {formatAssetFromBaseUnits(
+              getDealPrincipalMinor(order),
+              getDealAsset(order),
+              { showUnit: true }
+            )}
           </Badge>
           <StatusBadge status={order.phase} />
         </div>

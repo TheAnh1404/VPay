@@ -36,8 +36,8 @@ import {
   useLiveOrder,
 } from "@/components/features/returns/dispute-flow-helpers";
 import {
-  formatXlmFromStroops,
-  parseXlmToStroops,
+  formatAssetFromBaseUnits,
+  parseAssetToBaseUnits,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
@@ -70,9 +70,21 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
   const [needsReauth, setNeedsReauth] = useState(false);
   const [submittedHash, setSubmittedHash] = useState<string | null>(null);
 
+  const assetCode = (
+    order?.escrowAsset ||
+    order?.terms.escrowAsset ||
+    order?.terms.asset ||
+    "XLM"
+  ).toUpperCase();
+  const principalMinor =
+    order?.fundedAmountMinor ||
+    order?.amountMinor ||
+    order?.terms.amount ||
+    "0";
+
   const computedShares = useMemo(() => {
     if (!order) return null;
-    const total = BigInt(order.terms.amount || "0");
+    const total = BigInt(principalMinor);
     try {
       let buyerStroops = 0n;
       if (mode === "RELEASE_SELLER") {
@@ -80,7 +92,9 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
       } else if (mode === "REFUND_BUYER") {
         buyerStroops = total;
       } else {
-        buyerStroops = BigInt(parseXlmToStroops(customBuyerXlm || "0"));
+        buyerStroops = BigInt(
+          parseAssetToBaseUnits(customBuyerXlm || "0", assetCode)
+        );
       }
       if (buyerStroops < 0n || buyerStroops > total) {
         return {
@@ -97,10 +111,10 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
     } catch (err) {
       return {
         valid: false as const,
-        error: getErrorMessage(err, "Giá trị XLM không hợp lệ."),
+        error: getErrorMessage(err, `Giá trị ${assetCode} không hợp lệ.`),
       };
     }
-  }, [order, mode, customBuyerXlm]);
+  }, [order, mode, customBuyerXlm, assetCode, principalMinor]);
 
   if (loading) return <StateDisplay variant="loading" />;
 
@@ -139,7 +153,7 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
     const effectiveNeedsReturn = canReturn && needsReturn;
     if (effectiveNeedsReturn && BigInt(computedShares.buyerStroops) <= 0n) {
       setSubmitError(
-        "Phán quyết yêu cầu trả hàng bắt buộc phải có khoản hoàn Người mua > 0 XLM."
+        `Phán quyết yêu cầu trả hàng bắt buộc phải có khoản hoàn Người mua > 0 ${assetCode}.`
       );
       return;
     }
@@ -192,7 +206,14 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
           <Badge variant="secondary">Rev #{order.revision}</Badge>
         </div>
 
-        <XlmAmount amount={order.terms.amount} size="lg" showNetwork />
+        <XlmAmount
+          amount={principalMinor}
+          asset={assetCode}
+          vndAmount={order.quotedVnd ?? order.terms.amountVnd}
+          vndLabelMode={order.pricingMode === "VND_QUOTED" ? "locked" : "indicative"}
+          size="lg"
+          showNetwork
+        />
       </div>
 
       {!canExecute ? (
@@ -220,7 +241,7 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
                 <Gavel className="h-4 w-4 text-vpay-emerald" />
-                1. Chọn phương án phân bổ XLM on-chain
+                1. Chọn phương án phân bổ {assetCode} on-chain
               </CardTitle>
               <CardDescription>
                 Lệnh <code className="font-mono-tabular">decide</code> yêu cầu phiên
@@ -239,12 +260,12 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
                     {
                       key: "RELEASE_SELLER",
                       title: "Giải ngân 100% Người bán",
-                      desc: "buyerShare = 0 XLM",
+                      desc: `buyerShare = 0 ${assetCode}`,
                     },
                     {
                       key: "SPLIT",
                       title: "Chia tỷ lệ (Split)",
-                      desc: "Nhập chính xác số XLM cho Người mua",
+                      desc: `Nhập chính xác số ${assetCode} cho Người mua`,
                     },
                   ] as const
                 ).map((item) => (
@@ -274,8 +295,10 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
               {mode === "SPLIT" && (
                 <div className="space-y-2">
                   <Label htmlFor="exec-buyer-xlm">
-                    Số XLM hoàn về Người mua (tổng{" "}
-                    {formatXlmFromStroops(order.terms.amount, { showUnit: true })}
+                    Số {assetCode} hoàn về Người mua (tổng{" "}
+                    {formatAssetFromBaseUnits(principalMinor, assetCode, {
+                      showUnit: true,
+                    })}
                     )
                   </Label>
                   <Input
@@ -292,11 +315,19 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
                 <div className="grid gap-3 rounded-xl border border-vpay-emerald/30 bg-vpay-emerald/5 p-4 sm:grid-cols-2">
                   <div>
                     <div className="text-xs text-vpay-muted">Người mua nhận</div>
-                    <XlmAmount amount={computedShares.buyerStroops} size="lg" />
+                    <XlmAmount
+                      amount={computedShares.buyerStroops}
+                      asset={assetCode}
+                      size="lg"
+                    />
                   </div>
                   <div>
                     <div className="text-xs text-vpay-muted">Người bán nhận</div>
-                    <XlmAmount amount={computedShares.sellerStroops} size="lg" />
+                    <XlmAmount
+                      amount={computedShares.sellerStroops}
+                      asset={assetCode}
+                      size="lg"
+                    />
                   </div>
                 </div>
               ) : (

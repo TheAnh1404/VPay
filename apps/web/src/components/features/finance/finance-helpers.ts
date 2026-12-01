@@ -1,14 +1,23 @@
-import { formatUnixTimestampVi, formatXlmFromStroops } from "@/lib/formatters";
+import {
+  formatAssetFromBaseUnits,
+  formatUnixTimestampVi,
+  formatVndInteger,
+} from "@/lib/formatters";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import type { LiveOrder, LiveReceipt } from "@/types/vpay";
 
 export function getReceiptActionLabel(action: string): string {
   switch (action) {
     case "fund":
-      return "Nạp ký quỹ XLM";
+      return "Nạp ký quỹ";
     case "release":
       return "Giải ngân cho người bán";
     case "cancel":
-      return "Hoàn XLM khi hủy đơn";
+      return "Hoàn ký quỹ khi hủy đơn";
     case "decide":
       return "Quyết toán theo phán quyết";
     case "request_cancel":
@@ -45,12 +54,21 @@ export function getReceiptStatusSummary(status: string): {
 }
 
 export function getFinancialSettlementSummary(order: LiveOrder) {
-  const totalStroops = BigInt(order.terms.amount || "0");
-  const lockedStroops = BigInt(order.financial.lockedStroops || "0");
-  const paidBuyerStroops = BigInt(order.financial.paidBuyerStroops || "0");
-  const paidSellerStroops = BigInt(order.financial.paidSellerStroops || "0");
+  const asset = getDealAsset(order);
+  const totalStroops = BigInt(getDealPrincipalMinor(order));
+  const lockedStroops = BigInt(
+    order.financial.lockedMinor || order.financial.lockedStroops || "0"
+  );
+  const paidBuyerStroops = BigInt(
+    order.financial.paidBuyerMinor || order.financial.paidBuyerStroops || "0"
+  );
+  const paidSellerStroops = BigInt(
+    order.financial.paidSellerMinor || order.financial.paidSellerStroops || "0"
+  );
   const expectedSellerStroops = BigInt(
-    order.financial.expectedSellerStroops || "0"
+    order.financial.expectedSellerMinor ||
+      order.financial.expectedSellerStroops ||
+      "0"
   );
 
   const buyerPercent =
@@ -63,6 +81,7 @@ export function getFinancialSettlementSummary(order: LiveOrder) {
       : 0;
 
   return {
+    asset,
     totalStroops: String(totalStroops),
     lockedStroops: String(lockedStroops),
     paidBuyerStroops: String(paidBuyerStroops),
@@ -74,8 +93,18 @@ export function getFinancialSettlementSummary(order: LiveOrder) {
 }
 
 export function buildTextReceiptContent(order: LiveOrder): string {
+  const asset = getDealAsset(order);
+  const principalMinor = getDealPrincipalMinor(order);
+  const vndInfo = getDealVndInfo(order);
+  const lockedMinor =
+    order.financial.lockedMinor || order.financial.lockedStroops;
+  const paidSellerMinor =
+    order.financial.paidSellerMinor || order.financial.paidSellerStroops;
+  const paidBuyerMinor =
+    order.financial.paidBuyerMinor || order.financial.paidBuyerStroops;
+
   const lines = [
-    "VPAY ESCROW - BIEN NHAN GIAO DICH KY QUY STELLAR TESTNET",
+    `VPAY ESCROW - BIEN NHAN GIAO DICH KY QUY ${asset} STELLAR`,
     "=========================================================",
     `Ma giao dich: ${order.id}`,
     `Tieu de: ${order.terms.title}`,
@@ -83,11 +112,17 @@ export function buildTextReceiptContent(order: LiveOrder): string {
     `Thoi gian tao: ${formatUnixTimestampVi(order.created)}`,
     `Nguoi ban (Seller): ${order.seller}`,
     `Nguoi mua (Buyer): ${order.buyer ?? "Chua tham gia"}`,
-    `Gia tri hop dong: ${formatXlmFromStroops(order.terms.amount, { showUnit: true })}`,
-    `Phi nen tang VPay: 0 XLM`,
-    `Dang khoa trong Escrow: ${formatXlmFromStroops(order.financial.lockedStroops, { showUnit: true })}`,
-    `Da giai ngan Nguoi ban: ${formatXlmFromStroops(order.financial.paidSellerStroops, { showUnit: true })}`,
-    `Da hoan tra Nguoi mua: ${formatXlmFromStroops(order.financial.paidBuyerStroops, { showUnit: true })}`,
+    `Tai san ky quy: ${asset}${order.escrowIssuer ? ` (Issuer: ${order.escrowIssuer})` : ""}`,
+    `Gia tri hop dong: ${formatAssetFromBaseUnits(principalMinor, asset, { showUnit: true })}`,
+    ...(vndInfo.vndAmount
+      ? [
+          `Gia tri quy doi VND (${vndInfo.mode === "locked" ? "khoa ty gia" : "tham khao"}): ${formatVndInteger(vndInfo.vndAmount)}`,
+        ]
+      : []),
+    `Phi nen tang VPay: 0 ${asset} (Phi gas mang Stellar tra bang XLM)`,
+    `Dang khoa trong Escrow: ${formatAssetFromBaseUnits(lockedMinor, asset, { showUnit: true })}`,
+    `Da giai ngan Nguoi ban: ${formatAssetFromBaseUnits(paidSellerMinor, asset, { showUnit: true })}`,
+    `Da hoan tra Nguoi mua: ${formatAssetFromBaseUnits(paidBuyerMinor, asset, { showUnit: true })}`,
     `Hop dong Soroban: ${order.contract ?? "Chua trien khai"}`,
     `Hash dieu khoan v${order.version}: ${order.hash}`,
     "",

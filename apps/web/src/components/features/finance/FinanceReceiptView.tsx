@@ -17,10 +17,16 @@ import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { buildTextReceiptContent } from "@/components/features/finance/finance-helpers";
-import { getLiveLabel } from "@/components/features/transactions/transaction-helpers";
 import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+  getLiveLabel,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatAssetFromBaseUnits,
   formatUnixTimestampVi,
-  formatXlmFromStroops,
+  formatVndInteger,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
@@ -85,6 +91,15 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
   }
 
   const contractId = order.contract || stellarService.getContractAddress();
+  const assetCode = getDealAsset(order);
+  const principalMinor = getDealPrincipalMinor(order);
+  const vndInfo = getDealVndInfo(order);
+  const lockedMinor =
+    order.financial.lockedMinor || order.financial.lockedStroops;
+  const paidSellerMinor =
+    order.financial.paidSellerMinor || order.financial.paidSellerStroops;
+  const paidBuyerMinor =
+    order.financial.paidBuyerMinor || order.financial.paidBuyerStroops;
 
   return (
     <div className="space-y-5">
@@ -148,7 +163,7 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                   VPAY ESCROW
                 </div>
                 <div className="text-xs text-white/75">
-                  Ký quỹ XLM • Stellar Testnet (Soroban)
+                  Ký quỹ {assetCode} • Stellar Testnet (Soroban)
                 </div>
               </div>
             </div>
@@ -172,7 +187,7 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
               <h2 className="text-xl font-bold uppercase tracking-tight text-vpay-ink">
-                Biên nhận giao dịch ký quỹ XLM
+                Biên nhận giao dịch ký quỹ {assetCode}
               </h2>
               <p className="mt-0.5 text-xs text-vpay-muted">
                 {order.terms.title}
@@ -207,7 +222,7 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                 <tr>
                   <th className="px-4 py-3 text-left font-semibold">Khoản mục</th>
                   <th className="px-4 py-3 text-right font-semibold">
-                    Giá trị (XLM)
+                    Giá trị ({assetCode})
                   </th>
                 </tr>
               </thead>
@@ -217,15 +232,27 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                     Giá trị hợp đồng (v{order.version})
                   </td>
                   <td className="px-4 py-3 text-right font-mono-tabular font-semibold text-vpay-ink">
-                    {formatXlmFromStroops(order.terms.amount, { showUnit: true })}
+                    {formatAssetFromBaseUnits(principalMinor, assetCode, {
+                      showUnit: true,
+                    })}
                   </td>
                 </tr>
+                {vndInfo.vndAmount && (
+                  <tr>
+                    <td className="px-4 py-3 text-vpay-muted">
+                      Giá trị VND {vndInfo.mode === "locked" ? "(đã khóa tỷ giá)" : "(tham khảo)"}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono-tabular font-semibold text-vpay-ink">
+                      {formatVndInteger(vndInfo.vndAmount)}
+                    </td>
+                  </tr>
+                )}
                 <tr>
                   <td className="px-4 py-3 font-semibold text-vpay-ink">
-                    Phí nền tảng VPay Testnet
+                    Phí nền tảng VPay
                   </td>
                   <td className="px-4 py-3 text-right font-mono-tabular font-semibold text-vpay-emerald">
-                    0 XLM
+                    0 {assetCode} (Gas mạng trả bằng XLM)
                   </td>
                 </tr>
                 <tr>
@@ -233,7 +260,7 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                     Đang khóa trong Escrow
                   </td>
                   <td className="px-4 py-3 text-right font-mono-tabular text-vpay-ink">
-                    {formatXlmFromStroops(order.financial.lockedStroops, {
+                    {formatAssetFromBaseUnits(lockedMinor, assetCode, {
                       showUnit: true,
                     })}
                   </td>
@@ -243,7 +270,7 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                     Đã giải ngân cho Người bán
                   </td>
                   <td className="px-4 py-3 text-right font-mono-tabular text-vpay-ink">
-                    {formatXlmFromStroops(order.financial.paidSellerStroops, {
+                    {formatAssetFromBaseUnits(paidSellerMinor, assetCode, {
                       showUnit: true,
                     })}
                   </td>
@@ -253,7 +280,7 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                     Đã hoàn trả cho Người mua
                   </td>
                   <td className="px-4 py-3 text-right font-mono-tabular text-vpay-ink">
-                    {formatXlmFromStroops(order.financial.paidBuyerStroops, {
+                    {formatAssetFromBaseUnits(paidBuyerMinor, assetCode, {
                       showUnit: true,
                     })}
                   </td>

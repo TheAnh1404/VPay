@@ -34,8 +34,14 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatAssetFromBaseUnits,
   formatUnixTimestampVi,
   getUnixCountdownParts,
   truncateMiddle,
@@ -160,11 +166,16 @@ export function DisputeCenterView() {
     });
   }, [deals, activeTab, searchQuery]);
 
-  const activeFrozenStroops = useMemo(() => {
-    return deals
-      .filter((d) => isDisputePhase(d.phase))
-      .reduce((acc, d) => acc + BigInt(d.terms.amount || "0"), 0n)
-      .toString();
+  const activeFrozenByAsset = useMemo(() => {
+    let usdc = 0n;
+    let xlm = 0n;
+    for (const d of deals) {
+      if (!isDisputePhase(d.phase)) continue;
+      const amt = BigInt(getDealPrincipalMinor(d));
+      if (getDealAsset(d) === "USDC") usdc += amt;
+      else xlm += amt;
+    }
+    return { usdc: usdc.toString(), xlm: xlm.toString() };
   }, [deals]);
 
   const activeTabMeta = TAB_CONFIG.find((t) => t.key === activeTab)!;
@@ -285,12 +296,24 @@ export function DisputeCenterView() {
           <CardContent className="pt-5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                XLM đang đóng băng
+                Quỹ đang đóng băng
               </span>
               <ShieldCheck className="h-4 w-4 text-vpay-emerald" />
             </div>
             <div className="mt-2">
-              <XlmAmount amount={activeFrozenStroops} size="lg" />
+              <EscrowAmount
+                amount={activeFrozenByAsset.usdc}
+                asset="USDC"
+                size="lg"
+              />
+              {BigInt(activeFrozenByAsset.xlm) > 0n && (
+                <div className="mt-1 font-mono-tabular text-xs text-vpay-muted">
+                  Legacy:{" "}
+                  {formatAssetFromBaseUnits(activeFrozenByAsset.xlm, "XLM", {
+                    showUnit: true,
+                  })}
+                </div>
+              )}
             </div>
             <p className="mt-1 text-xs text-vpay-muted">
               Bảo vệ trong hợp đồng Soroban
@@ -391,7 +414,13 @@ export function DisputeCenterView() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <XlmAmount amount={deal.terms.amount} size="sm" />
+                          <EscrowAmount
+                            amount={getDealPrincipalMinor(deal)}
+                            asset={getDealAsset(deal)}
+                            vndAmount={getDealVndInfo(deal).vndAmount}
+                            vndLabelMode={getDealVndInfo(deal).mode}
+                            size="sm"
+                          />
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={deal.phase} />

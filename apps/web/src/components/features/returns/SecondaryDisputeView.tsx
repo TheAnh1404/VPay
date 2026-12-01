@@ -26,7 +26,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { getDealAsset } from "@/components/features/transactions/transaction-helpers";
 import {
   extractDecisionSummary,
   extractDisputeNotes,
@@ -137,7 +138,14 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
               <div className="rounded-lg border border-border bg-surface-low/50 p-3.5">
                 <div className="text-xs text-vpay-muted">Giá trị ký quỹ đang khóa</div>
                 <div className="mt-1">
-                  <XlmAmount amount={order.financial.lockedStroops} size="lg" />
+                  <EscrowAmount
+                    amount={
+                      order.financial.lockedMinor ||
+                      order.financial.lockedStroops
+                    }
+                    asset={getDealAsset(order)}
+                    size="lg"
+                  />
                 </div>
               </div>
 

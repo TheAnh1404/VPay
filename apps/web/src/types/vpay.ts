@@ -60,6 +60,68 @@ export type SorobanAction =
   | "decide";
 
 export type StellarNetwork = "TESTNET" | "PUBLIC";
+export type EscrowAsset = "USDC" | "XLM";
+export type PricingMode = "USDC_FIXED" | "VND_QUOTED" | "XLM_FIXED";
+
+export type PreflightErrorCode =
+  | "BUYER_NOT_ASSIGNED"
+  | "RESERVATION_EXPIRED"
+  | "PENDING_TX_IN_FLIGHT"
+  | "QUOTE_REQUIRED"
+  | "QUOTE_EXPIRED"
+  | "ACCOUNT_NOT_FOUND_BUYER"
+  | "ACCOUNT_NOT_FOUND_SELLER"
+  | "TRUSTLINE_MISSING_BUYER"
+  | "TRUSTLINE_UNAUTHORIZED_BUYER"
+  | "TRUSTLINE_MISSING_SELLER"
+  | "TRUSTLINE_UNAUTHORIZED_SELLER"
+  | "TRUSTLINE_LIMIT_SELLER"
+  | "ISSUER_MISMATCH"
+  | "INSUFFICIENT_USDC"
+  | "INSUFFICIENT_XLM_RESERVE_OR_FEE";
+
+export interface ContractRegistryEntry {
+  contractId: string;
+  assetCode: EscrowAsset;
+  assetType: "native" | "credit_alphanum4";
+  issuer: string | null;
+  tokenContractId: string;
+  decimals: number;
+  status: "active" | "legacy_read_only";
+}
+
+export interface FxSourceQuote {
+  name: string;
+  rate: string;
+  fetchedAt: number;
+}
+
+export interface QuoteDTO {
+  id: string;
+  deal: string;
+  termsVersion: number;
+  termsHash: string;
+  bindingHash: string;
+  priceVnd: string;
+  fxRateNum: string;
+  fxRateDen: string;
+  fxRateDisplay: string;
+  spreadBps: number;
+  rawUsdcMinor: string;
+  roundedUsdcMinor: string;
+  roundingMode: "CEIL" | string;
+  sources: FxSourceQuote[];
+  fetchedAt: number;
+  expiresAt: number;
+  status: "Active" | "Locked" | "Expired" | "Superseded" | "Funded" | string;
+}
+
+export interface IndicativeFx {
+  vndPerUsdc: string;
+  indicativeVnd: string | null;
+  source: string;
+  fetchedAt: number;
+}
 
 /* ---------------------------------------------------------------------------
  * Live Backend & Soroban API DTOs (apps/api/lib/*)
@@ -83,7 +145,7 @@ export interface LiveUser {
 
 export interface LiveTerms {
   title: string;
-  amount: string; // Stroops as decimal string
+  amount: string; // 7-decimal minor units as decimal string
   inspection: number; // Seconds
   quantity: number;
   commitments: string;
@@ -92,6 +154,17 @@ export interface LiveTerms {
   condition?: string;
   ship_window: number; // Seconds
   return_window: number; // Seconds
+  asset?: EscrowAsset | string;
+  escrowAsset?: EscrowAsset | string;
+  escrowIssuer?: string | null;
+  tokenContract?: string | null;
+  contractId?: string | null;
+  decimals?: number;
+  pricingMode?: PricingMode | string;
+  displayCurrency?: string;
+  amountVnd?: string | null;
+  fee?: string;
+  network?: StellarNetwork;
 }
 
 export interface LiveDealSummary {
@@ -109,6 +182,17 @@ export interface LiveDealSummary {
   created: number; // Unix seconds
   checked: number; // Unix seconds
   contract: string | null;
+  escrowAsset?: EscrowAsset | string;
+  escrowIssuer?: string | null;
+  tokenContract?: string | null;
+  pricingMode?: PricingMode | string;
+  displayCurrency?: string;
+  amountMinor?: string | null;
+  quotedVnd?: string | null;
+  fundedAmountMinor?: string | null;
+  quoteId?: string | null;
+  activeQuote?: QuoteDTO | null;
+  indicativeFx?: IndicativeFx | null;
 }
 
 export interface LiveReceipt {
@@ -154,6 +238,14 @@ export interface LiveEvidence {
 
 export interface LiveOrder extends LiveDealSummary {
   financial: {
+    asset?: EscrowAsset | string;
+    issuer?: string | null;
+    decimals?: number;
+    network?: StellarNetwork;
+    lockedMinor?: string;
+    expectedSellerMinor?: string;
+    paidBuyerMinor?: string;
+    paidSellerMinor?: string;
     lockedStroops: string;
     paidBuyerStroops: string;
     paidSellerStroops: string;
@@ -177,10 +269,27 @@ export interface LiveInvitePreview extends LiveTerms {
   fee: string;
   version: number;
   hash: string;
+  escrowAsset?: EscrowAsset | string;
+  escrowIssuer?: string | null;
+  tokenContract?: string | null;
+  pricingMode?: PricingMode | string;
+  displayCurrency?: string;
+  amountMinor?: string | null;
+  quotedVnd?: string | null;
+  activeQuote?: QuoteDTO | null;
+  indicativeFx?: IndicativeFx | null;
 }
 
 export interface LiveInviteTerms extends LiveInvitePreview {
   ownOffer?: boolean;
+}
+
+export interface AssetPortfolioTotal {
+  asset: EscrowAsset | string;
+  issuer: string | null;
+  decimals: number;
+  buyerLockedMinor: string;
+  sellerExpectedMinor: string;
 }
 
 export interface LivePortfolio {
@@ -190,18 +299,47 @@ export interface LivePortfolio {
   disputes: number;
   buying: number;
   selling: number;
+  totalsByAsset?: Record<string, AssetPortfolioTotal>;
+}
+
+export interface AssetWalletBalance {
+  asset: EscrowAsset | string;
+  issuer: string | null;
+  decimals: number;
+  decimalsDisplay?: number;
+  trustlineExists?: boolean;
+  trustlineAuthorized?: boolean;
+  walletMinor: string;
+  spendableMinor: string;
+  minReserveMinor?: string;
+  buyerLockedMinor: string;
+  sellerExpectedMinor: string;
 }
 
 export interface LiveWalletOverview {
   network: StellarNetwork;
   asset: string;
   walletBalanceXlm: string;
+  walletBalanceXlmStroops?: string;
+  xlmMinReserveStroops?: string;
+  xlmSpendableStroops?: string;
+  usdcIssuer?: string;
+  usdcTrustlineExists?: boolean;
+  usdcTrustlineAuthorized?: boolean;
+  walletBalanceUsdc?: string;
+  walletBalanceUsdcMinor?: string;
   buyerLockedStroops: string;
   sellerExpectedStroops: string;
+  balancesByAsset?: {
+    XLM?: AssetWalletBalance;
+    USDC?: AssetWalletBalance;
+    [key: string]: AssetWalletBalance | undefined;
+  };
 }
 
 export interface LivePolicy {
   network?: StellarNetwork;
+  networkPassphrase?: string;
   asset?: string;
   fee?: string;
   demo?: boolean;
@@ -212,6 +350,16 @@ export interface LivePolicy {
   reserve: number;
   invite: number;
   review: number;
+  usdcIssuer?: string;
+  usdcTokenContract?: string;
+  activeContractId?: string;
+  contracts?: ContractRegistryEntry[];
+  fx?: {
+    quoteTtlSeconds: number;
+    spreadBps: number;
+    maxSlippageBps: number;
+    mode: "live" | "demo" | string;
+  };
 }
 
 export type LiveOpsDeal = Pick<
@@ -250,7 +398,11 @@ export interface CreateLiveDealInput {
   condition: string;
   commitments: string;
   returnTerms: string;
-  amount: string; // Stroops string
+  pricingMode?: PricingMode;
+  escrowAsset?: EscrowAsset;
+  amount?: string; // 7-decimal minor units string for USDC_FIXED / XLM_FIXED
+  amountVnd?: string; // Integer VND string for VND_QUOTED
+  maxSlippageBps?: number;
   inspection?: number;
   ship_window?: number;
 }
@@ -263,7 +415,11 @@ export interface UpdateLiveTermsInput {
   condition: string;
   commitments: string;
   returnTerms: string;
-  amount: string; // Stroops string
+  pricingMode?: PricingMode;
+  escrowAsset?: EscrowAsset;
+  amount?: string; // 7-decimal minor units string
+  amountVnd?: string; // Integer VND string
+  maxSlippageBps?: number;
   inspection?: number;
   ship_window?: number;
 }
@@ -280,7 +436,7 @@ export interface DealListFilter {
 }
 
 export type PrepareActionCommand =
-  | { action: "fund"; version: number; hash: string }
+  | { action: "fund"; version: number; hash: string; quoteId?: string }
   | { action: "request_cancel" }
   | { action: "release"; confirm: true }
   | { action: "dispute"; reason: string; request: string }
@@ -298,11 +454,68 @@ export interface PreparedIntent {
   xdr?: string;
   status: IntentStatus | string;
   expires?: number;
+  feeStroops?: string;
+  quoteId?: string;
+  quoteExpiresAt?: number;
 }
 
 export interface SubmitTxResult {
   hash: string;
   status: IntentStatus | string;
+  errorCode?: string;
+  errorResultXdr?: string;
+}
+
+export interface PreflightResult {
+  ok: boolean;
+  errorCode: PreflightErrorCode | null;
+  message: string;
+  asOfLedger: number | null;
+  escrowAsset: EscrowAsset | string;
+  escrowIssuer: string | null;
+  tokenContract: string | null;
+  contractId: string;
+  pricingMode: PricingMode | string;
+  requiredAmountMinor: string | null;
+  quote: QuoteDTO | null;
+  estimatedFeeStroops: string;
+  changeTrustReserveStroops: string;
+  buyer: {
+    address: string | null;
+    exists: boolean;
+    hasTrustline: boolean;
+    trustlineAuthorized: boolean;
+    usdcBalanceMinor: string;
+    usdcSpendableMinor: string;
+    xlmBalanceStroops: string;
+    xlmMinReserveStroops: string;
+    xlmSpendableStroops: string;
+    wrongIssuerUsdcCount: number;
+  };
+  seller: {
+    address: string;
+    exists: boolean;
+    hasTrustline: boolean;
+    trustlineAuthorized: boolean;
+    usdcReceivingRoomMinor: string;
+  };
+}
+
+export interface TrustlinePrepareResult {
+  hash: string;
+  xdr: string;
+  expires: number;
+  assetCode: string;
+  assetIssuer: string;
+  reserveImpactStroops: string;
+  feeStroops: string;
+}
+
+export interface TrustlineSubmitResult {
+  hash: string;
+  status: "Confirmed" | "Submitted" | "Failed" | string;
+  ledger?: number;
+  errorResultXdr?: string;
 }
 
 export interface DeclareShipmentResult {

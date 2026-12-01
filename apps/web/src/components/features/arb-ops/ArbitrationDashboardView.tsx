@@ -22,13 +22,19 @@ import {
 } from "@/components/ui/card";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   ARB_STAGES,
   useArbitrationCases,
 } from "@/components/features/arb-ops/arb-ops-data";
 import { isTerminalPhase } from "@/components/features/returns/dispute-flow-helpers";
 import {
+  formatAssetFromBaseUnits,
   formatUnixTimestampVi,
   getUnixCountdownParts,
   truncateMiddle,
@@ -43,16 +49,19 @@ export function ArbitrationDashboardView() {
   const stageGroups = useMemo(() => {
     return ARB_STAGES.map((stage) => {
       const matched = rows.filter((r) => r.stage === stage.key);
-      const totalStroops = matched
-        .reduce(
-          (acc, r) => acc + BigInt(r.order?.terms.amount ?? "0"),
-          0n
-        )
-        .toString();
+      let totalUsdc = 0n;
+      let totalXlm = 0n;
+      for (const r of matched) {
+        if (!r.order) continue;
+        const amt = BigInt(getDealPrincipalMinor(r.order));
+        if (getDealAsset(r.order) === "USDC") totalUsdc += amt;
+        else totalXlm += amt;
+      }
       return {
         ...stage,
         count: matched.length,
-        totalStroops,
+        totalUsdc: totalUsdc.toString(),
+        totalXlm: totalXlm.toString(),
       };
     });
   }, [rows]);
@@ -63,10 +72,16 @@ export function ArbitrationDashboardView() {
       .sort((a, b) => a.summary.deadline - b.summary.deadline);
   }, [rows]);
 
-  const totalFrozenStroops = useMemo(() => {
-    return activeQueue
-      .reduce((acc, r) => acc + BigInt(r.order?.terms.amount ?? "0"), 0n)
-      .toString();
+  const totalFrozenByAsset = useMemo(() => {
+    let usdc = 0n;
+    let xlm = 0n;
+    for (const r of activeQueue) {
+      if (!r.order) continue;
+      const amt = BigInt(getDealPrincipalMinor(r.order));
+      if (getDealAsset(r.order) === "USDC") usdc += amt;
+      else xlm += amt;
+    }
+    return { usdc: usdc.toString(), xlm: xlm.toString() };
   }, [activeQueue]);
 
   if (loading) return <StateDisplay variant="loading" />;
@@ -91,7 +106,15 @@ export function ArbitrationDashboardView() {
             <span className="font-mono-tabular text-xs text-vpay-muted">
               {activeQueue.length} hồ sơ đang thụ lý • Quỹ đang khóa:
             </span>
-            <XlmAmount amount={totalFrozenStroops} size="sm" />
+            <EscrowAmount amount={totalFrozenByAsset.usdc} asset="USDC" size="sm" />
+            {BigInt(totalFrozenByAsset.xlm) > 0n && (
+              <span className="font-mono-tabular text-xs text-vpay-muted">
+                +{" "}
+                {formatAssetFromBaseUnits(totalFrozenByAsset.xlm, "XLM", {
+                  showUnit: true,
+                })}
+              </span>
+            )}
           </div>
           <p className="text-sm text-vpay-muted">
             Danh sách các vụ việc Soroban được Admin phân công trực tiếp cho ví{" "}
@@ -146,7 +169,15 @@ export function ArbitrationDashboardView() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <XlmAmount amount={st.totalStroops} size="sm" />
+              <EscrowAmount amount={st.totalUsdc} asset="USDC" size="sm" />
+              {BigInt(st.totalXlm) > 0n && (
+                <div className="mt-1 font-mono-tabular text-[11px] text-vpay-muted">
+                  +{" "}
+                  {formatAssetFromBaseUnits(st.totalXlm, "XLM", {
+                    showUnit: true,
+                  })}
+                </div>
+              )}
             </CardContent>
           </Card>
         ))}
@@ -218,7 +249,13 @@ export function ArbitrationDashboardView() {
 
                   <div className="flex items-center gap-3">
                     {item.order && (
-                      <XlmAmount amount={item.order.terms.amount} size="sm" />
+                      <EscrowAmount
+                        amount={getDealPrincipalMinor(item.order)}
+                        asset={getDealAsset(item.order)}
+                        vndAmount={getDealVndInfo(item.order).vndAmount}
+                        vndLabelMode={getDealVndInfo(item.order).mode}
+                        size="sm"
+                      />
                     )}
                     <Button variant="accent" size="sm" asChild>
                       <Link href={VPAY_ROUTES.ARBITRATION_CASE(item.summary.id)}>

@@ -24,7 +24,8 @@ import {
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { getDealAsset } from "@/components/features/transactions/transaction-helpers";
 import {
   extractDecisionSummary,
   useLiveOrder,
@@ -174,7 +175,11 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
             <div className="rounded-lg border border-border bg-surface-low/50 p-3">
               <div className="text-vpay-muted">Khoản hoàn dự kiến cho Người mua</div>
               <div className="mt-1">
-                <XlmAmount amount={decision.buyerShareStroops} size="lg" />
+                <EscrowAmount
+                  amount={decision.buyerShareStroops}
+                  asset={getDealAsset(order)}
+                  size="lg"
+                />
               </div>
             </div>
 

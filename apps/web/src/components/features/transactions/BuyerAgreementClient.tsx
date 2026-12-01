@@ -24,9 +24,19 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { usePublicIdentity } from "@/components/live/session";
-import { formatDurationVi, truncateMiddle } from "@/lib/formatters";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatAssetFromBaseUnits,
+  formatDurationVi,
+  formatVndInteger,
+  truncateMiddle,
+} from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveInviteTerms } from "@/types/vpay";
@@ -142,6 +152,11 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
     );
   }
 
+  const assetCode = getDealAsset(invite);
+  const principalMinor = getDealPrincipalMinor(invite);
+  const vndInfo = getDealVndInfo(invite);
+  const isVndQuoted = invite.pricingMode === "VND_QUOTED";
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <div className="mb-6 flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface-lowest p-4 shadow-card md:flex-row md:items-center">
@@ -156,7 +171,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
           <span className="text-vpay-muted">/</span>
           <Badge variant="accent">2. Thỏa thuận giao dịch (v{invite.version})</Badge>
           <span className="text-vpay-muted">/</span>
-          <span className="text-vpay-muted">3. Ký nạp XLM (Soroban)</span>
+          <span className="text-vpay-muted">3. Ký nạp {assetCode} (Soroban)</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -184,8 +199,8 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                 Chấp nhận thỏa thuận giao dịch #{invite.id}
               </CardTitle>
               <p className="text-sm text-vpay-muted">
-                Rà soát toàn bộ cam kết hàng hóa, giá trị XLM và thời hạn hậu
-                kiểm trước khi giữ chỗ và ký nạp XLM bằng Varial.
+                Rà soát toàn bộ cam kết hàng hóa, giá trị VND / {assetCode} và thời hạn hậu
+                kiểm trước khi giữ chỗ và ký nạp {assetCode} bằng Varial.
               </p>
             </CardHeader>
 
@@ -225,19 +240,31 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">
                     2
                   </span>
-                  Giá trị XLM khóa ký quỹ &amp; Phí nền tảng
+                  Giá trị {assetCode} khóa ký quỹ, Quy đổi VND &amp; Phí
                 </h2>
-                <div className="grid gap-2 pl-7 text-xs sm:grid-cols-2">
+                <div className="grid gap-2 pl-7 text-xs sm:grid-cols-3">
                   <div className="rounded-lg bg-surface-lowest p-3">
-                    <span className="text-vpay-muted">Số XLM khóa Soroban:</span>
-                    <div className="mt-1">
-                      <XlmAmount amount={invite.amount} size="sm" />
+                    <span className="text-vpay-muted">1. Ký quỹ Soroban ({assetCode}):</span>
+                    <div className="mt-1 font-mono-tabular text-sm font-bold text-vpay-ink">
+                      {isVndQuoted && principalMinor === "0"
+                        ? "Khóa tỷ giá khi checkout"
+                        : formatAssetFromBaseUnits(principalMinor, assetCode, {
+                            showUnit: true,
+                          })}
                     </div>
                   </div>
                   <div className="rounded-lg bg-surface-lowest p-3">
-                    <span className="text-vpay-muted">Phí nền tảng VPay:</span>
-                    <div className="mt-1 font-mono-tabular text-sm font-bold text-vpay-emerald">
-                      {invite.fee} XLM (0%)
+                    <span className="text-vpay-muted">
+                      2. Giá trị VND {vndInfo.mode === "locked" ? "(niêm yết)" : "(tham khảo)"}:
+                    </span>
+                    <div className="mt-1 font-mono-tabular text-sm font-bold text-vpay-ink">
+                      {vndInfo.vndAmount ? formatVndInteger(vndInfo.vndAmount) : "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-surface-lowest p-3">
+                    <span className="text-vpay-muted">3. Phí nền tảng &amp; gas:</span>
+                    <div className="mt-1 font-mono-tabular text-xs font-bold text-vpay-emerald">
+                      {invite.fee} {assetCode} • Gas mạng trả bằng XLM
                     </div>
                   </div>
                 </div>
@@ -254,7 +281,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                   <li className="flex items-start gap-2">
                     <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-vpay-emerald" />
                     <span>
-                      XLM được giữ độc lập trong hợp đồng thông minh Soroban và
+                      {assetCode} được giữ độc lập trong hợp đồng thông minh Soroban và
                       chỉ giải ngân khi hoàn tất giao dịch hoặc theo phán quyết
                       trọng tài.
                     </span>
@@ -331,12 +358,26 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                   <span className="font-bold text-vpay-ink">
                     Tổng cần ký quỹ
                   </span>
-                  <XlmAmount
-                    amount={invite.amount}
-                    showNetwork
-                    size="md"
-                    className="items-end"
-                  />
+                  {isVndQuoted && principalMinor === "0" && vndInfo.vndAmount ? (
+                    <div className="text-right">
+                      <div className="font-mono-tabular text-base font-bold text-vpay-ink">
+                        {formatVndInteger(vndInfo.vndAmount)}
+                      </div>
+                      <div className="text-[11px] text-vpay-muted">
+                        Khóa {assetCode} ở bước tiếp theo
+                      </div>
+                    </div>
+                  ) : (
+                    <EscrowAmount
+                      amount={principalMinor}
+                      asset={assetCode}
+                      vndAmount={vndInfo.vndAmount}
+                      vndLabelMode={vndInfo.mode}
+                      showNetwork
+                      size="md"
+                      className="items-end"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -433,7 +474,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                       </>
                     ) : (
                       <>
-                        Chấp nhận &amp; Chuyển sang ký nạp XLM
+                        Chấp nhận &amp; Chuyển sang ký nạp {assetCode}
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}

@@ -23,7 +23,8 @@ import {
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { getDealAsset } from "@/components/features/transactions/transaction-helpers";
 import {
   extractDecisionSummary,
   useArbitrationCases,
@@ -138,8 +139,12 @@ export function ArbitrationHistoryView() {
                       </TableCell>
                       <TableCell>
                         {item.order ? (
-                          <XlmAmount
-                            amount={item.order.financial.paidBuyerStroops}
+                          <EscrowAmount
+                            amount={
+                              item.order.financial.paidBuyerMinor ||
+                              item.order.financial.paidBuyerStroops
+                            }
+                            asset={getDealAsset(item.order)}
                             size="sm"
                           />
                         ) : (
@@ -148,8 +153,12 @@ export function ArbitrationHistoryView() {
                       </TableCell>
                       <TableCell>
                         {item.order ? (
-                          <XlmAmount
-                            amount={item.order.financial.paidSellerStroops}
+                          <EscrowAmount
+                            amount={
+                              item.order.financial.paidSellerMinor ||
+                              item.order.financial.paidSellerStroops
+                            }
+                            asset={getDealAsset(item.order)}
                             size="sm"
                           />
                         ) : (

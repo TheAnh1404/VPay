@@ -17,9 +17,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   formatActivitySummary,
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
   getLiveLabel,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
@@ -145,7 +148,13 @@ export function TransactionTrackingView({
             {order.terms.title}
           </h1>
           <div className="flex items-center gap-3 text-xs text-vpay-muted">
-            <XlmAmount amount={order.terms.amount} size="sm" />
+            <EscrowAmount
+              amount={getDealPrincipalMinor(order)}
+              asset={getDealAsset(order)}
+              vndAmount={getDealVndInfo(order).vndAmount}
+              vndLabelMode={getDealVndInfo(order).mode}
+              size="sm"
+            />
             <span>• Cập nhật lúc {formatUnixTimestampVi(order.checked || order.created)}</span>
           </div>
         </div>

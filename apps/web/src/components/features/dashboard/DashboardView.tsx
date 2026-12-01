@@ -41,11 +41,14 @@ import { inviteToken } from "@/components/live/model";
 import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   formatActivitySummary,
   getDealActiveDeadline,
+  getDealAsset,
+  getDealPrincipalMinor,
   getDealRoleForAddress,
+  getDealVndInfo,
   getLiveLabel,
   isFinalEscrowPhase,
   needsUserAction,
@@ -154,7 +157,7 @@ export function DashboardView() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="emerald" className="gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
-                  Stellar Testnet • XLM Escrow
+                  Stellar Testnet • Circle USDC &amp; Soroban Escrow
                 </Badge>
                 {user?.address && (
                   <Badge variant="outline" className="font-mono-tabular">
@@ -166,8 +169,8 @@ export function DashboardView() {
                 Xin chào, {user?.name || "Thành viên VPay"}
               </h2>
               <p className="max-w-2xl text-sm text-vpay-muted">
-                Theo dõi số dư XLM đang khóa trên hợp đồng Soroban, đơn hàng cần
-                hành động và thông báo đối soát theo thời gian thực.
+                Theo dõi số dư USDC / XLM đang khóa theo từng tài sản trên hợp đồng
+                Soroban, đơn hàng cần hành động và thông báo đối soát theo thời gian thực.
               </p>
             </div>
 
@@ -194,48 +197,88 @@ export function DashboardView() {
         </CardContent>
       </Card>
 
-      {/* Portfolio Metrics */}
+      {/* Portfolio Metrics (strictly separated per asset) */}
       {portfolio && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Card className="border-vpay-emerald/30 bg-vpay-emerald/[0.03]">
-            <CardContent className="flex flex-col justify-between gap-3 p-5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                  XLM bạn đang ký quỹ (Mua)
-                </span>
-                <Lock className="h-4 w-4 text-vpay-emerald" />
-              </div>
-              <XlmAmount
-                amount={portfolio.buyerLockedStroops}
-                size="lg"
-                showNetwork
-              />
-              <div className="text-xs text-vpay-muted">
-                <strong className="text-vpay-ink">{portfolio.buying}</strong>{" "}
-                giao dịch ở vai trò Người mua
-              </div>
-            </CardContent>
-          </Card>
+          {(() => {
+            const usdcTotals = portfolio.totalsByAsset?.USDC;
+            const xlmTotals = portfolio.totalsByAsset?.XLM;
+            const showLegacyXlm =
+              xlmTotals &&
+              (BigInt(xlmTotals.buyerLockedMinor || "0") > 0n ||
+                BigInt(xlmTotals.sellerExpectedMinor || "0") > 0n);
+            return (
+              <>
+                <Card className="border-vpay-emerald/30 bg-vpay-emerald/[0.03]">
+                  <CardContent className="flex flex-col justify-between gap-3 p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                        Đang ký quỹ (Mua)
+                      </span>
+                      <Lock className="h-4 w-4 text-vpay-emerald" />
+                    </div>
+                    <EscrowAmount
+                      amount={
+                        usdcTotals?.buyerLockedMinor ??
+                        portfolio.buyerLockedStroops
+                      }
+                      asset={usdcTotals ? "USDC" : "XLM"}
+                      size="lg"
+                      showNetwork
+                    />
+                    {showLegacyXlm && usdcTotals && (
+                      <div className="text-[11px] text-vpay-muted">
+                        Legacy:{" "}
+                        <EscrowAmount
+                          amount={xlmTotals.buyerLockedMinor}
+                          asset="XLM"
+                          size="sm"
+                        />
+                      </div>
+                    )}
+                    <div className="text-xs text-vpay-muted">
+                      <strong className="text-vpay-ink">{portfolio.buying}</strong>{" "}
+                      giao dịch ở vai trò Người mua
+                    </div>
+                  </CardContent>
+                </Card>
 
-          <Card>
-            <CardContent className="flex flex-col justify-between gap-3 p-5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                  XLM dự kiến nhận (Bán)
-                </span>
-                <Wallet className="h-4 w-4 text-vpay-ink" />
-              </div>
-              <XlmAmount
-                amount={portfolio.sellerExpectedStroops}
-                size="lg"
-                showNetwork
-              />
-              <div className="text-xs text-vpay-muted">
-                <strong className="text-vpay-ink">{portfolio.selling}</strong>{" "}
-                giao dịch ở vai trò Người bán
-              </div>
-            </CardContent>
-          </Card>
+                <Card>
+                  <CardContent className="flex flex-col justify-between gap-3 p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                        Dự kiến nhận (Bán)
+                      </span>
+                      <Wallet className="h-4 w-4 text-vpay-ink" />
+                    </div>
+                    <EscrowAmount
+                      amount={
+                        usdcTotals?.sellerExpectedMinor ??
+                        portfolio.sellerExpectedStroops
+                      }
+                      asset={usdcTotals ? "USDC" : "XLM"}
+                      size="lg"
+                      showNetwork
+                    />
+                    {showLegacyXlm && usdcTotals && (
+                      <div className="text-[11px] text-vpay-muted">
+                        Legacy:{" "}
+                        <EscrowAmount
+                          amount={xlmTotals.sellerExpectedMinor}
+                          asset="XLM"
+                          size="sm"
+                        />
+                      </div>
+                    )}
+                    <div className="text-xs text-vpay-muted">
+                      <strong className="text-vpay-ink">{portfolio.selling}</strong>{" "}
+                      giao dịch ở vai trò Người bán
+                    </div>
+                  </CardContent>
+                </Card>
+              </>
+            );
+          })()}
 
           <Card>
             <CardContent className="flex flex-col justify-between gap-3 p-5">
@@ -328,7 +371,13 @@ export function DashboardView() {
 
                     <div className="space-y-3 border-t border-border/70 pt-3">
                       <div className="flex items-center justify-between">
-                        <XlmAmount amount={deal.terms.amount} size="sm" />
+                        <EscrowAmount
+                          amount={getDealPrincipalMinor(deal)}
+                          asset={getDealAsset(deal)}
+                          vndAmount={getDealVndInfo(deal).vndAmount}
+                          vndLabelMode={getDealVndInfo(deal).mode}
+                          size="sm"
+                        />
                         {countdown && (
                           <span className="inline-flex items-center gap-1 font-mono-tabular text-xs font-semibold text-amber-800">
                             <Clock className="h-3.5 w-3.5" />
@@ -440,8 +489,11 @@ export function DashboardView() {
                           <StatusBadge status={deal.phase} />
                         </TableCell>
                         <TableCell className="text-right">
-                          <XlmAmount
-                            amount={deal.terms.amount}
+                          <EscrowAmount
+                            amount={getDealPrincipalMinor(deal)}
+                            asset={getDealAsset(deal)}
+                            vndAmount={getDealVndInfo(deal).vndAmount}
+                            vndLabelMode={getDealVndInfo(deal).mode}
                             size="sm"
                             className="items-end"
                           />

@@ -34,14 +34,17 @@ import { SharedTransactionTimeline } from "@/components/shared/SharedTransaction
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   canUserOpenDispute,
   canUserUploadEvidence,
   formatActivitySummary,
   getDealActiveDeadline,
+  getDealAsset,
   getDealNextStepMessage,
+  getDealPrincipalMinor,
   getDealRoleForAddress,
+  getDealVndInfo,
   getLiveLabel,
   isDisputeEscrowPhase,
   isFinalEscrowPhase,
@@ -51,6 +54,7 @@ import {
 import {
   formatDurationVi,
   formatUnixTimestampVi,
+  formatVndInteger,
   getUnixCountdownParts,
   truncateMiddle,
 } from "@/lib/formatters";
@@ -306,7 +310,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
                 <Button asChild variant="accent">
                   <Link href={VPAY_ROUTES.CHECKOUT(order.id)}>
                     <QrCode className="h-4 w-4" />
-                    Ký nạp XLM
+                    Ký nạp {getDealAsset(order)}
                   </Link>
                 </Button>
               )}
@@ -662,48 +666,91 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
             <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Wallet className="h-4 w-4 text-vpay-emerald" />
-                Tài chính XLM
+                Tài chính {getDealAsset(order)}
               </CardTitle>
               <Badge variant={unfunded ? "warning" : "emerald"}>
                 {getLiveLabel(order.financial.payment)}
               </Badge>
             </CardHeader>
             <CardContent className="space-y-3 pt-4 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-vpay-muted">Giá trị hợp đồng</span>
-                <XlmAmount
-                  amount={order.terms.amount}
-                  size="md"
-                  className="items-end"
-                />
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-vpay-muted">Phí nền tảng VPay</span>
-                <span className="font-mono-tabular font-semibold text-vpay-emerald">
-                  0 XLM
-                </span>
-              </div>
-              <Separator />
-              <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-vpay-muted">Đang khóa trong escrow</span>
-                  <XlmAmount amount={order.financial.lockedStroops} size="sm" />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-vpay-muted">Đã trả người mua</span>
-                  <XlmAmount
-                    amount={order.financial.paidBuyerStroops}
-                    size="sm"
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-vpay-muted">Đã trả người bán</span>
-                  <XlmAmount
-                    amount={order.financial.paidSellerStroops}
-                    size="sm"
-                  />
-                </div>
-              </div>
+              {(() => {
+                const assetCode = getDealAsset(order);
+                const principalMinor = getDealPrincipalMinor(order);
+                const vndInfo = getDealVndInfo(order);
+                return (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-vpay-muted">Giá trị hợp đồng</span>
+                      <EscrowAmount
+                        amount={principalMinor}
+                        asset={assetCode}
+                        vndAmount={vndInfo.vndAmount}
+                        vndLabelMode={vndInfo.mode}
+                        size="md"
+                        className="items-end"
+                      />
+                    </div>
+                    {vndInfo.vndAmount && (
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-vpay-muted">
+                          Giá trị VND {vndInfo.mode === "locked" ? "(đã khóa)" : "(tham khảo)"}
+                        </span>
+                        <span className="font-mono-tabular font-semibold text-vpay-ink">
+                          {formatVndInteger(vndInfo.vndAmount)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-vpay-muted">Phí nền tảng VPay</span>
+                      <span className="font-mono-tabular font-semibold text-vpay-emerald">
+                        0 {assetCode}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-vpay-muted">Phí mạng Stellar</span>
+                      <span className="font-mono-tabular text-vpay-muted">
+                        Trả riêng bằng XLM
+                      </span>
+                    </div>
+                    <Separator />
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-vpay-muted">Đang khóa trong escrow</span>
+                        <EscrowAmount
+                          amount={
+                            order.financial.lockedMinor ||
+                            order.financial.lockedStroops
+                          }
+                          asset={assetCode}
+                          size="sm"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-vpay-muted">Đã trả người mua</span>
+                        <EscrowAmount
+                          amount={
+                            order.financial.paidBuyerMinor ||
+                            order.financial.paidBuyerStroops
+                          }
+                          asset={assetCode}
+                          size="sm"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-vpay-muted">Đã trả người bán</span>
+                        <EscrowAmount
+                          amount={
+                            order.financial.paidSellerMinor ||
+                            order.financial.paidSellerStroops
+                          }
+                          asset={assetCode}
+                          size="sm"
+                        />
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
               <div className="grid grid-cols-2 gap-2 pt-2">
                 <Button asChild variant="outline" size="sm">
                   <Link href={VPAY_ROUTES.APP_FINANCE_RECEIPT(order.id)}>

@@ -1,10 +1,13 @@
 import React from "react";
-import { formatUsdcFromVnd, formatVnd } from "@/lib/formatters";
+import {
+  formatAssetFromBaseUnits,
+  formatVndInteger,
+} from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
 interface VndAmountProps {
-  amount: number;
-  showUsdc?: boolean;
+  amount: number | string | bigint;
+  usdcBaseUnits?: string | bigint | null;
   compact?: boolean;
   size?: "sm" | "md" | "lg" | "xl";
   className?: string;
@@ -19,7 +22,7 @@ const SIZE_CLASSES: Record<NonNullable<VndAmountProps["size"]>, string> = {
 
 export function VndAmount({
   amount,
-  showUsdc = false,
+  usdcBaseUnits,
   compact = false,
   size = "md",
   className,
@@ -32,11 +35,11 @@ export function VndAmount({
           SIZE_CLASSES[size]
         )}
       >
-        {formatVnd(amount, { compact })}
+        {formatVndInteger(amount, { compact })}
       </span>
-      {showUsdc && (
+      {usdcBaseUnits !== undefined && usdcBaseUnits !== null && (
         <span className="font-mono-tabular text-xs font-medium text-vpay-muted">
-          ≈ {formatUsdcFromVnd(amount)}
+          {formatAssetFromBaseUnits(usdcBaseUnits, "USDC", { showUnit: true })}
         </span>
       )}
     </div>

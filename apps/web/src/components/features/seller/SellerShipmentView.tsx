@@ -25,9 +25,12 @@ import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   canUserUploadEvidence,
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
 import {
@@ -220,7 +223,14 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
               {order.terms.quantity}
             </p>
           </div>
-          <XlmAmount amount={order.terms.amount} size="lg" showNetwork />
+          <EscrowAmount
+            amount={getDealPrincipalMinor(order)}
+            asset={getDealAsset(order)}
+            vndAmount={getDealVndInfo(order).vndAmount}
+            vndLabelMode={getDealVndInfo(order).mode}
+            size="lg"
+            showNetwork
+          />
         </CardContent>
       </Card>
 

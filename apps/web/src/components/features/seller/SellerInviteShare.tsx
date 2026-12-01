@@ -26,10 +26,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   buildQrSvgString,
   generateQrMatrix,
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
   loadInviteToken,
   saveInviteToken,
   shortenAddress,
@@ -227,7 +230,7 @@ export function SellerInviteShare({
                   Liên kết mời người mua
                 </CardTitle>
                 <p className="text-xs text-vpay-muted">
-                  Người mua mở liên kết này để xem điều khoản và nạp XLM
+                  Người mua mở liên kết này để xem điều khoản và nạp {getDealAsset(order)}
                 </p>
               </div>
             </div>
@@ -447,8 +450,11 @@ export function SellerInviteShare({
             <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
               Giá trị ký quỹ
             </div>
-            <XlmAmount
-              amount={order.terms.amount}
+            <EscrowAmount
+              amount={getDealPrincipalMinor(order)}
+              asset={getDealAsset(order)}
+              vndAmount={getDealVndInfo(order).vndAmount}
+              vndLabelMode={getDealVndInfo(order).mode}
               size="lg"
               className="mt-1"
               showNetwork

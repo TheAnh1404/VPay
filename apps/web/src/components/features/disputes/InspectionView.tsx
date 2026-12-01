@@ -22,7 +22,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   getErrorMessage,
   useLiveOrder,
@@ -105,7 +110,14 @@ export function InspectionView({ txId }: InspectionViewProps) {
               {countdown.expired ? "Đã hết hạn" : countdown.label})
             </CardDescription>
           </div>
-          <XlmAmount amount={order.terms.amount} size="lg" showNetwork />
+          <EscrowAmount
+            amount={getDealPrincipalMinor(order)}
+            asset={getDealAsset(order)}
+            vndAmount={getDealVndInfo(order).vndAmount}
+            vndLabelMode={getDealVndInfo(order).mode}
+            size="lg"
+            showNetwork
+          />
         </CardHeader>
 
         <CardContent className="space-y-4">
@@ -122,8 +134,8 @@ export function InspectionView({ txId }: InspectionViewProps) {
                   className="text-xs leading-relaxed text-vpay-ink"
                 >
                   Tôi xác nhận hàng hóa đúng cam kết và đồng ý ký lệnh{" "}
-                  <code className="font-mono-tabular">release</code> giải ngân XLM
-                  cho Người bán trên Stellar Soroban.
+                  <code className="font-mono-tabular">release</code> giải ngân{" "}
+                  {getDealAsset(order)} cho Người bán trên Stellar Soroban.
                 </Label>
               </div>
               <div className="flex flex-wrap gap-2">

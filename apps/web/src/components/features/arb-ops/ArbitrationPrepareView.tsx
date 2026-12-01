@@ -34,8 +34,9 @@ import {
   useLiveOrder,
 } from "@/components/features/returns/dispute-flow-helpers";
 import {
-  formatXlmFromStroops,
-  parseXlmToStroops,
+  formatAssetFromBaseUnits,
+  formatBaseUnitsInput,
+  parseAssetToBaseUnits,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
@@ -61,11 +62,25 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
   const [needsReauth, setNeedsReauth] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
+  const assetCode = (
+    order?.escrowAsset ||
+    order?.terms.escrowAsset ||
+    order?.terms.asset ||
+    "XLM"
+  ).toUpperCase();
+  const principalMinor =
+    order?.fundedAmountMinor ||
+    order?.amountMinor ||
+    order?.terms.amount ||
+    "0";
+
   const previewSplit = useMemo(() => {
     if (!order) return null;
-    const total = BigInt(order.terms.amount || "0");
+    const total = BigInt(principalMinor);
     try {
-      const buyerStroops = BigInt(parseXlmToStroops(buyerXlmInput || "0"));
+      const buyerStroops = BigInt(
+        parseAssetToBaseUnits(buyerXlmInput || "0", assetCode)
+      );
       if (buyerStroops < 0n || buyerStroops > total) {
         return { valid: false as const, message: "Khoản chia vượt quá tổng ký quỹ." };
       }
@@ -78,10 +93,10 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
     } catch (err) {
       return {
         valid: false as const,
-        message: getErrorMessage(err, "Số XLM không hợp lệ."),
+        message: getErrorMessage(err, `Số ${assetCode} không hợp lệ.`),
       };
     }
-  }, [order, buyerXlmInput]);
+  }, [order, buyerXlmInput, assetCode, principalMinor]);
 
   if (loading) return <StateDisplay variant="loading" />;
 
@@ -122,7 +137,7 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
     }
 
     const summaryLine = previewSplit?.valid
-      ? `${draftRationale.trim()}\n[Dự kiến phân bổ: Người mua ${formatXlmFromStroops(previewSplit.buyerStroops, { showUnit: true })} / Người bán ${formatXlmFromStroops(previewSplit.sellerStroops, { showUnit: true })}]`
+      ? `${draftRationale.trim()}\n[Dự kiến phân bổ: Người mua ${formatAssetFromBaseUnits(previewSplit.buyerStroops, assetCode, { showUnit: true })} / Người bán ${formatAssetFromBaseUnits(previewSplit.sellerStroops, assetCode, { showUnit: true })}]`
       : draftRationale.trim();
 
     setSaving(true);
@@ -173,12 +188,16 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <FileSearch className="h-4 w-4 text-vpay-emerald" />
-              Mô phỏng phân bổ XLM trước khi ký
+              Mô phỏng phân bổ {assetCode} trước khi ký
             </CardTitle>
             <CardDescription>
               Tổng quỹ ký quỹ:{" "}
               <strong>
-                {formatXlmFromStroops(order.terms.amount, { showUnit: true })}
+                {formatAssetFromBaseUnits(
+                  principalMinor,
+                  assetCode,
+                  { showUnit: true }
+                )}
               </strong>{" "}
               (đơn vị chuẩn 7 chữ số thập phân)
             </CardDescription>
@@ -198,10 +217,8 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  const half = BigInt(order.terms.amount || "0") / 2n;
-                  setBuyerXlmInput(
-                    formatXlmFromStroops(half.toString()).replace(",", ".")
-                  );
+                  const half = BigInt(principalMinor) / 2n;
+                  setBuyerXlmInput(formatBaseUnitsInput(half));
                 }}
               >
                 Chia 50 / 50
@@ -211,9 +228,7 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
                 variant="outline"
                 size="sm"
                 onClick={() =>
-                  setBuyerXlmInput(
-                    formatXlmFromStroops(order.terms.amount).replace(",", ".")
-                  )
+                  setBuyerXlmInput(formatBaseUnitsInput(principalMinor))
                 }
               >
                 100% Người mua (Refund)
@@ -221,7 +236,9 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="prep-buyer-xlm">Khoản hoàn Người mua (XLM)</Label>
+              <Label htmlFor="prep-buyer-xlm">
+                Khoản hoàn Người mua ({assetCode})
+              </Label>
               <Input
                 id="prep-buyer-xlm"
                 value={buyerXlmInput}
@@ -240,11 +257,19 @@ export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) 
                 <div className="grid gap-3 rounded-xl border border-border bg-surface-low/60 p-4 sm:grid-cols-2">
                   <div>
                     <div className="text-xs text-vpay-muted">Người mua nhận</div>
-                    <XlmAmount amount={previewSplit.buyerStroops} size="md" />
+                    <XlmAmount
+                      amount={previewSplit.buyerStroops}
+                      asset={assetCode}
+                      size="md"
+                    />
                   </div>
                   <div>
                     <div className="text-xs text-vpay-muted">Người bán nhận</div>
-                    <XlmAmount amount={previewSplit.sellerStroops} size="md" />
+                    <XlmAmount
+                      amount={previewSplit.sellerStroops}
+                      asset={assetCode}
+                      size="md"
+                    />
                   </div>
                 </div>
               )

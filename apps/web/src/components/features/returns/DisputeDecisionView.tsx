@@ -26,7 +26,12 @@ import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   extractDecisionSummary,
   isTerminalPhase,
@@ -151,7 +156,13 @@ export function DisputeDecisionView({ disputeId }: DisputeDecisionViewProps) {
                     Tổng ký quỹ ban đầu
                   </div>
                   <div className="mt-2">
-                    <XlmAmount amount={order.terms.amount} size="lg" />
+                    <EscrowAmount
+                      amount={getDealPrincipalMinor(order)}
+                      asset={getDealAsset(order)}
+                      vndAmount={getDealVndInfo(order).vndAmount}
+                      vndLabelMode={getDealVndInfo(order).mode}
+                      size="lg"
+                    />
                   </div>
                 </div>
 
@@ -160,7 +171,11 @@ export function DisputeDecisionView({ disputeId }: DisputeDecisionViewProps) {
                     Phân bổ cho Người mua
                   </div>
                   <div className="mt-2">
-                    <XlmAmount amount={decision.buyerShareStroops} size="lg" />
+                    <EscrowAmount
+                      amount={decision.buyerShareStroops}
+                      asset={getDealAsset(order)}
+                      size="lg"
+                    />
                   </div>
                 </div>
 
@@ -169,7 +184,11 @@ export function DisputeDecisionView({ disputeId }: DisputeDecisionViewProps) {
                     Phân bổ cho Người bán
                   </div>
                   <div className="mt-2">
-                    <XlmAmount amount={decision.sellerShareStroops} size="lg" />
+                    <EscrowAmount
+                      amount={decision.sellerShareStroops}
+                      asset={getDealAsset(order)}
+                      size="lg"
+                    />
                   </div>
                 </div>
               </div>

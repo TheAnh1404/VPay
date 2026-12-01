@@ -36,11 +36,14 @@ import {
 import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   ALL_LIVE_PHASES,
   getDealActiveDeadline,
+  getDealAsset,
+  getDealPrincipalMinor,
   getDealRoleForAddress,
+  getDealVndInfo,
   getLiveLabel,
   isFinalEscrowPhase,
   needsUserAction,
@@ -401,8 +404,11 @@ export function UnifiedTransactionsView({
                             : "—"}
                         </TableCell>
                         <TableCell className="text-right">
-                          <XlmAmount
-                            amount={deal.terms.amount}
+                          <EscrowAmount
+                            amount={getDealPrincipalMinor(deal)}
+                            asset={getDealAsset(deal)}
+                            vndAmount={getDealVndInfo(deal).vndAmount}
+                            vndLabelMode={getDealVndInfo(deal).mode}
                             size="sm"
                             className="items-end"
                           />

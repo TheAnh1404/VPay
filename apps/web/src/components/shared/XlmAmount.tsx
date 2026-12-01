@@ -1,52 +1,41 @@
 import React from "react";
-import { formatXlmAmount, formatXlmFromStroops } from "@/lib/formatters";
-import { cn } from "@/lib/utils";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 
 interface XlmAmountProps {
-  /** Raw stroops string/bigint OR decimal XLM value when `unit="xlm"`. */
+  /** Raw base-unit string/bigint OR decimal value when `unit="xlm"`. */
   amount: string | number | bigint;
+  asset?: string;
   unit?: "stroops" | "xlm";
+  vndAmount?: string | number | bigint | null;
+  indicativeFxRate?: string | null;
+  vndLabelMode?: "locked" | "indicative";
   showNetwork?: boolean;
   size?: "sm" | "md" | "lg" | "xl";
   className?: string;
 }
 
-const SIZE_CLASSES: Record<NonNullable<XlmAmountProps["size"]>, string> = {
-  sm: "text-sm font-semibold",
-  md: "text-base font-semibold",
-  lg: "text-xl font-bold",
-  xl: "text-2xl font-bold sm:text-3xl",
-};
-
 export function XlmAmount({
   amount,
+  asset = "XLM",
   unit = "stroops",
+  vndAmount,
+  indicativeFxRate,
+  vndLabelMode,
   showNetwork = false,
   size = "md",
   className,
 }: XlmAmountProps) {
-  const display =
-    unit === "xlm"
-      ? formatXlmAmount(typeof amount === "bigint" ? amount.toString() : amount, {
-          showUnit: true,
-        })
-      : formatXlmFromStroops(amount, { showUnit: true });
-
   return (
-    <div className={cn("inline-flex flex-col", className)}>
-      <span
-        className={cn(
-          "font-mono-tabular tracking-tight text-vpay-ink",
-          SIZE_CLASSES[size]
-        )}
-      >
-        {display}
-      </span>
-      {showNetwork && (
-        <span className="font-mono-tabular text-[11px] font-medium text-vpay-muted">
-          Stellar Testnet • XLM
-        </span>
-      )}
-    </div>
+    <EscrowAmount
+      amount={amount}
+      asset={asset}
+      unit={unit === "xlm" ? "decimal" : "base"}
+      vndAmount={vndAmount}
+      indicativeFxRate={indicativeFxRate}
+      vndLabelMode={vndLabelMode}
+      showNetwork={showNetwork}
+      size={size}
+      className={className}
+    />
   );
 }

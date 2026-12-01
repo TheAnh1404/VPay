@@ -34,7 +34,11 @@ import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { Timeline } from "@/components/shared/Timeline";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import { EvidencePreviewDialog } from "@/components/features/disputes/EvidencePreviewDialog";
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import {
@@ -273,8 +277,13 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <XlmAmount
-              amount={order.financial.lockedStroops}
+            <EscrowAmount
+              amount={
+                order.financial.lockedMinor || order.financial.lockedStroops
+              }
+              asset={getDealAsset(order)}
+              vndAmount={getDealVndInfo(order).vndAmount}
+              vndLabelMode={getDealVndInfo(order).mode}
               size="lg"
               showNetwork
             />
@@ -290,11 +299,25 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
           <CardContent className="space-y-1">
             <div className="flex items-center justify-between text-xs">
               <span className="text-vpay-muted">Người mua nhận:</span>
-              <XlmAmount amount={order.financial.paidBuyerStroops} size="sm" />
+              <EscrowAmount
+                amount={
+                  order.financial.paidBuyerMinor ||
+                  order.financial.paidBuyerStroops
+                }
+                asset={getDealAsset(order)}
+                size="sm"
+              />
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="text-vpay-muted">Người bán nhận:</span>
-              <XlmAmount amount={order.financial.paidSellerStroops} size="sm" />
+              <EscrowAmount
+                amount={
+                  order.financial.paidSellerMinor ||
+                  order.financial.paidSellerStroops
+                }
+                asset={getDealAsset(order)}
+                size="sm"
+              />
             </div>
           </CardContent>
         </Card>

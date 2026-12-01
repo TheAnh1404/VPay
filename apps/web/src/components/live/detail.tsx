@@ -28,10 +28,19 @@ import {
   finalPhase,
   label,
   short,
-  stroops,
-  xlm,
   type Order,
 } from "./model";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatAssetFromBaseUnits,
+  getUnixCountdownParts,
+  parseAssetToBaseUnits,
+} from "@/lib/formatters";
 import {
   Events,
   Feedback,
@@ -48,8 +57,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SharedTransactionTimeline } from "@/components/shared/SharedTransactionTimeline";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
-import { getUnixCountdownParts } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 
 function Form({
@@ -239,15 +246,20 @@ export function Detail({ id }: { id: string }) {
   if (!order) return <Loading error={remote.error} retry={remote.refresh} />;
 
   const { phase } = order;
+  const assetCode = getDealAsset(order);
+  const principalMinor = getDealPrincipalMinor(order);
+  const vndInfo = getDealVndInfo(order);
   const buyer = order.buyer === me.address;
   const seller = order.seller === me.address;
   const inCase = ["Disputed", "ReturnDisputed"].includes(phase);
   const editable = seller && ["AwaitingBuyer", "Reserved"].includes(phase);
-  const pendingFund = order.receipts.some(
-    (r) =>
-      r.action === "fund" &&
-      ["Submitted", "RecoveryRequired"].includes(r.status)
-  );
+  const pendingFund =
+    phase === "Processing" ||
+    order.receipts.some(
+      (r) =>
+        r.action === "fund" &&
+        ["Prepared", "Submitted", "RecoveryRequired"].includes(r.status)
+    );
   const assignedResolver =
     !!me.resolver && !me.disabled && !me.admin && order.assigned === me.address;
   const declined =
@@ -332,7 +344,14 @@ export function Detail({ id }: { id: string }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <XlmAmount amount={order.terms.amount} size="lg" showNetwork />
+            <EscrowAmount
+              amount={principalMinor}
+              asset={assetCode}
+              vndAmount={vndInfo.vndAmount}
+              vndLabelMode={vndInfo.mode}
+              size="lg"
+              showNetwork
+            />
           </div>
         </CardContent>
       </Card>
@@ -419,14 +438,28 @@ export function Detail({ id }: { id: string }) {
           <div className="rounded-lg bg-surface-low p-3 text-xs">
             <div className="text-vpay-muted">Đang khóa trong escrow</div>
             <div className="mt-1 font-mono-tabular font-bold text-vpay-ink">
-              {xlm(order.financial.lockedStroops)} XLM
+              {formatAssetFromBaseUnits(
+                order.financial.lockedMinor || order.financial.lockedStroops,
+                assetCode,
+                { showUnit: true }
+              )}
             </div>
           </div>
           <div className="rounded-lg bg-surface-low p-3 text-xs">
             <div className="text-vpay-muted">Đã giải ngân (Mua / Bán)</div>
             <div className="mt-1 font-mono-tabular font-semibold text-vpay-ink">
-              {xlm(order.financial.paidBuyerStroops)} /{" "}
-              {xlm(order.financial.paidSellerStroops)} XLM
+              {formatAssetFromBaseUnits(
+                order.financial.paidBuyerMinor ||
+                  order.financial.paidBuyerStroops,
+                assetCode
+              )}{" "}
+              /{" "}
+              {formatAssetFromBaseUnits(
+                order.financial.paidSellerMinor ||
+                  order.financial.paidSellerStroops,
+                assetCode,
+                { showUnit: true }
+              )}
             </div>
           </div>
         </CardContent>
@@ -480,7 +513,7 @@ export function Detail({ id }: { id: string }) {
                 !me.disabled &&
                 !pendingFund &&
                 order.reserved_until > now &&
-                ["Reserved", "Processing"].includes(order.phase) && (
+                order.phase === "Reserved" && (
                   <Button
                     type="button"
                     variant="accent"
@@ -490,11 +523,15 @@ export function Detail({ id }: { id: string }) {
                         action: "fund",
                         version: order.version,
                         hash: order.hash,
+                        ...(order.activeQuote ? { quoteId: order.activeQuote.id } : {}),
                       })
                     }
                   >
                     <Lock className="h-3.5 w-3.5" />
-                    Ký nạp {xlm(order.terms.amount)} XLM
+                    Ký nạp{" "}
+                    {formatAssetFromBaseUnits(principalMinor, assetCode, {
+                      showUnit: true,
+                    })}
                   </Button>
                 )}
 
@@ -681,15 +718,18 @@ export function Detail({ id }: { id: string }) {
                   submitLabel="Ký quyết định"
                   submit={(v) =>
                     run(async () => {
-                      const buyerShare = stroops(v.buyerShare);
+                      const buyerShare = parseAssetToBaseUnits(
+                        v.buyerShare,
+                        assetCode
+                      );
                       const sellerShare =
-                        BigInt(order.terms.amount) - BigInt(buyerShare);
+                        BigInt(principalMinor) - BigInt(buyerShare);
                       if (sellerShare < 0n) {
                         throw new Error("Khoản hoàn vượt quá tài sản ký quỹ.");
                       }
                       if (v.needsReturn && buyerShare === "0") {
                         throw new Error(
-                          "Kết luận trả hàng cần ghi số XLM hoàn cho người mua."
+                          `Kết luận trả hàng cần ghi số ${assetCode} hoàn cho người mua.`
                         );
                       }
                       const when = v.needsReturn
@@ -697,7 +737,7 @@ export function Detail({ id }: { id: string }) {
                         : "ngay khi Stellar xác nhận";
                       if (
                         !window.confirm(
-                          `Xác nhận phân bổ ${xlm(buyerShare)} XLM cho người mua và ${xlm(String(sellerShare))} XLM cho người bán ${when}?`
+                          `Xác nhận phân bổ ${formatAssetFromBaseUnits(buyerShare, assetCode, { showUnit: true })} cho người mua và ${formatAssetFromBaseUnits(sellerShare, assetCode, { showUnit: true })} cho người bán ${when}?`
                         )
                       ) {
                         return;
@@ -715,7 +755,7 @@ export function Detail({ id }: { id: string }) {
                   <Input name="rationale" title="Căn cứ kết luận" multiline />
                   <Input
                     name="buyerShare"
-                    title="Khoản hoàn người mua (XLM)"
+                    title={`Khoản hoàn người mua (${assetCode})`}
                     value="0"
                   />
                   {phase === "Disputed" && (

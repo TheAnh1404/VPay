@@ -30,7 +30,12 @@ import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   canUserOpenDispute,
   canUserUploadEvidence,
@@ -378,9 +383,18 @@ export function InspectionClient({ txId }: InspectionClientProps) {
             </CardHeader>
             <CardContent className="space-y-4 pt-5">
               <div className="flex items-baseline justify-between">
-                <span className="text-xs text-vpay-muted">Số XLM đang khóa</span>
-                <XlmAmount
-                  amount={order.financial.lockedStroops || order.terms.amount}
+                <span className="text-xs text-vpay-muted">
+                  Số {getDealAsset(order)} đang khóa
+                </span>
+                <EscrowAmount
+                  amount={
+                    order.financial.lockedMinor ||
+                    order.financial.lockedStroops ||
+                    getDealPrincipalMinor(order)
+                  }
+                  asset={getDealAsset(order)}
+                  vndAmount={getDealVndInfo(order).vndAmount}
+                  vndLabelMode={getDealVndInfo(order).mode}
                   size="lg"
                   className="items-end"
                 />
@@ -399,7 +413,7 @@ export function InspectionClient({ txId }: InspectionClientProps) {
                     <CheckCircle2 className="h-4 w-4" />
                     {order.phase === "ReturnInspect"
                       ? "Xác nhận hàng hoàn & Quyết toán"
-                      : "Hàng đúng cam kết — Giải ngân XLM"}
+                      : `Hàng đúng cam kết — Giải ngân ${getDealAsset(order)}`}
                   </Button>
                   <p className="text-[11px] leading-relaxed text-vpay-muted">
                     Lệnh `release` sẽ mở ví Varial để ký giao dịch trên Stellar
@@ -447,7 +461,11 @@ export function InspectionClient({ txId }: InspectionClientProps) {
             <DialogDescription>
               Bạn sắp ký lệnh giải ngân{" "}
               <strong>
-                <XlmAmount amount={order.terms.amount} size="sm" />
+                <EscrowAmount
+                  amount={getDealPrincipalMinor(order)}
+                  asset={getDealAsset(order)}
+                  size="sm"
+                />
               </strong>{" "}
               trên hợp đồng Soroban. Sau khi Stellar xác nhận, giao dịch là
               không thể đảo ngược.

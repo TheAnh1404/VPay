@@ -22,16 +22,21 @@ import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   getFinancialSettlementSummary,
   getReceiptActionLabel,
 } from "@/components/features/finance/finance-helpers";
 import {
+  getDealVndInfo,
   getLiveLabel,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
-import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
+import {
+  formatUnixTimestampVi,
+  formatVndInteger,
+  truncateMiddle,
+} from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { stellarService } from "@/services/stellar.service";
@@ -98,6 +103,7 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
   }
 
   const settlement = getFinancialSettlementSummary(order);
+  const vndInfo = getDealVndInfo(order);
   const contractId = order.contract || stellarService.getContractAddress();
 
   return (
@@ -170,8 +176,11 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
             <div className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
               Giá trị hợp đồng ký quỹ
             </div>
-            <XlmAmount
+            <EscrowAmount
               amount={settlement.totalStroops}
+              asset={settlement.asset}
+              vndAmount={vndInfo.vndAmount}
+              vndLabelMode={vndInfo.mode}
               size="xl"
               showNetwork
               className="mt-1 lg:items-end"
@@ -186,11 +195,11 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Landmark className="h-4 w-4 text-vpay-emerald" />
-              Phân bổ dòng tiền XLM trên Soroban
+              Phân bổ dòng tiền {settlement.asset} trên Soroban
             </CardTitle>
             <CardDescription>
-              Phí nền tảng VPay Testnet: 0 XLM — 100% giá trị được phân bổ theo
-              hợp đồng.
+              Phí nền tảng VPay: 0 {settlement.asset} (phí gas mạng Stellar trả bằng XLM) — 100% giá trị ký quỹ được phân bổ theo hợp đồng.
+              {vndInfo.vndAmount ? ` Quy đổi VND: ${formatVndInteger(vndInfo.vndAmount)}.` : ""}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
@@ -199,8 +208,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                 <div className="text-xs font-medium text-vpay-muted">
                   Đang khóa trong Escrow
                 </div>
-                <XlmAmount
+                <EscrowAmount
                   amount={settlement.lockedStroops}
+                  asset={settlement.asset}
                   size="lg"
                   className="mt-1"
                 />
@@ -209,8 +219,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                 <div className="text-xs font-medium text-vpay-muted">
                   Đã trả Người bán
                 </div>
-                <XlmAmount
+                <EscrowAmount
                   amount={settlement.paidSellerStroops}
+                  asset={settlement.asset}
                   size="lg"
                   className="mt-1"
                 />
@@ -219,8 +230,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                 <div className="text-xs font-medium text-vpay-muted">
                   Đã hoàn Người mua
                 </div>
-                <XlmAmount
+                <EscrowAmount
                   amount={settlement.paidBuyerStroops}
+                  asset={settlement.asset}
                   size="lg"
                   className="mt-1"
                 />
@@ -244,8 +256,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                 </div>
                 <div className="mt-1 text-xs text-vpay-muted">
                   Dự kiến nhận:{" "}
-                  <XlmAmount
+                  <EscrowAmount
                     amount={settlement.expectedSellerStroops}
+                    asset={settlement.asset}
                     size="sm"
                   />
                 </div>

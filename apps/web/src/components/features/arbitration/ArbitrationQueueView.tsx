@@ -22,7 +22,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   getArbStageMeta,
   useArbitrationCases,
@@ -179,8 +184,11 @@ export function ArbitrationQueueView() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       {item.order && (
-                        <XlmAmount
-                          amount={item.order.terms.amount}
+                        <EscrowAmount
+                          amount={getDealPrincipalMinor(item.order)}
+                          asset={getDealAsset(item.order)}
+                          vndAmount={getDealVndInfo(item.order).vndAmount}
+                          vndLabelMode={getDealVndInfo(item.order).mode}
                           size="sm"
                           className="mr-2"
                         />

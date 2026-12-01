@@ -42,19 +42,28 @@ import {
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { getReceiptActionLabel } from "@/components/features/finance/finance-helpers";
-import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
+import { useOptionalAccount } from "@/components/live/session";
+import {
+  formatAssetFromBaseUnits,
+  formatUnixTimestampVi,
+  truncateMiddle,
+} from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveReceipt, LiveWalletOverview } from "@/types/vpay";
 
 export function FinanceOverviewView() {
+  const session = useOptionalAccount();
+  const user = session?.user;
   const [wallet, setWallet] = useState<LiveWalletOverview | null>(null);
   const [history, setHistory] = useState<LiveReceipt[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [enablingTrustline, setEnablingTrustline] = useState(false);
+  const [trustlineMessage, setTrustlineMessage] = useState("");
 
   const [actionFilter, setActionFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -102,6 +111,26 @@ export function FinanceOverviewView() {
     });
   }, [history, actionFilter, statusFilter, searchQuery]);
 
+  const handleEnableTrustline = async () => {
+    if (!user?.address || !wallet) return;
+    setEnablingTrustline(true);
+    setTrustlineMessage("");
+    setError("");
+    try {
+      await escrowService.enableUsdcTrustline(user.address, wallet.usdcIssuer);
+      setTrustlineMessage("Đã kích hoạt trustline USDC Circle thành công.");
+      await loadFinance(true);
+    } catch (err) {
+      setTrustlineMessage(
+        err instanceof Error
+          ? err.message
+          : "Không thể kích hoạt trustline USDC Circle."
+      );
+    } finally {
+      setEnablingTrustline(false);
+    }
+  };
+
   if (loading) {
     return <StateDisplay variant="loading" />;
   }
@@ -131,64 +160,147 @@ export function FinanceOverviewView() {
         </AlertDescription>
       </Alert>
 
-      {/* 3 Wallet & Escrow Metric Cards */}
+      {/* 4 Wallet & Escrow Metric Cards (USDC & XLM strictly separated) */}
       {wallet && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <Card className="border-primary/20 bg-surface-lowest">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {/* Card 1: Circle USDC Balance & Trustline */}
+          <Card className="border-vpay-emerald/30 bg-surface-lowest">
             <CardContent className="flex flex-col justify-between gap-3 p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                  Số dư ví Horizon Testnet
+                  Số dư USDC Circle
                 </span>
                 <Wallet className="h-4 w-4 text-vpay-emerald" />
               </div>
-              <XlmAmount
-                amount={wallet.walletBalanceXlm}
-                unit="xlm"
-                size="xl"
+              <EscrowAmount
+                amount={wallet.walletBalanceUsdcMinor ?? wallet.walletBalanceUsdc ?? "0"}
+                asset="USDC"
+                unit={wallet.walletBalanceUsdcMinor ? "base" : "decimal"}
+                size="lg"
                 showNetwork
               />
-              <Badge variant="emerald" className="w-fit">
-                {wallet.network} • {wallet.asset}
-              </Badge>
+              <div className="space-y-2">
+                <Badge
+                  variant={
+                    wallet.usdcTrustlineExists && wallet.usdcTrustlineAuthorized
+                      ? "emerald"
+                      : "warning"
+                  }
+                  className="w-fit"
+                >
+                  {wallet.usdcTrustlineExists && wallet.usdcTrustlineAuthorized
+                    ? "Trustline USDC đã bật"
+                    : "Chưa bật Trustline USDC"}
+                </Badge>
+                {(!wallet.usdcTrustlineExists ||
+                  wallet.usdcTrustlineAuthorized === false) &&
+                  user?.address && (
+                    <div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="accent"
+                        disabled={enablingTrustline}
+                        onClick={() => void handleEnableTrustline()}
+                      >
+                        {enablingTrustline
+                          ? "Đang mở Varial..."
+                          : "Kích hoạt USDC (+0,5 XLM dự trữ)"}
+                      </Button>
+                    </div>
+                  )}
+                {trustlineMessage && (
+                  <p className="text-[11px] text-vpay-muted">{trustlineMessage}</p>
+                )}
+              </div>
             </CardContent>
           </Card>
 
+          {/* Card 2: XLM Gas & Reserve Balance */}
           <Card>
             <CardContent className="flex flex-col justify-between gap-3 p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                  XLM đang khóa ký quỹ (Mua)
+                  XLM (Phí mạng &amp; Dự trữ)
+                </span>
+                <Wallet className="h-4 w-4 text-vpay-ink" />
+              </div>
+              <EscrowAmount
+                amount={wallet.walletBalanceXlm}
+                asset="XLM"
+                unit="decimal"
+                size="lg"
+              />
+              <div className="font-mono-tabular text-[11px] text-vpay-muted">
+                {wallet.xlmSpendableStroops
+                  ? `Khả dụng: ${formatAssetFromBaseUnits(wallet.xlmSpendableStroops, "XLM", { showUnit: true })} (Dự trữ: ${formatAssetFromBaseUnits(wallet.xlmMinReserveStroops ?? "0", "XLM", { showUnit: true })})`
+                  : `${wallet.network} • Dùng trả phí giao dịch Soroban`}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Card 3: Escrow Locked (Buyer) */}
+          <Card>
+            <CardContent className="flex flex-col justify-between gap-3 p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                  Đang khóa ký quỹ (Mua)
                 </span>
                 <Lock className="h-4 w-4 text-vpay-ink" />
               </div>
-              <XlmAmount
-                amount={wallet.buyerLockedStroops}
-                size="xl"
+              <EscrowAmount
+                amount={
+                  wallet.balancesByAsset?.USDC?.buyerLockedMinor ??
+                  wallet.buyerLockedStroops
+                }
+                asset={wallet.balancesByAsset?.USDC ? "USDC" : "XLM"}
+                size="lg"
                 showNetwork
               />
-              <span className="text-xs text-vpay-muted">
-                Đang bảo vệ trên hợp đồng Soroban
-              </span>
+              {wallet.balancesByAsset?.XLM &&
+                BigInt(wallet.balancesByAsset.XLM.buyerLockedMinor || "0") > 0n && (
+                  <div className="text-[11px] text-vpay-muted">
+                    Legacy XLM:{" "}
+                    {formatAssetFromBaseUnits(
+                      wallet.balancesByAsset.XLM.buyerLockedMinor,
+                      "XLM",
+                      { showUnit: true }
+                    )}
+                  </div>
+                )}
             </CardContent>
           </Card>
 
+          {/* Card 4: Escrow Expected (Seller) */}
           <Card>
             <CardContent className="flex flex-col justify-between gap-3 p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                  XLM dự kiến nhận (Bán)
+                  Dự kiến nhận (Bán)
                 </span>
                 <ShieldCheck className="h-4 w-4 text-vpay-emerald" />
               </div>
-              <XlmAmount
-                amount={wallet.sellerExpectedStroops}
-                size="xl"
+              <EscrowAmount
+                amount={
+                  wallet.balancesByAsset?.USDC?.sellerExpectedMinor ??
+                  wallet.sellerExpectedStroops
+                }
+                asset={wallet.balancesByAsset?.USDC ? "USDC" : "XLM"}
+                size="lg"
                 showNetwork
               />
-              <span className="text-xs text-vpay-muted">
-                Giải ngân khi hoàn tất giao hàng &amp; hậu kiểm
-              </span>
+              {wallet.balancesByAsset?.XLM &&
+                BigInt(wallet.balancesByAsset.XLM.sellerExpectedMinor || "0") >
+                  0n && (
+                  <div className="text-[11px] text-vpay-muted">
+                    Legacy XLM:{" "}
+                    {formatAssetFromBaseUnits(
+                      wallet.balancesByAsset.XLM.sellerExpectedMinor,
+                      "XLM",
+                      { showUnit: true }
+                    )}
+                  </div>
+                )}
             </CardContent>
           </Card>
         </div>

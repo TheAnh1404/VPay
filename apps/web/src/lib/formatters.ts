@@ -1,14 +1,14 @@
 /**
- * Vietnamese locale formatting utilities for VPay XLM/stroop amounts,
- * Unix timestamps, durations, Stellar hashes, and legacy VND helpers.
+ * Vietnamese locale formatting and pure-BigInt Stellar asset math utilities.
+ * Both XLM and Stellar SAC USDC use 7 decimal places (10^7 base units).
  */
 
-export const STROOPS_PER_XLM = 10_000_000n;
-export const MAX_STROOPS = 9_223_372_036_854_775_807n;
+export const BASE_UNITS_PER_ASSET = 10_000_000n;
+export const STROOPS_PER_XLM = BASE_UNITS_PER_ASSET;
+export const MAX_BASE_UNITS = 9_223_372_036_854_775_807n;
+export const MAX_STROOPS = MAX_BASE_UNITS;
 
-const VND_NUMBER_FORMATTER = new Intl.NumberFormat("vi-VN", {
-  maximumFractionDigits: 0,
-});
+export type EscrowAssetCode = "USDC" | "XLM";
 
 const DATETIME_VI_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
   day: "2-digit",
@@ -25,33 +25,133 @@ const DATE_VI_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
   year: "numeric",
 });
 
-export const DEFAULT_VND_PER_USDC = 25400;
+function parseBigIntSafe(value: string | number | bigint | null | undefined): bigint {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return 0n;
+    return BigInt(Math.trunc(value));
+  }
+  const clean = String(value ?? "0").trim();
+  if (!/^-?\d+$/.test(clean)) return 0n;
+  try {
+    return BigInt(clean);
+  } catch {
+    return 0n;
+  }
+}
+
+/**
+ * Format integer base units (10^-7) for USDC SAC or XLM into Vietnamese-locale string.
+ * Pure BigInt division/modulo — never converts to JS float.
+ */
+export function formatAssetFromBaseUnits(
+  baseUnits: string | number | bigint | null | undefined,
+  asset: EscrowAssetCode | string = "USDC",
+  options?: { showUnit?: boolean; minDecimals?: number }
+): string {
+  const n = parseBigIntSafe(baseUnits);
+  const negative = n < 0n;
+  const abs = negative ? -n : n;
+  const whole = abs / BASE_UNITS_PER_ASSET;
+  const rawTail = (abs % BASE_UNITS_PER_ASSET).toString().padStart(7, "0");
+  const minDecimals =
+    options?.minDecimals ?? (asset === "USDC" ? 2 : 0);
+
+  let trimmedTail = rawTail.replace(/0+$/, "");
+  if (minDecimals > 0 && trimmedTail.length < minDecimals) {
+    trimmedTail = trimmedTail.padEnd(minDecimals, "0");
+  }
+
+  const formatted =
+    (negative ? "-" : "") +
+    whole.toLocaleString("vi-VN") +
+    (trimmedTail ? `,${trimmedTail}` : "");
+
+  return options?.showUnit ? `${formatted} ${asset}` : formatted;
+}
+
+/**
+ * Format integer base units into a canonical ungrouped ASCII decimal string
+ * (e.g. "1234.5" or "1000") suitable for form inputs. Never emits locale
+ * thousands separators, preventing 1000x parse bugs.
+ */
+export function formatBaseUnitsInput(
+  baseUnits: string | number | bigint | null | undefined
+): string {
+  const n = parseBigIntSafe(baseUnits);
+  const negative = n < 0n;
+  const abs = negative ? -n : n;
+  const whole = abs / BASE_UNITS_PER_ASSET;
+  const tail = (abs % BASE_UNITS_PER_ASSET)
+    .toString()
+    .padStart(7, "0")
+    .replace(/0+$/, "");
+  return (negative ? "-" : "") + whole.toString() + (tail ? `.${tail}` : "");
+}
+
+/**
+ * Format an asset decimal string (e.g. Horizon balance "125.5000000") into
+ * Vietnamese-locale display text without float conversion.
+ */
+export function formatAssetDecimal(
+  amountDecimal: string | number | null | undefined,
+  asset: EscrowAssetCode | string = "XLM",
+  options?: { showUnit?: boolean; minDecimals?: number }
+): string {
+  const raw = String(amountDecimal ?? "0").trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(raw)) {
+    return options?.showUnit ? `0 ${asset}` : "0";
+  }
+  const negative = raw.startsWith("-");
+  const unsigned = negative ? raw.slice(1) : raw;
+  const [wholePart = "0", fracPart = ""] = unsigned.split(".");
+  const wholeNum = parseBigIntSafe(wholePart);
+  const minDecimals = options?.minDecimals ?? (asset === "USDC" ? 2 : 0);
+
+  let trimmedFrac = fracPart.slice(0, 7).replace(/0+$/, "");
+  if (minDecimals > 0 && trimmedFrac.length < minDecimals) {
+    trimmedFrac = trimmedFrac.padEnd(minDecimals, "0");
+  }
+
+  const formatted =
+    (negative ? "-" : "") +
+    wholeNum.toLocaleString("vi-VN") +
+    (trimmedFrac ? `,${trimmedFrac}` : "");
+  return options?.showUnit ? `${formatted} ${asset}` : formatted;
+}
+
+/**
+ * Parse a human-entered decimal string (dot or comma decimal separator, up to 7 decimals)
+ * into canonical integer base-unit string using BigInt.
+ */
+export function parseAssetToBaseUnits(
+  text: string,
+  asset: EscrowAssetCode | string = "USDC"
+): string {
+  const trimmed = text.trim();
+  const m = /^(\d+)(?:[.,](\d{1,7}))?$/.exec(trimmed);
+  if (!m) {
+    throw new Error(`Nhập số ${asset} hợp lệ với tối đa 7 chữ số thập phân.`);
+  }
+  const n =
+    BigInt(m[1]) * BASE_UNITS_PER_ASSET + BigInt((m[2] || "").padEnd(7, "0"));
+  if (n > MAX_BASE_UNITS) {
+    throw new Error(`Số ${asset} vượt giới hạn của Stellar.`);
+  }
+  return String(n);
+}
 
 /**
  * Format stroops (1 XLM = 10^7 stroops) into a Vietnamese-locale XLM string.
  */
 export function formatXlmFromStroops(
-  stroopsValue: string | number | bigint,
+  stroopsValue: string | number | bigint | null | undefined,
   options?: { showUnit?: boolean }
 ): string {
-  let n: bigint;
-  try {
-    n = BigInt(stroopsValue ?? 0);
-  } catch {
-    n = 0n;
-  }
-  const negative = n < 0n;
-  const abs = negative ? -n : n;
-  const whole = abs / STROOPS_PER_XLM;
-  const tail = (abs % STROOPS_PER_XLM)
-    .toString()
-    .padStart(7, "0")
-    .replace(/0+$/, "");
-  const formatted =
-    (negative ? "-" : "") +
-    whole.toLocaleString("vi-VN") +
-    (tail ? "," + tail : "");
-  return options?.showUnit ? `${formatted} XLM` : formatted;
+  return formatAssetFromBaseUnits(stroopsValue, "XLM", {
+    showUnit: options?.showUnit,
+    minDecimals: 0,
+  });
 }
 
 /**
@@ -59,30 +159,90 @@ export function formatXlmFromStroops(
  * Vietnamese-locale display text.
  */
 export function formatXlmAmount(
-  amountXlm: string | number,
+  amountXlm: string | number | null | undefined,
   options?: { showUnit?: boolean }
 ): string {
-  const raw = String(amountXlm ?? "0").trim();
-  const [wholePart = "0", fracPart = ""] = raw.split(".");
-  const wholeNum = BigInt(wholePart.replace(/[^\d-]/g, "") || "0");
-  const trimmedFrac = fracPart.replace(/0+$/, "");
-  const formatted =
-    wholeNum.toLocaleString("vi-VN") + (trimmedFrac ? `,${trimmedFrac}` : "");
-  return options?.showUnit ? `${formatted} XLM` : formatted;
+  return formatAssetDecimal(amountXlm, "XLM", {
+    showUnit: options?.showUnit,
+    minDecimals: 0,
+  });
 }
 
 /**
  * Parse a human-entered XLM decimal string (dot or comma) into stroops.
  */
 export function parseXlmToStroops(text: string): string {
-  const m = /^(\d+)(?:[.,](\d{1,7}))?$/.exec(text.trim());
-  if (!m) throw new Error("Nhập số XLM với tối đa 7 chữ số thập phân.");
-  const n =
-    BigInt(m[1]) * STROOPS_PER_XLM + BigInt((m[2] || "").padEnd(7, "0"));
-  if (n > MAX_STROOPS) {
-    throw new Error("Số XLM vượt giới hạn của Stellar.");
+  return parseAssetToBaseUnits(text, "XLM");
+}
+
+/**
+ * Format an integer VND amount (string, bigint, or number) using vi-VN grouping.
+ */
+export function formatVndInteger(
+  amountVnd: string | number | bigint | null | undefined,
+  options?: { showUnit?: boolean; compact?: boolean }
+): string {
+  const showUnit = options?.showUnit ?? true;
+  const n = parseBigIntSafe(amountVnd);
+  if (options?.compact && (n >= 1_000_000n || n <= -1_000_000n)) {
+    const tenths = (n * 10n) / 1_000_000n;
+    const whole = tenths / 10n;
+    const rem = tenths < 0n ? -tenths % 10n : tenths % 10n;
+    const formatted =
+      rem === 0n
+        ? whole.toLocaleString("vi-VN")
+        : `${whole.toLocaleString("vi-VN")},${rem.toString()}`;
+    return showUnit ? `${formatted} triệu ₫` : `${formatted} triệu`;
   }
-  return String(n);
+  const formatted = n.toLocaleString("vi-VN");
+  return showUnit ? `${formatted} ₫` : formatted;
+}
+
+/**
+ * Parse an integer VND input string into canonical integer decimal string.
+ */
+export function parseVndInteger(text: string): string {
+  const compact = text.trim().replace(/\s+/g, "");
+  if (!/^\d+$/.test(compact)) {
+    throw new Error("Nhập số tiền VND nguyên (chỉ gồm chữ số, không có dấu thập phân).");
+  }
+  const n = BigInt(compact);
+  if (n <= 0n) {
+    throw new Error("Số tiền VND phải lớn hơn 0.");
+  }
+  return n.toString();
+}
+
+/**
+ * Pure BigInt conversion: base units (10^-7) -> indicative integer VND.
+ * fxRateNum / fxRateDen = VND per 1 whole asset unit.
+ */
+export function computeVndFromBaseUnits(
+  baseUnits: string | number | bigint | null | undefined,
+  fxRateNum: string | number | bigint | null | undefined,
+  fxRateDen: string | number | bigint | null | undefined = 1n
+): string {
+  const units = parseBigIntSafe(baseUnits);
+  const num = parseBigIntSafe(fxRateNum);
+  const den = parseBigIntSafe(fxRateDen);
+  if (units <= 0n || num <= 0n || den <= 0n) return "0";
+  return ((units * num) / (BASE_UNITS_PER_ASSET * den)).toString();
+}
+
+/**
+ * Pure BigInt ceil conversion: integer VND -> estimated asset base units (10^-7).
+ */
+export function computeCeilBaseUnitsFromVnd(
+  vndAmount: string | number | bigint | null | undefined,
+  fxRateNum: string | number | bigint | null | undefined,
+  fxRateDen: string | number | bigint | null | undefined = 1n
+): string {
+  const vnd = parseBigIntSafe(vndAmount);
+  const num = parseBigIntSafe(fxRateNum);
+  const den = parseBigIntSafe(fxRateDen);
+  if (vnd <= 0n || num <= 0n || den <= 0n) return "0";
+  const numerator = vnd * BASE_UNITS_PER_ASSET * den;
+  return ((numerator + num - 1n) / num).toString();
 }
 
 /**
@@ -133,30 +293,13 @@ export function getUnixCountdownParts(deadlineUnixSeconds: number): {
 }
 
 export function formatVnd(
-  amount: number,
+  amount: number | string | bigint,
   options?: { showUnit?: boolean; compact?: boolean }
 ): string {
-  const showUnit = options?.showUnit ?? true;
-  if (options?.compact && Math.abs(amount) >= 1_000_000) {
-    const millions = amount / 1_000_000;
-    const formatted = millions.toLocaleString("vi-VN", {
-      maximumFractionDigits: 1,
-    });
-    return showUnit ? `${formatted} triệu ₫` : `${formatted} triệu`;
+  if (typeof amount === "number") {
+    return formatVndInteger(Math.round(amount), options);
   }
-  const formatted = VND_NUMBER_FORMATTER.format(Math.round(amount));
-  return showUnit ? `${formatted} ₫` : formatted;
-}
-
-export function formatUsdcFromVnd(
-  amountVnd: number,
-  rate = DEFAULT_VND_PER_USDC
-): string {
-  const usdc = amountVnd / rate;
-  return `${usdc.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })} USDC`;
+  return formatVndInteger(amount, options);
 }
 
 export function truncateMiddle(
@@ -211,8 +354,4 @@ export function getCountdownParts(deadlineIso: string): {
     expired: false,
     label: `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`,
   };
-}
-
-export function calculateEscrowFeeVnd(amountVnd: number): number {
-  return Math.max(15000, Math.round(amountVnd * 0.015));
 }

@@ -4,15 +4,17 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
   CheckCircle2,
   ChevronRight,
   Clock,
   Lock,
   ShieldCheck,
   Sparkles,
+  WalletCards,
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Loader2,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -24,15 +26,26 @@ import { Textarea } from "@/components/ui/textarea";
 import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StepWizard, type WizardStep } from "@/components/shared/StepWizard";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { saveInviteToken } from "@/components/features/transactions/transaction-helpers";
-import { formatDurationVi, parseXlmToStroops } from "@/lib/formatters";
+import {
+  formatDurationVi,
+  formatVndInteger,
+  parseAssetToBaseUnits,
+  parseVndInteger,
+  truncateMiddle,
+} from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
-import type { LivePolicy } from "@/types/vpay";
+import type {
+  EscrowAsset,
+  LivePolicy,
+  LiveWalletOverview,
+  PricingMode,
+} from "@/types/vpay";
 
 const WIZARD_STEPS: WizardStep[] = [
-  { id: 1, title: "Hàng hóa & Giá XLM", description: "Tên, số lượng, giá trị" },
+  { id: 1, title: "Hàng hóa & Định giá", description: "Tên, số lượng, giá VND/USDC" },
   {
     id: 2,
     title: "Cam kết & Thời hạn",
@@ -51,8 +64,11 @@ export function SellerCreateWizard() {
   const user = session?.user;
 
   const [policy, setPolicy] = useState<LivePolicy | null>(null);
+  const [wallet, setWallet] = useState<LiveWalletOverview | null>(null);
   const [policyLoading, setPolicyLoading] = useState(true);
   const [policyError, setPolicyError] = useState("");
+  const [enablingTrustline, setEnablingTrustline] = useState(false);
+  const [trustlineNotice, setTrustlineNotice] = useState("");
 
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -60,7 +76,10 @@ export function SellerCreateWizard() {
 
   // Step 1 fields
   const [title, setTitle] = useState("");
-  const [amountXlm, setAmountXlm] = useState("100");
+  const [pricingMode, setPricingMode] = useState<PricingMode>("VND_QUOTED");
+  const [escrowAsset, setEscrowAsset] = useState<EscrowAsset>("USDC");
+  const [amountAssetInput, setAmountAssetInput] = useState("100");
+  const [amountVndInput, setAmountVndInput] = useState("2500000");
   const [quantity, setQuantity] = useState(1);
   const [condition, setCondition] = useState("Nguyên bản, đầy đủ phụ kiện");
   const [description, setDescription] = useState("");
@@ -80,8 +99,21 @@ export function SellerCreateWizard() {
     setPolicyLoading(true);
     setPolicyError("");
     try {
-      const p = await escrowService.getPolicy();
+      const [p, w] = await Promise.all([
+        escrowService.getPolicy(),
+        escrowService.getWallet().catch(() => null),
+      ]);
       setPolicy(p);
+      setWallet(w);
+      const activeContracts = (p.contracts ?? []).filter(
+        (c) => c.status === "active"
+      );
+      const hasActiveUsdc =
+        activeContracts.some((c) => c.assetCode === "USDC") ||
+        p.asset === "USDC";
+      const defaultAsset: EscrowAsset = hasActiveUsdc ? "USDC" : "XLM";
+      setEscrowAsset(defaultAsset);
+      setPricingMode(defaultAsset === "USDC" ? "VND_QUOTED" : "XLM_FIXED");
       if (p.inspection > 0) setInspectionSec(p.inspection);
       if (p.ship_window > 0) setShipWindowSec(p.ship_window);
     } catch (err) {
@@ -97,14 +129,63 @@ export function SellerCreateWizard() {
     void loadPolicy();
   }, []);
 
-  const parsedStroops = useMemo(() => {
+  const parsedMinor = useMemo(() => {
+    if (pricingMode === "VND_QUOTED") return null;
     try {
-      const s = parseXlmToStroops(amountXlm);
+      const s = parseAssetToBaseUnits(amountAssetInput, escrowAsset);
       return BigInt(s) > 0n ? s : null;
     } catch {
       return null;
     }
-  }, [amountXlm]);
+  }, [amountAssetInput, escrowAsset, pricingMode]);
+
+  const parsedVnd = useMemo(() => {
+    if (pricingMode !== "VND_QUOTED") return null;
+    try {
+      return parseVndInteger(amountVndInput);
+    } catch {
+      return null;
+    }
+  }, [amountVndInput, pricingMode]);
+
+  const activeAssets = useMemo<EscrowAsset[]>(() => {
+    const active = (policy?.contracts ?? [])
+      .filter((c) => c.status === "active")
+      .map((c) => c.assetCode);
+    if (active.length > 0) return Array.from(new Set(active));
+    return policy?.asset === "USDC" ? ["USDC"] : ["XLM"];
+  }, [policy]);
+
+  const sellerMissingUsdcTrustline =
+    escrowAsset === "USDC" &&
+    wallet !== null &&
+    (!wallet.usdcTrustlineExists || wallet.usdcTrustlineAuthorized === false);
+
+  const handleEnableTrustline = async () => {
+    if (!user?.address) return;
+    setErrorMsg("");
+    setTrustlineNotice("");
+    setEnablingTrustline(true);
+    try {
+      await escrowService.enableUsdcTrustline(
+        user.address,
+        policy?.usdcIssuer
+      );
+      const updatedWallet = await escrowService.getWallet().catch(() => null);
+      if (updatedWallet) setWallet(updatedWallet);
+      setTrustlineNotice(
+        "Đã kích hoạt trustline USDC Circle cho ví người bán thành công."
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Không thể kích hoạt trustline USDC Circle."
+      );
+    } finally {
+      setEnablingTrustline(false);
+    }
+  };
 
   const handleNext = () => {
     setErrorMsg("");
@@ -113,8 +194,14 @@ export function SellerCreateWizard() {
         setErrorMsg("Vui lòng nhập tên hàng hóa giao dịch.");
         return;
       }
-      if (!parsedStroops) {
-        setErrorMsg("Giá trị XLM phải lớn hơn 0 (tối đa 7 chữ số thập phân).");
+      if (pricingMode === "VND_QUOTED" && !parsedVnd) {
+        setErrorMsg("Giá trị VND phải là số nguyên dương (VD: 2500000).");
+        return;
+      }
+      if (pricingMode !== "VND_QUOTED" && !parsedMinor) {
+        setErrorMsg(
+          `Giá trị ${escrowAsset} phải lớn hơn 0 (tối đa 7 chữ số thập phân).`
+        );
         return;
       }
       if (!Number.isInteger(quantity) || quantity < 1) {
@@ -141,8 +228,12 @@ export function SellerCreateWizard() {
 
   const handleCreateDeal = async () => {
     setErrorMsg("");
-    if (!parsedStroops) {
-      setErrorMsg("Số tiền XLM không hợp lệ.");
+    if (pricingMode === "VND_QUOTED" && !parsedVnd) {
+      setErrorMsg("Số tiền VND không hợp lệ.");
+      return;
+    }
+    if (pricingMode !== "VND_QUOTED" && !parsedMinor) {
+      setErrorMsg(`Số tiền ${escrowAsset} không hợp lệ.`);
       return;
     }
     if (user?.disabled) {
@@ -159,7 +250,11 @@ export function SellerCreateWizard() {
         condition: condition.trim(),
         commitments: commitments.trim(),
         returnTerms: returnTerms.trim(),
-        amount: parsedStroops,
+        pricingMode,
+        escrowAsset,
+        ...(pricingMode === "VND_QUOTED"
+          ? { amountVnd: parsedVnd! }
+          : { amount: parsedMinor! }),
         inspection: inspectionSec,
         ship_window: shipWindowSec,
       };
@@ -250,6 +345,45 @@ export function SellerCreateWizard() {
         </CardContent>
       </Card>
 
+      {sellerMissingUsdcTrustline && (
+        <Alert variant="warning">
+          <WalletCards className="h-4 w-4" />
+          <AlertTitle>Ví người bán chưa kích hoạt trustline USDC Circle</AlertTitle>
+          <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span>
+              Để người mua ký quỹ và bạn nhận giải ngân USDC Circle (
+              <code className="font-mono-tabular">
+                {truncateMiddle(policy?.usdcIssuer || "", 6, 4)}
+              </code>
+              ), ví của bạn cần bật trustline USDC (khóa dự trữ +0,5 XLM).
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="accent"
+              disabled={enablingTrustline}
+              onClick={() => void handleEnableTrustline()}
+            >
+              {enablingTrustline ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Đang mở Varial...
+                </>
+              ) : (
+                "Kích hoạt USDC Circle (1-click)"
+              )}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {trustlineNotice && (
+        <Alert variant="emerald">
+          <CheckCircle2 className="h-4 w-4" />
+          <AlertDescription className="text-xs">{trustlineNotice}</AlertDescription>
+        </Alert>
+      )}
+
       {errorMsg && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
@@ -264,9 +398,11 @@ export function SellerCreateWizard() {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-4">
                 <CardTitle className="text-base">
-                  1. Thông tin hàng hóa &amp; Giá ký quỹ (XLM)
+                  1. Thông tin hàng hóa &amp; Phương thức định giá ({escrowAsset})
                 </CardTitle>
-                <Badge variant="emerald">Stellar Testnet</Badge>
+                <Badge variant="emerald">
+                  {policy?.network ?? "TESTNET"} • {escrowAsset}
+                </Badge>
               </CardHeader>
               <CardContent className="space-y-5 pt-6">
                 <div className="space-y-2">
@@ -283,32 +419,142 @@ export function SellerCreateWizard() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="deal-amount">
-                      Tổng giá trị ký quỹ (XLM){" "}
-                      <span className="text-vpay-danger">*</span>
-                    </Label>
-                    <Input
-                      id="deal-amount"
-                      value={amountXlm}
-                      onChange={(e) => setAmountXlm(e.target.value)}
-                      placeholder="100"
-                      className="font-mono-tabular text-base font-bold"
-                    />
-                    <div className="flex flex-wrap gap-1.5">
-                      {["25", "50", "100", "250", "500"].map((preset) => (
+                {/* Pricing Mode Selector */}
+                <div className="space-y-2">
+                  <Label>Chế độ định giá &amp; Tài sản ký quỹ</Label>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {activeAssets.includes("USDC") && (
+                      <>
                         <button
-                          key={preset}
                           type="button"
-                          onClick={() => setAmountXlm(preset)}
-                          className="rounded bg-surface-low px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
+                          onClick={() => {
+                            setEscrowAsset("USDC");
+                            setPricingMode("VND_QUOTED");
+                          }}
+                          className={`rounded-xl border p-3.5 text-left transition-all ${
+                            pricingMode === "VND_QUOTED"
+                              ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
+                              : "border-border bg-surface-low/50 hover:bg-surface-lowest"
+                          }`}
                         >
-                          {preset} XLM
+                          <div className="text-xs font-bold text-vpay-ink">
+                            Niêm yết theo VND (Khóa USDC khi ký)
+                          </div>
+                          <div className="mt-1 text-[11px] text-vpay-muted">
+                            Nhập giá VND. Hệ thống chốt tỷ giá Circle USDC có thời hạn khi người mua thanh toán.
+                          </div>
                         </button>
-                      ))}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEscrowAsset("USDC");
+                            setPricingMode("USDC_FIXED");
+                          }}
+                          className={`rounded-xl border p-3.5 text-left transition-all ${
+                            pricingMode === "USDC_FIXED"
+                              ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
+                              : "border-border bg-surface-low/50 hover:bg-surface-lowest"
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-vpay-ink">
+                            Cố định bằng Circle USDC
+                          </div>
+                          <div className="mt-1 text-[11px] text-vpay-muted">
+                            Nhập chính xác số USDC (7 số lẻ). Hiển thị thêm giá VND tham khảo.
+                          </div>
+                        </button>
+                      </>
+                    )}
+                    {activeAssets.includes("XLM") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEscrowAsset("XLM");
+                          setPricingMode("XLM_FIXED");
+                        }}
+                        className={`rounded-xl border p-3.5 text-left transition-all ${
+                          pricingMode === "XLM_FIXED"
+                            ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
+                            : "border-border bg-surface-low/50 hover:bg-surface-lowest"
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-vpay-ink">
+                          Cố định bằng XLM (Legacy)
+                        </div>
+                        <div className="mt-1 text-[11px] text-vpay-muted">
+                          Ký quỹ trực tiếp bằng native XLM trên hợp đồng cũ.
+                        </div>
+                      </button>
+                    )}
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {pricingMode === "VND_QUOTED" ? (
+                    <div className="space-y-2">
+                      <Label htmlFor="deal-amount-vnd">
+                        Giá bán niêm yết (VND){" "}
+                        <span className="text-vpay-danger">*</span>
+                      </Label>
+                      <Input
+                        id="deal-amount-vnd"
+                        inputMode="numeric"
+                        value={amountVndInput}
+                        onChange={(e) => setAmountVndInput(e.target.value)}
+                        placeholder="2500000"
+                        className="font-mono-tabular text-base font-bold"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: "500k ₫", val: "500000" },
+                          { label: "1 triệu ₫", val: "1000000" },
+                          { label: "2,5 triệu ₫", val: "2500000" },
+                          { label: "10 triệu ₫", val: "10000000" },
+                        ].map((preset) => (
+                          <button
+                            key={preset.val}
+                            type="button"
+                            onClick={() => setAmountVndInput(preset.val)}
+                            className="rounded bg-surface-low px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-vpay-muted">
+                        Quy đổi sang Circle USDC làm tròn lên ở chữ số thập phân thứ 7 theo tỷ giá khóa
+                        {policy?.fx
+                          ? ` (hiệu lực ${policy.fx.quoteTtlSeconds}s, spread ${(policy.fx.spreadBps / 100).toFixed(2)}%).`
+                          : "."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <Label htmlFor="deal-amount">
+                        Tổng giá trị ký quỹ ({escrowAsset}){" "}
+                        <span className="text-vpay-danger">*</span>
+                      </Label>
+                      <Input
+                        id="deal-amount"
+                        value={amountAssetInput}
+                        onChange={(e) => setAmountAssetInput(e.target.value)}
+                        placeholder="100"
+                        className="font-mono-tabular text-base font-bold"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {["10", "25", "50", "100", "250"].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setAmountAssetInput(preset)}
+                            className="rounded bg-surface-low px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
+                          >
+                            {preset} {escrowAsset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="space-y-2">
                     <Label htmlFor="deal-qty">
@@ -484,12 +730,24 @@ export function SellerCreateWizard() {
                         {title} (SL: {quantity})
                       </div>
                     </div>
-                    {parsedStroops && (
-                      <XlmAmount
-                        amount={parsedStroops}
-                        size="lg"
-                        className="items-end"
-                      />
+                    {pricingMode === "VND_QUOTED" && parsedVnd ? (
+                      <div className="text-right">
+                        <div className="font-mono-tabular text-lg font-bold text-vpay-ink">
+                          {formatVndInteger(parsedVnd)}
+                        </div>
+                        <div className="text-xs font-medium text-vpay-emerald-deep">
+                          Ký quỹ bằng Circle USDC (khóa tỷ giá khi mua)
+                        </div>
+                      </div>
+                    ) : (
+                      parsedMinor && (
+                        <EscrowAmount
+                          amount={parsedMinor}
+                          asset={escrowAsset}
+                          size="lg"
+                          className="items-end"
+                        />
+                      )
                     )}
                   </div>
                   <div className="grid gap-2 text-xs sm:grid-cols-2">
@@ -502,7 +760,7 @@ export function SellerCreateWizard() {
                     <div>
                       <span className="text-vpay-muted">Phí nền tảng: </span>
                       <span className="font-semibold text-vpay-emerald">
-                        0 XLM
+                        0 {escrowAsset} (phí gas mạng bằng XLM)
                       </span>
                     </div>
                     <div>
@@ -535,7 +793,7 @@ export function SellerCreateWizard() {
                   <AlertTitle>Cơ chế khóa điều khoản bất biến</AlertTitle>
                   <AlertDescription className="text-xs">
                     Sau khi tạo, hệ thống sinh mã mời duy nhất (`/join/...`) để
-                    bạn gửi người mua xem điều khoản và nạp XLM vào hợp đồng
+                    bạn gửi người mua xem điều khoản và nạp {escrowAsset} vào hợp đồng
                     Soroban. Yêu cầu này sử dụng khóa idempotent để chống tạo
                     trùng.
                   </AlertDescription>
@@ -582,15 +840,31 @@ export function SellerCreateWizard() {
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-sm">
               <Lock className="h-4 w-4 text-vpay-emerald" />
-              Tóm tắt hợp đồng XLM
+              Tóm tắt hợp đồng {escrowAsset}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-4 text-xs">
             <div className="flex items-baseline justify-between">
               <span className="text-vpay-muted">Giá trị ký quỹ</span>
-              {parsedStroops ? (
-                <XlmAmount
-                  amount={parsedStroops}
+              {pricingMode === "VND_QUOTED" ? (
+                parsedVnd ? (
+                  <div className="text-right">
+                    <div className="font-mono-tabular text-lg font-bold text-vpay-ink">
+                      {formatVndInteger(parsedVnd)}
+                    </div>
+                    <div className="text-[11px] font-medium text-vpay-emerald-deep">
+                      Quy đổi USDC khi checkout
+                    </div>
+                  </div>
+                ) : (
+                  <span className="font-mono-tabular font-semibold text-vpay-danger">
+                    Chưa hợp lệ
+                  </span>
+                )
+              ) : parsedMinor ? (
+                <EscrowAmount
+                  amount={parsedMinor}
+                  asset={escrowAsset}
                   size="lg"
                   className="items-end"
                 />
@@ -603,9 +877,21 @@ export function SellerCreateWizard() {
 
             <div className="space-y-2 rounded-lg bg-surface-low p-3">
               <div className="flex justify-between">
+                <span className="text-vpay-muted">Tài sản ký quỹ</span>
+                <span className="font-mono-tabular font-semibold text-vpay-ink">
+                  {escrowAsset === "USDC" ? "Circle USDC (SAC)" : "XLM (Legacy)"}
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-vpay-muted">Phí nền tảng VPay</span>
                 <span className="font-mono-tabular font-semibold text-vpay-emerald">
-                  0 XLM
+                  0 {escrowAsset}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-vpay-muted">Phí mạng Stellar</span>
+                <span className="font-semibold text-vpay-ink">
+                  Trả riêng bằng XLM
                 </span>
               </div>
               <div className="flex justify-between">

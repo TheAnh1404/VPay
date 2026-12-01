@@ -27,10 +27,14 @@ import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { getLiveLabel } from "@/components/features/transactions/transaction-helpers";
 import {
+  getDealAsset,
+  getDealPrincipalMinor,
+  getLiveLabel,
+} from "@/components/features/transactions/transaction-helpers";
+import {
+  formatAssetFromBaseUnits,
   formatUnixTimestampVi,
-  formatXlmFromStroops,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
@@ -271,7 +275,11 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
             <div className="rounded-lg border border-border p-3">
               <div className="text-vpay-muted">Giá trị hợp đồng</div>
               <div className="mt-1 font-mono-tabular font-bold text-vpay-ink">
-                {formatXlmFromStroops(order.terms.amount, { showUnit: true })}
+                {formatAssetFromBaseUnits(
+                  getDealPrincipalMinor(order),
+                  getDealAsset(order),
+                  { showUnit: true }
+                )}
               </div>
             </div>
             <div className="rounded-lg border border-border p-3">
