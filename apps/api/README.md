@@ -4,12 +4,14 @@ Next.js phục vụ API tại `/api/v1`. API và worker chạy với Node.js 24 
 
 ## Xác thực và phân quyền
 
-1. Gọi `POST /auth/challenge` với `{"address":"G…"}`.
-2. Cho Varial ký nguyên văn `message` bằng `signMessage`. Challenge chứa origin, địa chỉ, mạng, nonce ngẫu nhiên và hạn 5 phút.
-3. Gọi `POST /auth/verify` với `id, signature`. API xác thực chữ ký Ed25519 SEP-53, tiêu thụ nonce rồi đặt cookie HttpOnly SameSite=Strict. HTTPS bật cờ Secure. Chỉ hash phiên được lưu.
-4. `GET /me` trả hồ sơ hiện tại. `POST /me` nhận `name`. `POST /auth/logout` hoặc `/auth/logout-all` đóng phiên. Thao tác nhạy cảm đòi chữ ký đăng nhập mới trong 10 phút.
+Tạo tài khoản thử nghiệm qua `POST /auth/register` với `name`, `email`, `password` hoặc đăng nhập qua `POST /auth/login` với `email`, `password`. API lưu mật khẩu dưới dạng hash scrypt với salt riêng và giới hạn số lần thử theo email. Hai endpoint cấp cookie phiên và `GET /me` trả `address: null` đến khi liên kết ví. Email được trả về trong chính phiên đăng nhập email của chủ tài khoản. Bản thử nghiệm chưa gửi email xác minh hoặc đặt lại mật khẩu.
 
-Một ví cá nhân tạo một định danh. Profile khôi phục được khi người dùng khôi phục cùng khóa trong Varial. Tài khoản multisig, thay ví nhận escrow đang hoạt động và hỗ trợ khôi phục bằng định danh bên thứ ba cần chính sách riêng. Buyer/Seller được suy ra từ record giao dịch. Admin dùng địa chỉ khai báo trong constructor. Resolver phải vừa có quyền nghiệp vụ vừa được Admin phân công trên chain.
+1. Gọi `POST /auth/wallet/challenge` với `{"address":"G…"}` để liên kết ví khi đang đăng nhập bằng email. Dùng `POST /auth/challenge` để đăng nhập trực tiếp bằng ví.
+2. Cho Varial ký nguyên văn `message` bằng `signMessage`. Challenge chứa origin, địa chỉ, mạng, nonce ngẫu nhiên và hạn 5 phút.
+3. Gọi `POST /auth/wallet/verify` để liên kết ví hoặc `POST /auth/verify` để đăng nhập bằng ví với `id`, `signature`. API xác thực chữ ký SEP-53, tiêu thụ nonce và đặt cookie HttpOnly SameSite=Strict. HTTPS bật cờ Secure. Khi liên kết lần đầu, API thay phiên hiện tại và thu hồi các phiên email trước đó của tài khoản.
+4. `GET /me` trả hồ sơ hiện tại. `POST /me` cập nhật `name`. `POST /auth/logout` đóng phiên hiện tại. `POST /auth/logout-all` đóng các phiên dùng cùng phương thức đăng nhập và yêu cầu xác thực trong vòng 10 phút.
+
+Mỗi ví chỉ liên kết với một tài khoản email và vai trò Buyer/Seller được xác định theo từng giao dịch. Các API quản trị và phân xử yêu cầu phiên đăng nhập trực tiếp bằng ví. Admin dùng địa chỉ đã cấu hình. Resolver phải có quyền nghiệp vụ và được Admin phân công trên chain.
 
 Các POST nghiệp vụ nhận JSON. Lỗi trả `{ "error": "…" }`; 401 yêu cầu đăng nhập, 403 sai quyền, 409 xung đột trạng thái, 503 dịch vụ phụ thuộc chưa sẵn sàng. API không ghi private key hoặc signed envelope vào response theo dõi.
 
