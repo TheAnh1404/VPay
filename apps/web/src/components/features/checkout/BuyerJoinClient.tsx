@@ -50,7 +50,7 @@ interface BuyerJoinClientProps {
 export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
   const router = useRouter();
   const session = useSession();
-  const sessionAddress = session.user?.address ?? null;
+  const signedIn = Boolean(session.user);
   const sessionKnown = session.user !== undefined;
   const [invite, setInvite] = useState<LiveInviteTerms | null>(null);
   const [loading, setLoading] = useState(true);
@@ -65,7 +65,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = sessionAddress
+      const data = signedIn
         ? await escrowService.getInviteTerms(token)
         : await escrowService.getInvitePreview(token);
       setInvite(data);
@@ -79,7 +79,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [sessionKnown, sessionAddress, token]);
+  }, [sessionKnown, signedIn, token]);
 
   useEffect(() => {
     void loadInvite();
@@ -95,9 +95,13 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
     setActionError(null);
     setSubmitting(true);
     try {
+      const walletAddress = session.user?.email
+        ? await session.connect(invite.buyerWallet ?? undefined)
+        : session.user?.address ?? undefined;
       const deal = await escrowService.acceptInvite(token, {
         version: invite.version,
         hash: invite.hash,
+        walletAddress,
       });
       router.push(VPAY_ROUTES.CHECKOUT(deal.id));
     } catch (err) {
@@ -290,7 +294,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                   <WalletCards className="h-4 w-4" />
                   <AlertTitle>Đang xem bản tóm tắt công khai</AlertTitle>
                   <AlertDescription className="text-xs">
-                    Đăng nhập và liên kết ví Varial để xem đầy đủ thông tin hàng hóa và giữ chỗ.
+                    Đăng nhập để xem đầy đủ thông tin hàng hóa và điều khoản.
                   </AlertDescription>
                 </Alert>
               )}
@@ -428,11 +432,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                   <Alert variant="info">
                     <CheckCircle2 className="h-4 w-4" />
                     <AlertDescription className="text-xs">
-                      Đây là lời mời do chính ví{" "}
-                      <strong className="font-mono-tabular">
-                        {truncateMiddle(session.user.address, 5, 4)}
-                      </strong>{" "}
-                      tạo với vai trò Người bán.
+                      Bạn là người bán của giao dịch này.
                     </AlertDescription>
                   </Alert>
                   <Button variant="default" className="w-full" asChild>
@@ -476,7 +476,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                       </>
                     ) : (
                       <>
-                        Chấp nhận &amp; Tiếp tục ký nạp {assetCode}
+                        {session.user.email ? "Chấp nhận và chọn ví" : `Chấp nhận và tiếp tục ký nạp ${assetCode}`}
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}

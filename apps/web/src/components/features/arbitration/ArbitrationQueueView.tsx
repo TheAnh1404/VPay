@@ -39,10 +39,10 @@ import {
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
-import { useAccount } from "@/components/live/session";
+import { useWalletAccount } from "@/components/live/session";
 
 export function ArbitrationQueueView() {
-  const { user } = useAccount();
+  const { user } = useWalletAccount();
   const { rows, loading, error, refresh } = useArbitrationCases(user.address);
   const [search, setSearch] = useState("");
   const [phaseFilter, setPhaseFilter] = useState<"ALL" | "Disputed" | "ReturnDisputed">(

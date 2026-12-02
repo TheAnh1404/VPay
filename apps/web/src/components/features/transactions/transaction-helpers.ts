@@ -231,7 +231,7 @@ export function classifyWeb3Error(
       case "WALLET_ACCOUNT_MISMATCH":
         return {
           code: err.errorCode,
-          title: "Ví Varial không khớp phiên đăng nhập",
+          title: "Hãy chọn đúng ví của giao dịch",
           message: err.message,
           recovery: "reconnect_wallet",
         };

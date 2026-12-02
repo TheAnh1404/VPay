@@ -34,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useOptionalAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -144,7 +145,7 @@ export function UnifiedTransactionsView({
   const visibleDeals = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return deals.filter((deal) => {
-      if (onlyActionNeeded && !needsUserAction(deal, user?.address).urgent) {
+      if (onlyActionNeeded && !needsUserAction(deal, walletForDeal(user, deal)).urgent) {
         return false;
       }
       if (q) {
@@ -160,11 +161,11 @@ export function UnifiedTransactionsView({
       }
       return true;
     });
-  }, [deals, onlyActionNeeded, searchQuery, user?.address]);
+  }, [deals, onlyActionNeeded, searchQuery, user]);
 
   const urgentCount = useMemo(
-    () => deals.filter((d) => needsUserAction(d, user?.address).urgent).length,
-    [deals, user?.address]
+    () => deals.filter((d) => needsUserAction(d, walletForDeal(user, d)).urgent).length,
+    [deals, user]
   );
 
   return (
@@ -358,8 +359,8 @@ export function UnifiedTransactionsView({
                 </TableHeader>
                 <TableBody>
                   {visibleDeals.map((deal) => {
-                    const roleType = getDealRoleForAddress(deal, user?.address);
-                    const cta = needsUserAction(deal, user?.address);
+                    const roleType = getDealRoleForAddress(deal, walletForDeal(user, deal));
+                    const cta = needsUserAction(deal, walletForDeal(user, deal));
                     const deadline = getDealActiveDeadline(deal);
 
                     return (

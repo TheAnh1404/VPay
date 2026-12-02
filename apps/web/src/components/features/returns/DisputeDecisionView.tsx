@@ -40,6 +40,7 @@ import {
 import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 
 interface DisputeDecisionViewProps {
   disputeId: string;
@@ -75,8 +76,9 @@ export function DisputeDecisionView({ disputeId }: DisputeDecisionViewProps) {
     );
   }
 
-  const isBuyer = order.buyer === user.address;
-  const isSeller = order.seller === user.address;
+  const wallet = walletForDeal(user, order);
+  const isBuyer = order.buyer === wallet;
+  const isSeller = order.seller === wallet;
 
   return (
     <div className="space-y-6">

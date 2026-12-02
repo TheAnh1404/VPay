@@ -42,7 +42,7 @@ export function TermsForm({
   after?: () => void;
 }) {
   const t = useTask();
-  const { user } = useAccount();
+  const { user, connect } = useAccount();
   const router = useRouter();
   const key = useRef<{ body: string; id: string } | null>(null);
   const v = order?.terms;
@@ -96,15 +96,18 @@ export function TermsForm({
       after?.();
       return "Đã tạo phiên bản điều khoản mới.";
     }
-    const text = JSON.stringify(body);
+    const walletAddress = user.email ? await connect() : user.address;
+    if (!walletAddress) throw new Error("Hãy chọn ví nhận tiền trong Varial.");
+    const text = JSON.stringify({ ...body, walletAddress });
     if (key.current?.body !== text) {
       key.current = { body: text, id: crypto.randomUUID() };
     }
     const r = await api<{ id: string; invitation: string }>("transactions", {
       ...body,
+      walletAddress,
       requestId: key.current.id,
     });
-    saveInviteToken(user.address, r.id, r.invitation);
+    saveInviteToken(walletAddress, r.id, r.invitation);
     router.push(
       `${VPAY_ROUTES.APP_TX_INVITE(r.id)}?token=${encodeURIComponent(r.invitation)}`
     );

@@ -37,6 +37,7 @@ import { formatUnixTimestampVi, getUnixCountdownParts } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 
 interface ReturnInspectViewProps {
   disputeId: string;
@@ -74,7 +75,8 @@ export function ReturnInspectView({ disputeId }: ReturnInspectViewProps) {
     );
   }
 
-  const isSeller = order.seller === user.address;
+  const wallet = walletForDeal(user, order);
+  const isSeller = order.seller === wallet;
   const returnShipment = order.shipments.find((s) => s.leg === "return");
   const decision = extractDecisionSummary(order);
   const countdown = getUnixCountdownParts(order.deadline);
@@ -87,7 +89,8 @@ export function ReturnInspectView({ disputeId }: ReturnInspectViewProps) {
     setActionSuccess(null);
     setBusy(true);
     try {
-      const res = await escrowService.invokeAction(order.id, user.address, {
+      if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
+      const res = await escrowService.invokeAction(order.id, wallet, {
         action: "release",
         confirm: true,
       });
@@ -112,7 +115,8 @@ export function ReturnInspectView({ disputeId }: ReturnInspectViewProps) {
     }
     setBusy(true);
     try {
-      const res = await escrowService.invokeAction(order.id, user.address, {
+      if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
+      const res = await escrowService.invokeAction(order.id, wallet, {
         action: "dispute",
         reason: disputeReason.trim(),
         request: disputeRequest.trim(),

@@ -106,7 +106,7 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
 
         <div className="flex items-center gap-2">
           {!compact &&
-            (user ? (
+            (user?.address ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -142,8 +142,8 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
             </Button>
           ) : (
             <Button variant="accent" size="sm" asChild>
-              <Link href={identity ? VPAY_ROUTES.APP_DASHBOARD : loginHref}>
-                {identity ? "Liên kết ví" : "Đăng nhập"}
+              <Link href={loginHref}>
+                Đăng nhập
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </Button>

@@ -39,6 +39,7 @@ import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import {
   checkDisputeEligibility,
   getErrorMessage,
@@ -125,7 +126,8 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
     );
   }
 
-  const eligibility = checkDisputeEligibility(order, user.address);
+  const wallet = walletForDeal(user, order);
+  const eligibility = checkDisputeEligibility(order, wallet ?? "");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,7 +149,8 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
 
     setSubmitting(true);
     try {
-      await escrowService.invokeAction(txId, user.address, {
+      if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
+      await escrowService.invokeAction(txId, wallet, {
         action: "dispute",
         reason: combinedReason.slice(0, 500),
         request: trimmedRequest.slice(0, 500),

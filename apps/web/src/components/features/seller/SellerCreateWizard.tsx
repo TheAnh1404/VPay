@@ -65,6 +65,9 @@ export function SellerCreateWizard() {
 
   const [policy, setPolicy] = useState<LivePolicy | null>(null);
   const [wallet, setWallet] = useState<LiveWalletOverview | null>(null);
+  const [chosenWallet, setChosenWallet] = useState<string>();
+  const [choosingWallet, setChoosingWallet] = useState(false);
+  const payoutWallet = user?.email ? chosenWallet : user?.address ?? undefined;
   const [policyLoading, setPolicyLoading] = useState(true);
   const [policyError, setPolicyError] = useState("");
   const [enablingTrustline, setEnablingTrustline] = useState(false);
@@ -101,7 +104,7 @@ export function SellerCreateWizard() {
     try {
       const [p, w] = await Promise.all([
         escrowService.getPolicy(),
-        escrowService.getWallet().catch(() => null),
+        user?.address ? escrowService.getWallet(user.address).catch(() => null) : null,
       ]);
       setPolicy(p);
       setWallet(w);
@@ -161,17 +164,33 @@ export function SellerCreateWizard() {
     wallet !== null &&
     (!wallet.usdcTrustlineExists || wallet.usdcTrustlineAuthorized === false);
 
+  const handleChooseWallet = async () => {
+    if (!session) return;
+    setErrorMsg("");
+    setTrustlineNotice("");
+    setChoosingWallet(true);
+    try {
+      const address = await session.connect();
+      setChosenWallet(address);
+      setWallet(await escrowService.getWallet(address).catch(() => null));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Không thể kết nối Varial.");
+    } finally {
+      setChoosingWallet(false);
+    }
+  };
+
   const handleEnableTrustline = async () => {
-    if (!user?.address) return;
+    if (!payoutWallet) return;
     setErrorMsg("");
     setTrustlineNotice("");
     setEnablingTrustline(true);
     try {
       await escrowService.enableUsdcTrustline(
-        user.address,
+        payoutWallet,
         policy?.usdcIssuer
       );
-      const updatedWallet = await escrowService.getWallet().catch(() => null);
+      const updatedWallet = await escrowService.getWallet(payoutWallet).catch(() => null);
       if (updatedWallet) setWallet(updatedWallet);
       setTrustlineNotice(
         "Đã kích hoạt trustline USDC Circle cho ví người bán thành công."
@@ -228,6 +247,7 @@ export function SellerCreateWizard() {
 
   const handleCreateDeal = async () => {
     setErrorMsg("");
+    if (!payoutWallet) return;
     if (pricingMode === "VND_QUOTED" && !parsedVnd) {
       setErrorMsg("Số tiền VND không hợp lệ.");
       return;
@@ -244,6 +264,7 @@ export function SellerCreateWizard() {
     setSubmitting(true);
     try {
       const payload = {
+        walletAddress: payoutWallet,
         title: title.trim(),
         description: description.trim(),
         quantity,
@@ -271,8 +292,8 @@ export function SellerCreateWizard() {
         requestId: idempotencyRef.current.id,
       });
 
-      if (user?.address && result.invitation) {
-        saveInviteToken(user.address, result.id, result.invitation);
+      if (result.invitation) {
+        saveInviteToken(payoutWallet, result.id, result.invitation);
       }
 
       const inviteUrl = `${VPAY_ROUTES.APP_TX_INVITE(result.id)}?token=${encodeURIComponent(result.invitation)}`;
@@ -788,6 +809,17 @@ export function SellerCreateWizard() {
                   </div>
                 </div>
 
+                {user?.email && (
+                  <div className="space-y-2 rounded-lg border border-border p-4">
+                    <p className="text-sm font-semibold">Ví nhận tiền của giao dịch</p>
+                    {chosenWallet && <p className="break-all font-mono text-xs">{chosenWallet}</p>}
+                    <p className="text-xs text-vpay-muted">Chọn tài khoản trong Varial. Bạn có thể chọn ví khác cho giao dịch sau.</p>
+                    <Button type="button" variant="outline" disabled={choosingWallet || submitting || enablingTrustline} onClick={() => void handleChooseWallet()}>
+                      <WalletCards className="h-4 w-4" />
+                      {choosingWallet ? "Đang kết nối Varial…" : chosenWallet ? "Đổi ví nhận tiền" : "Chọn ví nhận tiền"}
+                    </Button>
+                  </div>
+                )}
                 <Alert variant="info">
                   <ShieldCheck className="h-4 w-4" />
                   <AlertTitle>Cơ chế khóa điều khoản bất biến</AlertTitle>
@@ -823,7 +855,7 @@ export function SellerCreateWizard() {
               <Button
                 type="button"
                 variant="accent"
-                disabled={submitting}
+                disabled={submitting || choosingWallet || !payoutWallet}
                 onClick={() => void handleCreateDeal()}
               >
                 <CheckCircle2 className="h-4 w-4" />

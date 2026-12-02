@@ -57,6 +57,8 @@ import type { LiveReceipt, LiveWalletOverview } from "@/types/vpay";
 export function FinanceOverviewView() {
   const session = useOptionalAccount();
   const user = session?.user;
+  const [selectedWallet, setSelectedWallet] = useState<string>();
+  const address = selectedWallet ?? user?.address ?? undefined;
   const [wallet, setWallet] = useState<LiveWalletOverview | null>(null);
   const [history, setHistory] = useState<LiveReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,7 +77,7 @@ export function FinanceOverviewView() {
     setError("");
     try {
       const [w, h] = await Promise.all([
-        escrowService.getWallet(),
+        address ? escrowService.getWallet(address) : null,
         escrowService.getWalletHistory(),
       ]);
       setWallet(w);
@@ -90,7 +92,7 @@ export function FinanceOverviewView() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [address]);
 
   useEffect(() => {
     void loadFinance(false);
@@ -112,12 +114,12 @@ export function FinanceOverviewView() {
   }, [history, actionFilter, statusFilter, searchQuery]);
 
   const handleEnableTrustline = async () => {
-    if (!user?.address || !wallet) return;
+    if (!address || !wallet) return;
     setEnablingTrustline(true);
     setTrustlineMessage("");
     setError("");
     try {
-      await escrowService.enableUsdcTrustline(user.address, wallet.usdcIssuer);
+      await escrowService.enableUsdcTrustline(address, wallet.usdcIssuer);
       setTrustlineMessage("Đã kích hoạt trustline USDC Circle thành công.");
       await loadFinance(true);
     } catch (err) {
@@ -142,6 +144,8 @@ export function FinanceOverviewView() {
         title="Không thể truy vấn ví Stellar Testnet"
         description={error}
         onAction={() => void loadFinance(false)}
+        secondaryActionLabel={selectedWallet ? "Chọn ví khác" : undefined}
+        onSecondaryAction={selectedWallet ? () => setSelectedWallet(undefined) : undefined}
       />
     );
   }
@@ -154,11 +158,22 @@ export function FinanceOverviewView() {
           Non-Custodial Soroban Escrow • Stellar Testnet
         </AlertTitle>
         <AlertDescription className="text-xs text-vpay-muted">
-          Số dư ví được đọc trực tiếp từ Horizon Testnet. Các khoản đang ký quỹ
-          được khóa trong hợp đồng thông minh Soroban cho tới khi giải ngân,
-          hoàn tiền hoặc có phán quyết Trọng tài.
+          Số dư hiển thị theo ví bạn chọn. Lịch sử và các khoản ký quỹ được tổng hợp theo tài khoản VPay.
         </AlertDescription>
       </Alert>
+
+      {Boolean(user?.wallets?.length) && (
+        <Select value={selectedWallet} onValueChange={setSelectedWallet}>
+          <SelectTrigger aria-label="Ví để xem số dư" className="w-full max-w-md">
+            <SelectValue placeholder="Chọn ví để xem số dư" />
+          </SelectTrigger>
+          <SelectContent>
+            {user?.wallets?.map((walletAddress) => (
+              <SelectItem key={walletAddress} value={walletAddress}>{truncateMiddle(walletAddress, 10, 8)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
 
       {/* 4 Wallet & Escrow Metric Cards (USDC & XLM strictly separated) */}
       {wallet && (
@@ -194,7 +209,7 @@ export function FinanceOverviewView() {
                 </Badge>
                 {(!wallet.usdcTrustlineExists ||
                   wallet.usdcTrustlineAuthorized === false) &&
-                  user?.address && (
+                  address && (
                     <div>
                       <Button
                         type="button"

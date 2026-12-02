@@ -30,6 +30,7 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { useSession } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import {
   classifyWeb3Error,
   getDealAsset,
@@ -59,8 +60,9 @@ const POLL_BACKOFF_MS = [2000, 3000, 5000, 8000, 10000, 10000, 7000];
 export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const router = useRouter();
   const session = useSession();
-  const sessionAddress = session.user?.address ?? null;
+  const signedIn = Boolean(session.user);
   const [deal, setDeal] = useState<LiveOrder | null>(null);
+  const wallet = walletForDeal(session.user, deal);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -101,7 +103,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   }, []);
 
   const loadDeal = useCallback(async () => {
-    if (!sessionAddress) return;
+    if (!signedIn) return;
     setLoading(true);
     setLoadError(null);
     setStatusCode(null);
@@ -122,15 +124,15 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [sessionAddress, txId, loadPreflight]);
+  }, [signedIn, txId, loadPreflight]);
 
   useEffect(() => {
-    if (sessionAddress) {
+    if (signedIn) {
       void loadDeal();
     } else if (session.user === null) {
       setLoading(false);
     }
-  }, [sessionAddress, session.user, loadDeal]);
+  }, [signedIn, session.user, loadDeal]);
 
   const activeQuote: QuoteDTO | null =
     preflight?.quote ?? deal?.activeQuote ?? null;
@@ -193,8 +195,8 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   useEffect(() => {
     if (
       !deal ||
-      !session.user ||
-      deal.buyer !== session.user.address ||
+      !wallet ||
+      deal.buyer !== wallet ||
       deal.phase !== "Reserved" ||
       !isVndQuoted ||
       hasPendingFund ||
@@ -209,7 +211,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     void handleRefreshQuote(true);
   }, [
     deal,
-    session.user,
+    wallet,
     isVndQuoted,
     hasPendingFund,
     activeQuote,
@@ -294,12 +296,12 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   }, [pendingDealId, hasPendingFund, router, loadPreflight]);
 
   const handleEnableTrustline = async () => {
-    if (!session.user || !deal) return;
+    if (!deal || !wallet || deal.buyer !== wallet) return;
     setErrorGuidance(null);
     setEnablingTrustline(true);
     try {
       await escrowService.enableUsdcTrustline(
-        session.user.address,
+        wallet,
         preflight?.escrowIssuer || deal.escrowIssuer || undefined
       );
       await new Promise((r) => setTimeout(r, 1500));
@@ -314,11 +316,11 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   };
 
   const handleFund = async () => {
-    if (!deal || !session.user || hasPendingFund) return;
+    if (!deal || !wallet || deal.buyer !== wallet || hasPendingFund) return;
     setErrorGuidance(null);
     setSigning(true);
     try {
-      const res = await escrowService.invokeAction(deal.id, session.user.address, {
+      const res = await escrowService.invokeAction(deal.id, wallet, {
         action: "fund",
         version: deal.version,
         hash: deal.hash,
@@ -381,7 +383,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         <StateDisplay
           variant="403"
           title="Chưa có quyền mở phiên thanh toán này"
-          description={`Ví ${truncateMiddle(session.user.address, 6, 4)} chưa phải Người mua giữ chỗ đơn #${truncateMiddle(txId, 8, 5)} (hoặc giữ chỗ đã hết hạn). Hãy mở lại liên kết mời (/join/...) từ người bán để chấp nhận điều khoản, hoặc kết nối đúng ví Varial đã giữ chỗ.`}
+          description="Hãy mở lại liên kết mời từ người bán để chấp nhận điều khoản hoặc kiểm tra tài khoản VPay đã giữ chỗ."
           actionLabel="Nhập mã mời / Tham gia đơn"
           actionHref={VPAY_ROUTES.JOIN_ROOT}
           secondaryActionLabel="Về danh sách giao dịch"
@@ -417,7 +419,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const assetCode = getDealAsset(deal);
   const principalMinor = getDealPrincipalMinor(deal);
   const vndInfo = getDealVndInfo(deal);
-  const isBuyer = deal.buyer === session.user.address;
+  const isBuyer = deal.buyer === wallet;
   const alreadyFunded =
     deal.phase !== "AwaitingBuyer" &&
     deal.phase !== "Reserved" &&
@@ -897,7 +899,10 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                             type="button"
                             size="sm"
                             variant="outline"
-                            onClick={() => void session.connect()}
+                            onClick={() => void session.connect(wallet).then(
+                              () => setErrorGuidance(null),
+                              (err) => setErrorGuidance(classifyWeb3Error(err, "Không thể kết nối đúng ví của giao dịch."))
+                            )}
                           >
                             Kết nối lại ví Varial
                           </Button>
@@ -989,7 +994,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                   <p className="mt-0.5 text-vpay-muted">
                     Ví của bạn:{" "}
                     <code className="font-mono-tabular">
-                      {truncateMiddle(session.user.address, 6, 4)}
+                      {wallet ? truncateMiddle(wallet, 6, 4) : "—"}
                     </code>
                   </p>
                 </div>

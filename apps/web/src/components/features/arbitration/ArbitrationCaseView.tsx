@@ -67,7 +67,7 @@ import {
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
-import { useAccount } from "@/components/live/session";
+import { useWalletAccount } from "@/components/live/session";
 import { label as phaseLabel } from "@/components/live/model";
 import type { NoteKind } from "@/types/vpay";
 
@@ -86,7 +86,7 @@ const RESOLVER_NOTE_KINDS: Array<{ value: ResolverNoteKind; label: string }> = [
 ];
 
 export function ArbitrationCaseView({ caseId }: ArbitrationCaseViewProps) {
-  const session = useAccount();
+  const session = useWalletAccount();
   const { user } = session;
   const {
     order,

@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useOptionalAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
@@ -61,6 +62,7 @@ export function InspectionClient({ txId }: InspectionClientProps) {
   const user = session?.user;
 
   const [order, setOrder] = useState<LiveOrder | null>(null);
+  const wallet = walletForDeal(user, order);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
@@ -101,12 +103,12 @@ export function InspectionClient({ txId }: InspectionClientProps) {
   }, []);
 
   const handleRelease = async () => {
-    if (!order || !user?.address) return;
+    if (!order || !wallet) return;
     setReleasing(true);
     setActionError("");
     setNotice("");
     try {
-      const res = await escrowService.invokeAction(order.id, user.address, {
+      const res = await escrowService.invokeAction(order.id, wallet, {
         action: "release",
         confirm: true,
       });
@@ -174,14 +176,14 @@ export function InspectionClient({ txId }: InspectionClientProps) {
     );
   }
 
-  const role = getDealRoleForAddress(order, user?.address);
+  const role = getDealRoleForAddress(order, wallet);
   const isBuyer = role === "BUYER";
   const isSeller = role === "SELLER";
   const canRelease =
     (isBuyer && order.phase === "Inspecting") ||
     (isSeller && order.phase === "ReturnInspect");
-  const canDispute = canUserOpenDispute(order, user?.address, nowUnix);
-  const canUpload = canUserUploadEvidence(order, user?.address);
+  const canDispute = canUserOpenDispute(order, wallet, nowUnix);
+  const canUpload = canUserUploadEvidence(order, wallet);
   const countdown = order.deadline
     ? getUnixCountdownParts(order.deadline)
     : null;

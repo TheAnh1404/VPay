@@ -10,7 +10,6 @@ import {
   ArrowLeftRight,
   Scale,
   AlertTriangle,
-  Wallet,
   Menu,
   X,
   CheckCircle2,
@@ -23,10 +22,8 @@ import {
   LogOut,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { VPAY_ROUTES } from "@/lib/routes";
-import { truncateMiddle } from "@/lib/formatters";
 import {
   hasPortalAccess,
   SessionProvider,
@@ -149,8 +146,8 @@ export function AppShell({
 
   const [role, setRole] = useState<UserRole>(defaultRole);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [connecting, setConnecting] = useState(false);
-  const [walletError, setWalletError] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
+  const [sessionError, setSessionError] = useState("");
 
   const isNavActive = (item: {
     href: string;
@@ -175,21 +172,17 @@ export function AppShell({
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   };
 
-  const handleToggleWallet = async () => {
-    setWalletError("");
-    setConnecting(true);
+  const handleSignOut = async () => {
+    setSessionError("");
+    setSigningOut(true);
     try {
-      if (user) {
-        await session.disconnect();
-      } else {
-        await session.connect();
-      }
+      await session.disconnect();
     } catch (err) {
-      setWalletError(
-        err instanceof Error ? err.message : "Không kết nối được ví Varial"
+      setSessionError(
+        err instanceof Error ? err.message : "Không thể đăng xuất"
       );
     } finally {
-      setConnecting(false);
+      setSigningOut(false);
     }
   };
 
@@ -310,46 +303,23 @@ export function AppShell({
               </Link>
             </Button>
 
-            {walletError && (
+            {sessionError && (
               <span role="alert" className="text-xs text-vpay-danger">
-                {walletError}
+                {sessionError}
               </span>
             )}
 
-            <Button
-              type="button"
-              variant={user ? "outline" : "accent"}
-              size="sm"
-              onClick={handleToggleWallet}
-              disabled={connecting}
-              className="font-mono-tabular text-xs"
-            >
-              {user ? (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
-                  <span>{truncateMiddle(user.address, 5, 4)}</span>
-                  <Badge
-                    variant="emerald"
-                    className="hidden px-1.5 py-0 text-[10px] sm:inline-flex"
-                  >
-                    Testnet
-                  </Badge>
-                  <LogOut className="h-3.5 w-3.5 text-vpay-muted" />
-                </>
-              ) : (
-                <>
-                  <Wallet className="h-3.5 w-3.5" />
-                  <span>
-                    {connecting ? "Đang kết nối..." : "Kết nối Varial"}
-                  </span>
-                </>
-              )}
-            </Button>
+            {user && (
+              <Button type="button" variant="ghost" size="sm" onClick={handleSignOut} disabled={signingOut} aria-label="Đăng xuất">
+                <LogOut className="h-4 w-4" />
+                <span className="hidden sm:inline">Đăng xuất</span>
+              </Button>
+            )}
 
             <Link
               href={VPAY_ROUTES.APP_SETTINGS}
               aria-label="Cài đặt tài khoản"
-              title={user ? `${user.name} (${user.address})` : "Tài khoản"}
+              title={user?.name ?? "Tài khoản"}
             >
               <Avatar className="h-9 w-9 transition-opacity hover:opacity-85">
                 <AvatarFallback>{initials}</AvatarFallback>
@@ -511,7 +481,7 @@ export function AppShell({
           </div>
         )}
 
-        <main className="min-w-0 flex-1" key={user?.address ?? "guest"}>
+        <main className="min-w-0 flex-1" key={user?.email ?? user?.address ?? "guest"}>
           {(pageTitle || pageSubtitle) && (
             <div className="mb-6 flex flex-col gap-1">
               {pageTitle && (

@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOptionalAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
@@ -161,9 +162,9 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
   }
 
   const outbound = order.shipments.find((s) => s.leg === "outbound");
-  const isSeller = Boolean(user?.address && order.seller === user.address);
+  const isSeller = order.seller === walletForDeal(user, order);
   const canDeclare = isSeller && order.phase === "Funded" && !outbound;
-  const canUpload = canUserUploadEvidence(order, user?.address);
+  const canUpload = canUserUploadEvidence(order, walletForDeal(user, order));
   const countdown = order.deadline
     ? getUnixCountdownParts(order.deadline)
     : null;

@@ -204,7 +204,7 @@ export function AdminShell({
           <div className="flex items-center gap-2.5">
             <div className="hidden items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2.5 py-1 font-mono-tabular text-xs text-vpay-emerald-soft sm:inline-flex">
               <Activity className="h-3.5 w-3.5" />
-              {user ? truncateMiddle(user.address, 5, 4) : "Stellar Testnet"}
+              {user?.address ? truncateMiddle(user.address, 5, 4) : "Stellar Testnet"}
             </div>
 
             {user && hasPortalAccess(user, "admin") && (

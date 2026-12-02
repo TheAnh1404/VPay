@@ -18,6 +18,7 @@ import {
 import { api, stellarService } from "@/services/stellar.service";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "./session";
+import { walletForDeal } from "@/lib/wallet";
 import { TermsDetails } from "./public";
 import { inviteKey, TermsForm } from "./forms";
 import { ReceiptRows } from "./user";
@@ -249,8 +250,9 @@ export function Detail({ id }: { id: string }) {
   const assetCode = getDealAsset(order);
   const principalMinor = getDealPrincipalMinor(order);
   const vndInfo = getDealVndInfo(order);
-  const buyer = order.buyer === me.address;
-  const seller = order.seller === me.address;
+  const wallet = walletForDeal(me, order);
+  const buyer = order.buyer === wallet;
+  const seller = order.seller === wallet;
   const inCase = ["Disputed", "ReturnDisputed"].includes(phase);
   const editable = seller && ["AwaitingBuyer", "Reserved"].includes(phase);
   const pendingFund =
@@ -267,7 +269,7 @@ export function Detail({ id }: { id: string }) {
     order.history.some(
       (e) =>
         e.kind === "DeclineAssignment" &&
-        e.actor === me.address &&
+        e.actor === wallet &&
         bodyOf(e).revision === order.revision
     );
   const countdown = deadline ? getUnixCountdownParts(deadline) : null;
@@ -303,7 +305,8 @@ export function Detail({ id }: { id: string }) {
 
   const invoke = async (command: Record<string, unknown>) => {
     try {
-      const r = await stellarService.invoke(id, me.address, command);
+      if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
+      const r = await stellarService.invoke(id, wallet, command);
       return label(r.status) + " · " + r.hash;
     } finally {
       remote.refresh();

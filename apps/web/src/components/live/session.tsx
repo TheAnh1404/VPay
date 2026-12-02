@@ -14,12 +14,11 @@ import { WalletCards, ChevronRight } from "lucide-react";
 import { api, ApiFailure, stellarService } from "@/services/stellar.service";
 import { authHref, VPAY_ROUTES } from "@/lib/routes";
 import { StateDisplay } from "@/components/shared/StateDisplay";
-import { Button } from "@/components/ui/button";
 import { Feedback, useTask } from "./ui";
-import type { LiveIdentity, LiveUser } from "@/types/vpay";
+import type { LiveUser } from "@/types/vpay";
 
 function useIdentity(enabled = true) {
-  const [identity, set] = useState<LiveIdentity | null | undefined>(
+  const [identity, set] = useState<LiveUser | null | undefined>(
     enabled ? undefined : null
   );
   const [error, setError] = useState("");
@@ -27,7 +26,7 @@ function useIdentity(enabled = true) {
   const load = useCallback(async () => {
     setError("");
     try {
-      const u = await api<LiveIdentity>("me");
+      const u = await api<LiveUser>("me");
       set(u);
       return u;
     } catch (e) {
@@ -48,20 +47,24 @@ function useIdentity(enabled = true) {
     void load();
   }, [enabled, load]);
 
-  const connect = useCallback(async () => {
-    await stellarService.connectWallet("FREIGHTER", Boolean(identity?.email));
+  const connect = useCallback(async (expectedAddress?: string) => {
+    const wallet = await stellarService.connectWallet("FREIGHTER", Boolean(identity?.email), {
+      expectedAddress,
+      verifiedWallets: identity?.wallets,
+    });
     const u = await load();
-    if (!u?.address) throw new Error("Vui lòng kiểm tra lại phiên đăng nhập.");
-    return u;
-  }, [identity?.email, load]);
+    if (!u || !wallet.address) throw new Error("Vui lòng kiểm tra lại phiên đăng nhập.");
+    return wallet.address;
+  }, [identity?.email, identity?.wallets, load]);
 
   const disconnect = useCallback(async () => {
-    await stellarService.disconnectWallet();
+    if (identity?.email) await api("auth/logout", {});
+    else await stellarService.disconnectWallet();
     set(null);
-  }, []);
+  }, [identity?.email]);
 
   return {
-    user: identity?.address ? identity : identity === undefined ? undefined : null,
+    user: identity,
     identity,
     error,
     load,
@@ -101,6 +104,13 @@ export function useAccount() {
   return { ...c, user: c.user };
 }
 
+export function useWalletAccount() {
+  const session = useAccount();
+  const { user } = session;
+  if (!user.address) throw new Error("Thiếu phiên đăng nhập bằng ví");
+  return { ...session, user: { ...user, address: user.address } };
+}
+
 export function hasPortalAccess(
   user: LiveUser | null | undefined,
   area: "user" | "admin" | "resolver"
@@ -114,13 +124,9 @@ export function hasPortalAccess(
 
 export function WalletGate({
   connect,
-  disconnect,
-  linking = false,
   title = "Đăng nhập bằng ví Stellar",
 }: {
   connect: () => Promise<unknown>;
-  disconnect?: () => Promise<void>;
-  linking?: boolean;
   title?: string;
 }) {
   const t = useTask();
@@ -130,12 +136,10 @@ export function WalletGate({
         <WalletCards size={28} />
       </div>
       <h1 className="text-2xl font-bold tracking-tight text-vpay-ink">
-        {linking ? "Liên kết ví để bắt đầu giao dịch" : title}
+        {title}
       </h1>
       <p className="text-sm leading-relaxed text-vpay-muted">
-        {linking
-          ? "Mở Varial và chọn Stellar Testnet. Ký một lần để liên kết ví với tài khoản VPay và dùng cùng ví khi mua hoặc bán."
-          : "Mở Varial (Freighter), chọn Stellar Testnet và ký thông điệp SEP-53 để xác nhận địa chỉ ví."}
+        Mở Varial (Freighter), chọn Stellar Testnet và ký thông điệp SEP-53 để xác nhận địa chỉ ví.
       </p>
       <button
         type="button"
@@ -147,23 +151,13 @@ export function WalletGate({
           })
         }
       >
-        {t.busy ? "Đang xử lý…" : linking ? "Liên kết ví Varial" : "Kết nối Varial"} <ChevronRight size={16} />
+        {t.busy ? "Đang xử lý…" : "Kết nối Varial"} <ChevronRight size={16} />
       </button>
       <Feedback task={t} />
       <div className="flex flex-wrap items-center gap-4 text-sm font-semibold">
         <Link className="text-vpay-emerald underline underline-offset-4" href={VPAY_ROUTES.RECOVERY}>
           Trợ giúp về ví
         </Link>
-        {linking && (
-          <Link className="text-vpay-emerald underline underline-offset-4" href={VPAY_ROUTES.JOIN_ROOT}>
-            Tôi có mã mời
-          </Link>
-        )}
-        {disconnect && (
-          <Button variant="ghost" disabled={t.busy} onClick={() => t.run(disconnect)}>
-            Đăng xuất
-          </Button>
-        )}
       </div>
     </section>
   );
@@ -176,9 +170,6 @@ export function UserSignInGate({ session }: { session: Session }) {
     const { pathname, search } = window.location;
     router.replace(authHref(VPAY_ROUTES.LOGIN, pathname + search));
   }, [router, session.identity]);
-  if (session.identity) {
-    return <WalletGate connect={session.connect} disconnect={session.disconnect} linking />;
-  }
   return (
     <StateDisplay
       variant="loading"
@@ -248,7 +239,7 @@ export function Portal({
           />
         </div>
       ) : (
-        <div key={s.user.address}>{children}</div>
+        <div key={s.user.email ?? s.user.address}>{children}</div>
       )}
     </Context.Provider>
   );

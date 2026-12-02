@@ -31,6 +31,7 @@ import { formatUnixTimestampVi, getUnixCountdownParts } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 
 interface ReturnSubmitViewProps {
   disputeId: string;
@@ -68,7 +69,8 @@ export function ReturnSubmitView({ disputeId }: ReturnSubmitViewProps) {
     );
   }
 
-  const isBuyer = order.buyer === user.address;
+  const wallet = walletForDeal(user, order);
+  const isBuyer = order.buyer === wallet;
   const returnShipment = order.shipments.find((s) => s.leg === "return");
   const canSubmit =
     isBuyer && order.phase === "ReturnRequired" && !returnShipment;

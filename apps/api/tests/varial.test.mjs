@@ -32,11 +32,12 @@ test("invitation input resolves the code and both generations of same-origin inv
 
 test("Varial requests the Testnet account, verifies a signed challenge, then signs only the prepared transaction", async (t) => {
   const address = "GBXFXNDLV4LSWA4VB7YIL5GBD7BVNR22SGBTDKMO2SBZZHDXSKZYCP7L";
+  let activeAddress = address;
   const networkPassphrase = "Test SDF Network ; September 2015";
   let network = "Public Global Stellar Network ; September 2015";
   const wallet = {
     isConnected: async () => ({ isConnected: true }),
-    requestAccess: async () => ({ address }),
+    requestAccess: async () => ({ address: activeAddress }),
     getNetworkDetails: async () => ({ networkPassphrase: network }),
     signMessage: async (message, options) => {
       assert.equal(message, "server challenge");
@@ -82,6 +83,13 @@ test("Varial requests the Testnet account, verifies a signed challenge, then sig
   assert.equal(requests.length, 0);
   network = networkPassphrase;
   assert.equal((await stellarService.connectWallet()).address, address);
+  activeAddress = "different-wallet";
+  await assert.rejects(stellarService.connectWallet("FREIGHTER", true, { expectedAddress: address }), { errorCode: "WALLET_ACCOUNT_MISMATCH" });
+  await assert.rejects(stellarService.invoke("id", address, { action: "release", confirm: true }), { errorCode: "WALLET_ACCOUNT_MISMATCH" });
+  assert.equal(requests.length, 2);
+  activeAddress = address;
+  assert.equal((await stellarService.connectWallet("FREIGHTER", true, { verifiedWallets: [address] })).address, address);
+  assert.equal(requests.length, 2);
   assert.equal(
     (
       await stellarService.invoke("id", address, {

@@ -55,7 +55,7 @@ import {
 import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
-import { useAccount } from "@/components/live/session";
+import { useWalletAccount } from "@/components/live/session";
 import type { LiveAdminUser, LiveOpsDeal } from "@/types/vpay";
 
 export type AdminDealsViewMode =
@@ -96,7 +96,7 @@ const MODE_META: Record<
 };
 
 export function AdminDealsView({ mode }: AdminDealsViewProps) {
-  const session = useAccount();
+  const session = useWalletAccount();
   const { user } = session;
 
   const [deals, setDeals] = useState<LiveOpsDeal[]>([]);

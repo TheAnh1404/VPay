@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/table";
 import { inviteToken } from "@/components/live/model";
 import { useOptionalAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -114,9 +115,9 @@ export function DashboardView() {
 
   const urgentDeals = useMemo(() => {
     return deals
-      .filter((d) => needsUserAction(d, user?.address).urgent)
+      .filter((d) => needsUserAction(d, walletForDeal(user, d)).urgent)
       .slice(0, 3);
-  }, [deals, user?.address]);
+  }, [deals, user]);
 
   const handleJoinInvite = (e: React.FormEvent) => {
     e.preventDefault();
@@ -342,7 +343,7 @@ export function DashboardView() {
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {urgentDeals.map((deal) => {
-              const action = needsUserAction(deal, user?.address);
+              const action = needsUserAction(deal, walletForDeal(user, deal));
               const deadline = getDealActiveDeadline(deal);
               const countdown =
                 deadline && !isFinalEscrowPhase(deal.phase)
@@ -450,8 +451,8 @@ export function DashboardView() {
                 </TableHeader>
                 <TableBody>
                   {deals.map((deal) => {
-                    const role = getDealRoleForAddress(deal, user?.address);
-                    const action = needsUserAction(deal, user?.address);
+                    const role = getDealRoleForAddress(deal, walletForDeal(user, deal));
+                    const action = needsUserAction(deal, walletForDeal(user, deal));
                     return (
                       <TableRow key={deal.id}>
                         <TableCell>

@@ -48,7 +48,7 @@ interface BuyerAgreementClientProps {
 export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
   const router = useRouter();
   const session = useSession();
-  const sessionAddress = session.user?.address ?? null;
+  const signedIn = Boolean(session.user);
   const sessionKnown = session.user !== undefined;
   const [invite, setInvite] = useState<LiveInviteTerms | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,7 +64,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = sessionAddress
+      const data = signedIn
         ? await escrowService.getInviteTerms(token)
         : await escrowService.getInvitePreview(token);
       setInvite(data);
@@ -78,7 +78,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [sessionKnown, sessionAddress, token]);
+  }, [sessionKnown, signedIn, token]);
 
   useEffect(() => {
     void loadInvite();
@@ -95,9 +95,13 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
     setErrorMsg(null);
     setSubmitting(true);
     try {
+      const walletAddress = session.user?.email
+        ? await session.connect(invite.buyerWallet ?? undefined)
+        : session.user?.address ?? undefined;
       const deal = await escrowService.acceptInvite(token, {
         version: invite.version,
         hash: invite.hash,
+        walletAddress,
       });
       router.push(VPAY_ROUTES.CHECKOUT(deal.id));
     } catch (err) {
@@ -441,7 +445,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                       </>
                     ) : (
                       <>
-                        Chấp nhận &amp; Chuyển sang ký nạp {assetCode}
+                        {session.user.email ? "Chấp nhận và chọn ví" : `Chấp nhận và tiếp tục ký nạp ${assetCode}`}
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}

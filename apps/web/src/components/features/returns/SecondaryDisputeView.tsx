@@ -38,6 +38,7 @@ import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { label as phaseLabel } from "@/components/live/model";
 
 interface SecondaryDisputeViewProps {
@@ -76,7 +77,8 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
     );
   }
 
-  const isParty = order.buyer === user.address || order.seller === user.address;
+  const wallet = walletForDeal(user, order);
+  const isParty = order.buyer === wallet || order.seller === wallet;
   const returnShipment = order.shipments.find((s) => s.leg === "return");
   const decision = extractDecisionSummary(order);
   const canRespond = isParty && order.phase === "ReturnDisputed";

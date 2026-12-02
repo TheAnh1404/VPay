@@ -236,7 +236,7 @@ async function ensureActiveWalletAddress(
   if (access.address !== expectedAddress) {
     throw new WalletFailure(
       "WALLET_ACCOUNT_MISMATCH",
-      `Ví đang mở trên Varial (${access.address.slice(0, 6)}...${access.address.slice(-4)}) không khớp với phiên đăng nhập (${expectedAddress.slice(0, 6)}...${expectedAddress.slice(-4)}). Hãy đổi đúng tài khoản trong Varial hoặc đăng nhập lại.`
+      `Hãy chọn ví ${expectedAddress.slice(0, 6)}...${expectedAddress.slice(-4)} của giao dịch trong Varial rồi thử lại.`
     );
   }
 }
@@ -297,7 +297,8 @@ export const stellarService = {
 
   async connectWallet(
     _provider: "FREIGHTER" = "FREIGHTER",
-    forEmailAccount = false
+    forEmailAccount = false,
+    { expectedAddress, verifiedWallets = [] }: { expectedAddress?: string; verifiedWallets?: readonly string[] } = {}
   ): Promise<StellarWalletState> {
     const w = await varial();
     if (!(await w.isConnected()).isConnected) {
@@ -316,6 +317,10 @@ export const stellarService = {
       );
     }
     await checkNetwork(w);
+    if (expectedAddress && a.address !== expectedAddress) {
+      throw new WalletFailure("WALLET_ACCOUNT_MISMATCH", `Hãy chọn ví ${expectedAddress} trong Varial để tiếp tục giao dịch.`);
+    }
+    if (forEmailAccount && verifiedWallets.includes(a.address)) return state(a.address);
     const authPath = forEmailAccount ? "auth/wallet" : "auth";
     const c = await api<{ id: string; message: string }>(`${authPath}/challenge`, {
       address: a.address,
@@ -349,6 +354,7 @@ export const stellarService = {
     await ensureActiveWalletAddress(w, address);
     const networkPassphrase = await checkNetwork(w);
     const prep = await api<TrustlinePrepareResult>("wallet/trustline/prepare", {
+      walletAddress: address,
       assetCode: "USDC",
       ...(assetIssuer ? { assetIssuer } : {}),
     });
@@ -365,6 +371,7 @@ export const stellarService = {
       );
     }
     const res = await api<TrustlineSubmitResult>("wallet/trustline/submit", {
+      walletAddress: address,
       hash: prep.hash,
       signedXdr: sig.signedTxXdr,
     });

@@ -39,6 +39,7 @@ import {
 import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 
 interface EvidenceCenterViewProps {
   disputeId: string;
@@ -93,7 +94,8 @@ export function EvidenceCenterView({ disputeId }: EvidenceCenterViewProps) {
     );
   }
 
-  const eligibleToUpload = canUploadEvidence(order, user.address);
+  const wallet = walletForDeal(user, order);
+  const eligibleToUpload = canUploadEvidence(order, wallet ?? "");
 
   const handleFileSelected = async (
     e: React.ChangeEvent<HTMLInputElement>

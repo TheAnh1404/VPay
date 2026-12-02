@@ -56,6 +56,7 @@ import {
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { label as phaseLabel } from "@/components/live/model";
 import type { TimelineEvent } from "@/types/vpay";
 
@@ -151,8 +152,9 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
     );
   }
 
-  const isBuyer = order.buyer === user.address;
-  const isSeller = order.seller === user.address;
+  const wallet = walletForDeal(user, order);
+  const isBuyer = order.buyer === wallet;
+  const isSeller = order.seller === wallet;
   const countdown = getUnixCountdownParts(order.deadline);
   const returnShipment = order.shipments.find((s) => s.leg === "return");
   const outboundShipment = order.shipments.find((s) => s.leg === "outbound");

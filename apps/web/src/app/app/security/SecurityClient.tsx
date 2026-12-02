@@ -40,13 +40,17 @@ export function SecurityClient() {
     setError("");
     setNotice("");
     try {
+      if (user.email) {
+        await session.disconnect();
+        return;
+      }
       await session.connect();
       setNotice(
         "Đã xác thực lại thành công bằng chữ ký SEP-53 trên ví Varial. Cửa sổ xác thực mới có hiệu lực 10 phút."
       );
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Không thể xác thực lại bằng ví."
+        err instanceof Error ? err.message : "Không thể xác thực lại."
       );
     } finally {
       setBusy(false);
@@ -84,7 +88,7 @@ export function SecurityClient() {
       setError(
         err instanceof Error
           ? err.message
-          : "Không thể đăng xuất mọi thiết bị. Hãy xác thực lại ví Varial (cửa sổ 10 phút) rồi thử lại."
+          : "Không thể đăng xuất mọi thiết bị. Hãy xác thực lại rồi thử lại."
       );
       setBusy(false);
     }
@@ -100,7 +104,7 @@ export function SecurityClient() {
           </Link>
         </Button>
         <Badge variant="emerald" className="font-mono-tabular">
-          {truncateMiddle(user.address, 6, 5)}
+          {user.email ?? (user.address ? truncateMiddle(user.address, 6, 5) : user.name)}
         </Badge>
       </div>
 
@@ -134,17 +138,17 @@ export function SecurityClient() {
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <KeyRound className="h-4 w-4 text-vpay-emerald" />
-              Làm mới cửa sổ xác thực SEP-53
+              {user.email ? "Đăng nhập lại" : "Xác thực lại bằng ví"}
             </CardTitle>
             <CardDescription>
-              Ký thông điệp mới bằng ví Varial để làm mới thời hạn 10 phút
+              {user.email ? "Dùng email và mật khẩu để mở một phiên mới." : "Ký thông điệp mới bằng ví Varial để làm mới thời hạn 10 phút."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 pt-5 text-xs">
-            <p className="leading-relaxed text-vpay-muted">
+            {!user.email && <p className="leading-relaxed text-vpay-muted">
               Không tốn phí gas trên Stellar. Chỉ ký xác nhận quyền sở hữu khóa
               cá nhân ngoài chuỗi (off-chain SEP-53).
-            </p>
+            </p>}
             <Button
               type="button"
               variant="accent"
@@ -152,7 +156,7 @@ export function SecurityClient() {
               onClick={() => void handleReauth()}
             >
               <ShieldCheck className="h-4 w-4" />
-              {busy ? "Đang mở Varial..." : "Xác thực lại bằng Varial"}
+              {busy ? "Đang xử lý…" : user.email ? "Đăng nhập lại" : "Xác thực lại bằng Varial"}
             </Button>
           </CardContent>
         </Card>

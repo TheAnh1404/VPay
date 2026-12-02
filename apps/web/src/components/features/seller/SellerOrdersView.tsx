@@ -26,6 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useOptionalAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -449,7 +450,7 @@ export function SellerOrdersView() {
               </TableHeader>
               <TableBody>
                 {filteredOrders.map((deal) => {
-                  const cta = needsUserAction(deal, user?.address ?? deal.seller);
+                  const cta = needsUserAction(deal, walletForDeal(user, deal) ?? deal.seller);
                   return (
                     <TableRow key={deal.id}>
                       <TableCell>

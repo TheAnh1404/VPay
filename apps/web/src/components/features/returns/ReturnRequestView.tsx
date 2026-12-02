@@ -38,6 +38,7 @@ import {
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 
 interface ReturnRequestViewProps {
   disputeId: string;
@@ -68,8 +69,9 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
     );
   }
 
-  const isBuyer = order.buyer === user.address;
-  const isSeller = order.seller === user.address;
+  const wallet = walletForDeal(user, order);
+  const isBuyer = order.buyer === wallet;
+  const isSeller = order.seller === wallet;
   const returnShipment = order.shipments.find((s) => s.leg === "return");
   const decision = extractDecisionSummary(order);
   const countdown = getUnixCountdownParts(order.deadline);

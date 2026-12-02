@@ -135,7 +135,8 @@ export interface HealthInfo {
 }
 
 export interface LiveUser {
-  address: string;
+  address: string | null;
+  wallets?: string[];
   name: string;
   email?: string;
   admin: boolean;
@@ -144,10 +145,6 @@ export interface LiveUser {
   network?: StellarNetwork;
 }
 
-export type LiveIdentity = LiveUser | (Omit<LiveUser, "address" | "email"> & {
-  address: null;
-  email: string;
-});
 
 export interface LiveTerms {
   title: string;
@@ -288,6 +285,7 @@ export interface LiveInvitePreview extends LiveTerms {
 
 export interface LiveInviteTerms extends LiveInvitePreview {
   ownOffer?: boolean;
+  buyerWallet?: string | null;
 }
 
 export interface AssetPortfolioTotal {
@@ -397,6 +395,7 @@ export interface AdminDashboardOverview {
 }
 
 export interface CreateLiveDealInput {
+  walletAddress?: string;
   requestId: string;
   title: string;
   description: string;

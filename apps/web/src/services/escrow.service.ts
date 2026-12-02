@@ -3,6 +3,7 @@ import {
   truncateMiddle,
 } from "@/lib/formatters";
 import { api, stellarService } from "@/services/stellar.service";
+import { walletForDeal } from "@/lib/wallet";
 import type {
   AdminDashboardOverview,
   AdminPolicyUpdateInput,
@@ -370,7 +371,7 @@ export const escrowService = {
   getInviteTerms: (token: string) =>
     api<LiveInviteTerms>(`invites/${enc(token)}/terms`),
 
-  acceptInvite: (token: string, body: { version: number; hash: string }) =>
+  acceptInvite: (token: string, body: { version: number; hash: string; walletAddress?: string }) =>
     api<LiveDealSummary>(`invites/${enc(token)}/accept`, body),
 
   /* -------------------------------------------------------------------------
@@ -386,7 +387,7 @@ export const escrowService = {
 
   getDashboard: () => api<LivePortfolio>("dashboard"),
 
-  getWallet: () => api<LiveWalletOverview>("wallet"),
+  getWallet: (address?: string) => api<LiveWalletOverview>(address ? `wallet?address=${enc(address)}` : "wallet"),
 
   getWalletHistory: () => api<LiveReceipt[]>("wallet/history"),
 
@@ -599,7 +600,13 @@ export const escrowService = {
   async createTransaction(
     input: CreateEscrowInput
   ): Promise<EscrowTransaction> {
+    const me = await escrowService.getMe();
+    const walletAddress = me.email
+      ? (await stellarService.connectWallet("FREIGHTER", true, { verifiedWallets: me.wallets })).address
+      : me.address;
+    if (!walletAddress) throw new Error("Hãy chọn ví nhận tiền trong Varial.");
     const res = await escrowService.createDeal({
+      walletAddress,
       requestId: crypto.randomUUID(),
       title: input.title,
       description: input.description,
@@ -619,8 +626,10 @@ export const escrowService = {
   },
 
   async confirmBuyerRelease(txId: string): Promise<EscrowTransaction | null> {
-    const me = await escrowService.getMe();
-    await escrowService.invokeAction(txId, me.address, {
+    const [me, deal] = await Promise.all([escrowService.getMe(), escrowService.getDeal(txId)]);
+    const wallet = walletForDeal(me, deal);
+    if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
+    await escrowService.invokeAction(txId, wallet, {
       action: "release",
       confirm: true,
     });
@@ -635,8 +644,10 @@ export const escrowService = {
     requestedAction: string;
     requestedRefundVnd: number;
   }): Promise<DisputeCase> {
-    const me = await escrowService.getMe();
-    await escrowService.invokeAction(params.txId, me.address, {
+    const [me, deal] = await Promise.all([escrowService.getMe(), escrowService.getDeal(params.txId)]);
+    const wallet = walletForDeal(me, deal);
+    if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
+    await escrowService.invokeAction(params.txId, wallet, {
       action: "dispute",
       reason: `${params.reasonLabel}: ${params.summary}`.slice(0, 400),
       request: params.requestedAction,
@@ -697,6 +708,7 @@ export const escrowService = {
           : (totalMinor * BigInt(Math.round(params.buyerSharePercent * 100))) /
             10000n;
 
+    if (!me.address) throw new Error("Hãy đăng nhập bằng ví trọng tài.");
     await escrowService.invokeAction(params.caseId, me.address, {
       action: "decide",
       revision: order.revision,

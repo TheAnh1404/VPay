@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowRight, Loader2, WalletCards } from "lucide-react";
+import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,7 +17,7 @@ export function LoginClient({ registering = false }: { registering?: boolean }) 
   const router = useRouter();
   const params = useSearchParams();
   const next = authDestination(params.get("next"));
-  const { identity, error: sessionError, load, connect } = usePublicIdentity();
+  const { identity, error: sessionError, load } = usePublicIdentity();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -123,12 +123,6 @@ export function LoginClient({ registering = false }: { registering?: boolean }) 
                 {!busy && <ArrowRight className="h-4 w-4" />}
               </Button>
             </form>
-            {!registering && (
-              <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void run(connect)}>
-                <WalletCards className="h-4 w-4" />
-                Đăng nhập bằng ví Varial
-              </Button>
-            )}
           </>
         )}
 
@@ -141,6 +135,11 @@ export function LoginClient({ registering = false }: { registering?: boolean }) 
             {registering ? "Đăng nhập" : "Tạo tài khoản"}
           </Link>
         </div>
+        {!registering && (
+          <Link href={authHref(VPAY_ROUTES.RECOVERY, next)} className="block text-xs text-vpay-muted hover:underline">
+            Truy cập tài khoản ví cũ
+          </Link>
+        )}
       </CardContent>
     </Card>
   );

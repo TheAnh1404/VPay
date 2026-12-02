@@ -83,10 +83,10 @@ export function SettingsClient() {
         <CardHeader className="border-b border-border pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <Wallet className="h-4 w-4 text-vpay-emerald" />
-            Danh tính ví Stellar (SEP-53)
+            Tài khoản VPay
           </CardTitle>
           <CardDescription>
-            Địa chỉ ví Varial dùng để ký giao dịch trên Stellar Testnet
+            Bạn chọn ví khi giao dịch cần ký hoặc nhận tiền.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 pt-5 text-sm">
@@ -98,11 +98,12 @@ export function SettingsClient() {
           )}
           <div className="rounded-xl border border-border bg-surface-low p-4">
             <div className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-              Địa chỉ công khai (Public Key)
+              Ví đã dùng trên Stellar Testnet
             </div>
-            <code className="mt-1.5 block break-all font-mono-tabular text-xs font-bold text-vpay-ink">
-              {user.address}
-            </code>
+            {(user.wallets ?? (user.address ? [user.address] : [])).map((address) => (
+              <code key={address} className="mt-1.5 block break-all font-mono-tabular text-xs font-bold text-vpay-ink">{address}</code>
+            ))}
+            {!user.wallets?.length && !user.address && <p className="mt-1.5 text-xs text-vpay-muted">Chưa có ví nào.</p>}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -158,14 +159,13 @@ export function SettingsClient() {
             Bảo mật &amp; Phiên đăng nhập
           </CardTitle>
           <CardDescription>
-            Xác thực lại ví Varial cho cửa sổ bảo mật 10 phút hoặc đăng xuất tất
-            cả thiết bị
+            Quản lý phiên đăng nhập và đăng xuất trên các thiết bị.
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-4">
           <Button asChild variant="outline">
             <Link href={VPAY_ROUTES.APP_SECURITY}>
-              Mở trang Bảo mật &amp; Phiên Varial
+              Mở trang bảo mật
               <ArrowRight className="h-4 w-4" />
             </Link>
           </Button>

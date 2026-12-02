@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOptionalAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
@@ -53,6 +54,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
   const user = session?.user;
 
   const [order, setOrder] = useState<LiveOrder | null>(null);
+  const wallet = walletForDeal(user, order);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -155,7 +157,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
   };
 
   const handleBuyerRequestCancel = async () => {
-    if (!order || !user?.address) return;
+    if (!order || !wallet) return;
     if (
       !window.confirm(
         "Ký lệnh yêu cầu hủy trên Stellar Soroban? Nếu người bán chưa bàn giao hàng cho đơn vị vận chuyển, XLM sẽ được hoàn 100%."
@@ -167,7 +169,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     setActionError("");
     setNotice("");
     try {
-      const res = await escrowService.invokeAction(order.id, user.address, {
+      const res = await escrowService.invokeAction(order.id, wallet, {
         action: "request_cancel",
       });
       setTxHash(res.hash);
@@ -269,7 +271,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     );
   }
 
-  const role = getDealRoleForAddress(order, user?.address);
+  const role = getDealRoleForAddress(order, wallet);
   const isSeller = role === "SELLER";
   const isBuyer = role === "BUYER";
   const canSellerEditOrCancel =

@@ -47,7 +47,7 @@ interface CheckoutSuccessClientProps {
 
 export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
   const session = useSession();
-  const sessionAddress = session.user?.address ?? null;
+  const signedIn = Boolean(session.user);
   const [deal, setDeal] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [reconciling, setReconciling] = useState(false);
@@ -56,7 +56,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
   const [receiptDownloaded, setReceiptDownloaded] = useState(false);
 
   const loadDeal = useCallback(async () => {
-    if (!sessionAddress) return;
+    if (!signedIn) return;
     setLoading(true);
     setErrorMsg(null);
     setStatusCode(null);
@@ -72,15 +72,15 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [sessionAddress, txId]);
+  }, [signedIn, txId]);
 
   useEffect(() => {
-    if (sessionAddress) {
+    if (signedIn) {
       void loadDeal();
     } else if (session.user === null) {
       setLoading(false);
     }
-  }, [sessionAddress, session.user, loadDeal]);
+  }, [signedIn, session.user, loadDeal]);
 
   const handleReconcile = async () => {
     if (!deal) return;

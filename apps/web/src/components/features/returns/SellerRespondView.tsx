@@ -33,6 +33,7 @@ import { formatUnixTimestampVi } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { label as phaseLabel } from "@/components/live/model";
 
 interface SellerRespondViewProps {
@@ -71,7 +72,8 @@ export function SellerRespondView({ disputeId }: SellerRespondViewProps) {
     );
   }
 
-  const isParty = order.buyer === user.address || order.seller === user.address;
+  const wallet = walletForDeal(user, order);
+  const isParty = order.buyer === wallet || order.seller === wallet;
   const canPostResponse = isParty && isDisputePhase(order.phase);
   const evidenceRequests = notes.filter((n) => n.kind === "EvidenceRequest");
   const partyResponses = notes.filter(

@@ -41,14 +41,14 @@ import {
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
-import { useAccount } from "@/components/live/session";
+import { useWalletAccount } from "@/components/live/session";
 
 interface ArbitrationPrepareViewProps {
   caseId: string;
 }
 
 export function ArbitrationPrepareView({ caseId }: ArbitrationPrepareViewProps) {
-  const session = useAccount();
+  const session = useWalletAccount();
   const { user } = session;
   const { order, loading, error, errorStatus, refresh } = useLiveOrder(
     caseId,

@@ -30,6 +30,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { useOptionalAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import { SharedTransactionTimeline } from "@/components/shared/SharedTransactionTimeline";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -177,7 +178,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
     );
   }
 
-  const role = getDealRoleForAddress(order, user?.address);
+  const role = getDealRoleForAddress(order, walletForDeal(user, order));
   const isBuyer = role === "BUYER";
   const isSeller = role === "SELLER";
   const unfunded = isUnfundedEscrowPhase(order.phase);
@@ -187,8 +188,8 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
       ? getUnixCountdownParts(deadline)
       : null;
   const contractId = order.contract || stellarService.getContractAddress();
-  const canDispute = canUserOpenDispute(order, user?.address, nowUnix);
-  const canUpload = canUserUploadEvidence(order, user?.address);
+  const canDispute = canUserOpenDispute(order, walletForDeal(user, order), nowUnix);
+  const canUpload = canUserUploadEvidence(order, walletForDeal(user, order));
   const canCancelRoute =
     (isSeller && ["AwaitingBuyer", "Reserved"].includes(order.phase)) ||
     (isBuyer && ["Reserved", "Funded"].includes(order.phase));
@@ -244,7 +245,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
             Chưa khóa XLM trên hợp đồng Soroban — Không gửi hàng ở giai đoạn này
           </AlertTitle>
           <AlertDescription className="mt-1 text-xs leading-relaxed">
-            {getDealNextStepMessage(order, user?.address)}
+            {getDealNextStepMessage(order, walletForDeal(user, order))}
           </AlertDescription>
         </Alert>
       )}
@@ -289,7 +290,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
               {order.terms.title}
             </h1>
             <p className="text-xs text-vpay-muted">
-              {getDealNextStepMessage(order, user?.address)}
+              {getDealNextStepMessage(order, walletForDeal(user, order))}
             </p>
           </div>
 

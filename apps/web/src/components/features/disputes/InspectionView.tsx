@@ -36,6 +36,7 @@ import { formatUnixTimestampVi, getUnixCountdownParts } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 
 interface InspectionViewProps {
   txId: string;
@@ -71,11 +72,12 @@ export function InspectionView({ txId }: InspectionViewProps) {
     );
   }
 
-  const isBuyer = order.buyer === user.address;
+  const wallet = walletForDeal(user, order);
+  const isBuyer = order.buyer === wallet;
   const countdown = getUnixCountdownParts(order.deadline);
   const canRelease = isBuyer && order.phase === "Inspecting";
   const canDispute =
-    (isBuyer || order.seller === user.address) &&
+    (isBuyer || order.seller === wallet) &&
     order.phase === "Inspecting" &&
     !countdown.expired;
 
@@ -84,7 +86,8 @@ export function InspectionView({ txId }: InspectionViewProps) {
     setActionError(null);
     setBusy(true);
     try {
-      const res = await escrowService.invokeAction(order.id, user.address, {
+      if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
+      const res = await escrowService.invokeAction(order.id, wallet, {
         action: "release",
         confirm: true,
       });

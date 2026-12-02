@@ -49,6 +49,7 @@ import {
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
+import { walletForDeal } from "@/lib/wallet";
 import {
   getErrorMessage,
   isDisputePhase,
@@ -384,7 +385,7 @@ export function DisputeCenterView() {
                 </TableHeader>
                 <TableBody>
                   {filteredDeals.map((deal) => {
-                    const isSeller = deal.seller === user.address;
+                    const isSeller = deal.seller === walletForDeal(user, deal);
                     const countdown = getUnixCountdownParts(deal.deadline);
                     return (
                       <TableRow key={deal.id}>

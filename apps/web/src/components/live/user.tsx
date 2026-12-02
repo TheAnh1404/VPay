@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "@/services/stellar.service";
 import { useAccount } from "./session";
+import { walletForDeal } from "@/lib/wallet";
 import {
   date,
   dealPath,
@@ -45,14 +46,14 @@ import {
   getDealPrincipalMinor,
 } from "@/components/features/transactions/transaction-helpers";
 import { formatAssetFromBaseUnits } from "@/lib/formatters";
-import type { LiveWalletOverview } from "@/types/vpay";
+import type { LiveUser, LiveWalletOverview } from "@/types/vpay";
 
 export function OrderRows({
   items,
-  address,
+  user,
 }: {
   items: Summary[];
-  address: string;
+  user: LiveUser;
 }) {
   return items.length ? (
     <div className="divide-y divide-border rounded-xl border border-border bg-surface-lowest">
@@ -64,7 +65,7 @@ export function OrderRows({
         >
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-low text-vpay-ink">
-              {d.seller === address ? (
+              {d.seller === walletForDeal(user, d) ? (
                 <ArrowUpRight className="h-4 w-4" />
               ) : (
                 <ArrowDownLeft className="h-4 w-4" />
@@ -75,7 +76,7 @@ export function OrderRows({
                 {d.terms.title}
               </div>
               <div className="font-mono-tabular text-xs text-vpay-muted">
-                {d.seller === address ? "Bạn bán" : "Bạn mua"} · {date(d.created)}
+                {d.seller === walletForDeal(user, d) ? "Bạn bán" : "Bạn mua"} · {date(d.created)}
               </div>
             </div>
           </div>
@@ -105,7 +106,7 @@ export function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <Heading title="Tổng quan" sub={"Ví " + short(user.address)}>
+      <Heading title="Tổng quan" sub={user.name}>
         <LinkButton href="/app/transactions/new" primary>
           Tạo giao dịch
         </LinkButton>
@@ -153,7 +154,7 @@ export function Dashboard() {
         }
       >
         {r.data ? (
-          <OrderRows items={r.data} address={user.address} />
+          <OrderRows items={r.data} user={user} />
         ) : (
           <Loading error={r.error} retry={r.refresh} />
         )}
@@ -292,7 +293,7 @@ export function Transactions({
         </form>
         {r.data ? (
           <>
-            <OrderRows items={r.data} address={user.address} />
+            <OrderRows items={r.data} user={user} />
             <div className="vp-pagination">
               <button disabled={!page} onClick={() => setPage(page - 1)}>
                 Trang trước

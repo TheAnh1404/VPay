@@ -40,10 +40,10 @@ import {
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
-import { useAccount } from "@/components/live/session";
+import { useWalletAccount } from "@/components/live/session";
 
 export function ArbitrationDashboardView() {
-  const { user } = useAccount();
+  const { user } = useWalletAccount();
   const { rows, loading, error, refresh } = useArbitrationCases(user.address);
 
   const stageGroups = useMemo(() => {

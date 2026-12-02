@@ -36,10 +36,10 @@ import {
 import { isTerminalPhase } from "@/components/features/returns/dispute-flow-helpers";
 import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
-import { useAccount } from "@/components/live/session";
+import { useWalletAccount } from "@/components/live/session";
 
 export function ArbitrationCasesTableView() {
-  const { user } = useAccount();
+  const { user } = useWalletAccount();
   const { rows, loading, error, refresh } = useArbitrationCases(user.address);
   const [search, setSearch] = useState("");
   const [includeResolved, setIncludeResolved] = useState(false);
