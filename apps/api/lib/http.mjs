@@ -1,12 +1,14 @@
 import {
   challenge,
+  canAdmin,
   cookie,
   login,
+  loginAccount,
   manageUser,
   origin,
   privileged,
   session,
-  admin,
+  registerAccount,
 } from "./accounts.mjs";
 import {
   ApiError,
@@ -138,17 +140,54 @@ export async function handle(req, rawPath = []) {
         "Set-Cookie": cookie(user.token),
       });
     }
+    if (post && (key === "auth/register" || key === "auth/login")) {
+      const registering = key === "auth/register";
+      const token = await (registering ? registerAccount(b) : loginAccount(b));
+      return json({ ok: true }, registering ? 201 : 200, { "Set-Cookie": cookie(token) });
+    }
     const user = await session(req);
-    actor = user.address;
+    actor = user.address ?? "guest";
     if (post && key === "auth/logout") {
       await run("DELETE FROM sessions WHERE hash=?", user.sessionHash);
       return json({ ok: true }, 200, { "Set-Cookie": cookie("") });
     }
     if (post && key === "auth/logout-all") {
       insist(user.authenticated + 600 > now(), 401, "Vui lòng xác thực lại");
-      await run("DELETE FROM sessions WHERE address=?", actor);
+      await run(
+        user.accountId ? "DELETE FROM sessions WHERE account_id=?" : "DELETE FROM sessions WHERE address=?",
+        user.accountId ?? user.address,
+      );
       return json({ ok: true }, 200, { "Set-Cookie": cookie("") });
     }
+    if (post && (key === "auth/wallet/challenge" || key === "auth/wallet/verify")) {
+      insist(user.accountId, 403, "Vui lòng đăng nhập bằng email để liên kết ví");
+      if (key.endsWith("/challenge")) {
+        insist(!user.address || user.address === b.address, 409, "Hãy chọn đúng ví đã liên kết với tài khoản VPay này");
+        return json(await challenge(b.address, user.sessionHash));
+      }
+      const linked = await login(b, user);
+      return json({ address: linked.address }, 200, { "Set-Cookie": cookie(linked.token) });
+    }
+    if (key === "me") {
+      let name = user.name;
+      if (post) {
+        name = string(b.name, 80);
+        await run(
+          user.address ? "UPDATE users SET name=? WHERE address=?" : "UPDATE accounts SET name=? WHERE id=?",
+          name, user.address ?? user.accountId,
+        );
+      }
+      return json({
+        address: user.address,
+        name,
+        ...(user.email ? { email: user.email } : {}),
+        disabled: user.disabled ?? 0,
+        resolver: user.resolver ?? 0,
+        admin: canAdmin(user),
+        network: networkName(),
+      });
+    }
+    insist(user.address, 403, "Hãy liên kết ví Varial để tiếp tục giao dịch", "WALLET_LINK_REQUIRED");
     if (
       !post &&
       path.length === 3 &&
@@ -156,23 +195,6 @@ export async function handle(req, rawPath = []) {
       path[2] === "terms"
     )
       return json(await offeredTerms(user, path[1]));
-    if (key === "me") {
-      if (post)
-        await run(
-          "UPDATE users SET name=? WHERE address=?",
-          string(b.name, 80),
-          actor,
-        );
-      const profile = await one(
-        "SELECT address,name,disabled,resolver FROM users WHERE address=?",
-        actor,
-      );
-      return json({
-        ...profile,
-        admin: admin(actor),
-        network: networkName(),
-      });
-    }
     if (!post && key === "notifications")
       return json(
         await all(
@@ -279,7 +301,7 @@ export async function handle(req, rawPath = []) {
       return json(await accept(user, path[1], b));
     if (!post && key === "cases") {
       insist(
-        !user.disabled && user.resolver && !admin(actor),
+        !user.disabled && user.resolver && !canAdmin(user),
         403,
         "Cần người phân xử",
       );
@@ -291,7 +313,7 @@ export async function handle(req, rawPath = []) {
       );
     }
     if (path[0] === "admin") {
-      insist(admin(actor) && !user.disabled, 403, "Cần quản trị viên");
+      insist(canAdmin(user) && !user.disabled, 403, "Cần quản trị viên");
       if (post && key === "admin/users")
         return json(await atomic(() => manageUser(user, b)));
       if (post && key === "admin/policy")

@@ -57,12 +57,13 @@ async function identity() {
     .match(/.{5}/g)
     .map((s) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(s, 2)])
     .join("");
-  const c = await challenge(address);
-  const signature = sign(
+  const signChallenge = (message) => sign(
     null,
-    Buffer.from(digest("Stellar Signed Message:\n" + c.message), "hex"),
+    Buffer.from(digest("Stellar Signed Message:\n" + message), "hex"),
     keys.privateKey,
   ).toString("base64");
+  const c = await challenge(address);
+  const signature = signChallenge(c.message);
   const session = await login({ id: c.id, signature });
   return {
     address,
@@ -72,6 +73,7 @@ async function identity() {
     disabled: 0,
     challenge: c,
     signature,
+    signChallenge,
   };
 }
 const seller = await identity(),
@@ -191,6 +193,84 @@ async function http(path, u, body, headers = {}) {
     path.split("?")[0].split("/"),
   );
 }
+
+test("email accounts link their own signed wallet session and can trade as seller and buyer", async () => {
+  const password = "an example passphrase for VPay";
+  const tokenFrom = (response) => {
+    const cookie = response.headers.get("set-cookie");
+    assert.match(cookie, /HttpOnly; SameSite=Strict/);
+    return { token: /^vpay_session=([a-f0-9]{64})/.exec(cookie)[1] };
+  };
+  const register = async (email, name) => {
+    const result = await http("auth/register", null, { email, name, password });
+    assert.equal(result.status, 201);
+    return tokenFrom(result);
+  };
+  const sellerWallet = await identity();
+  const buyerWallet = await identity();
+  const sellerEmail = "seller-account@example.test";
+  const buyerEmail = "buyer-account@example.test";
+  const sellerAccount = await register(sellerEmail.toUpperCase(), "Cửa hàng VPay");
+  const buyerAccount = await register(buyerEmail, "Người mua VPay");
+  assert.equal((await http("auth/register", null, { email: sellerEmail, name: "Tên khác", password })).status, 409);
+  assert.equal((await http("auth/login", null, { email: sellerEmail, password: "wrong passphrase for VPay" })).status, 401);
+  const previousSellerSession = tokenFrom(await http("auth/login", null, { email: sellerEmail, password }));
+  const pending = await (await http("me", sellerAccount)).json();
+  assert.equal(pending.address, null);
+  assert.equal(pending.email, sellerEmail);
+  assert.equal(pending.name, "Cửa hàng VPay");
+  assert.equal(pending.password_hash, undefined);
+  assert.equal((await http("transactions", sellerAccount, body())).status, 403);
+
+  async function walletProof(account, wallet) {
+    const response = await http("auth/wallet/challenge", account, { address: wallet.address });
+    assert.equal(response.status, 200);
+    const { id, message } = await response.json();
+    return { id, signature: wallet.signChallenge(message) };
+  }
+  const sellerProof = await walletProof(sellerAccount, sellerWallet);
+  assert.equal((await http("auth/verify", null, sellerProof)).status, 401);
+  assert.equal((await http("auth/wallet/verify", buyerAccount, sellerProof)).status, 401);
+  const sellerLink = await http("auth/wallet/verify", sellerAccount, sellerProof);
+  assert.equal(sellerLink.status, 200);
+  const linkedSeller = tokenFrom(sellerLink);
+  assert.equal((await http("me", sellerAccount)).status, 401);
+  assert.equal((await http("me", previousSellerSession)).status, 401);
+  assert.equal((await http("auth/wallet/verify", linkedSeller, sellerProof)).status, 401);
+  assert.equal((await (await http("me", sellerWallet)).json()).email, undefined);
+
+  const created = await http("transactions", linkedSeller, body());
+  assert.equal(created.status, 201);
+  const { id, invitation } = await created.json();
+  const invite = `invites/${invitation}`;
+  assert.equal((await (await http(invite)).json()).sellerName, "Cửa hàng VPay");
+  const occupied = await walletProof(buyerAccount, sellerWallet);
+  assert.equal((await http("auth/wallet/verify", buyerAccount, occupied)).status, 409);
+  assert.equal((await http(`${invite}/terms`, buyerAccount)).status, 403);
+  const buyerProof = await walletProof(buyerAccount, buyerWallet);
+  const linkedBuyer = tokenFrom(await http("auth/wallet/verify", buyerAccount, buyerProof));
+  const { hash, version } = await (await http(`${invite}/terms`, linkedBuyer)).json();
+  const accepted = await http(`${invite}/accept`, linkedBuyer, { hash, version });
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).id, id);
+  assert.equal((await deal(id)).buyer, buyerWallet.address);
+
+  assert.equal((await http("auth/logout", linkedBuyer, {})).status, 200);
+  assert.equal((await http("me", linkedBuyer)).status, 401);
+  const returningBuyer = tokenFrom(await http("auth/login", null, { email: buyerEmail, password }));
+  assert.equal((await (await http("me", returningBuyer)).json()).address, buyerWallet.address);
+  assert.equal((await http(`transactions/${id}`, returningBuyer)).status, 200);
+
+  const adminAddress = process.env.VPAY_ADMIN_ADDRESS;
+  try {
+    process.env.VPAY_ADMIN_ADDRESS = sellerWallet.address;
+    assert.equal((await (await http("me", linkedSeller)).json()).admin, false);
+    assert.equal((await http("admin/users", linkedSeller)).status, 403);
+    assert.equal((await http("admin/users", sellerWallet)).status, 200);
+  } finally {
+    process.env.VPAY_ADMIN_ADDRESS = adminAddress;
+  }
+});
 test("case list keeps settled disputes scoped to parties and filters before pagination", async () => {
   const { d } = await funded();
   const ordinary = (await setup()).d;

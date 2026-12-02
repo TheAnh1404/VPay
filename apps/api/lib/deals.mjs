@@ -9,7 +9,7 @@ import {
   secret,
   string,
 } from "./common.mjs";
-import { admin, privileged } from "./accounts.mjs";
+import { canAdmin, privileged } from "./accounts.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 import {
   computeIndicativeVnd,
@@ -102,7 +102,7 @@ export function access(user, d) {
   insist(
     user.address === d.seller ||
       user.address === d.buyer ||
-      (!user.disabled && admin(user.address)) ||
+      (!user.disabled && canAdmin(user)) ||
       (user.resolver && !user.disabled && user.address === d.assigned),
     403,
     "Không có quyền xem hồ sơ",
@@ -831,7 +831,7 @@ export async function details(user, id) {
   access(user, d);
   const staff =
     !user.disabled &&
-    (admin(user.address) || (user.resolver && d.assigned === user.address));
+    (canAdmin(user) || (user.resolver && d.assigned === user.address));
   const [
     receipts,
     ledgerReceipts,

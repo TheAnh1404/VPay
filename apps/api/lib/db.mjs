@@ -31,6 +31,23 @@ const DEFAULT_POLICY = JSON.stringify({
   review: 172800,
 });
 
+const ACCOUNT_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS accounts(
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    address TEXT UNIQUE REFERENCES users(address)
+  );
+  CREATE TABLE IF NOT EXISTS password_attempts(
+    identifier TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL,
+    expires BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS password_attempts_expiry ON password_attempts(expires);
+`;
+
 const PG_SCHEMA = `
   CREATE TABLE IF NOT EXISTS users(
     address TEXT PRIMARY KEY,
@@ -39,6 +56,7 @@ const PG_SCHEMA = `
     resolver INTEGER NOT NULL DEFAULT 0,
     joined BIGINT NOT NULL
   );
+  ${ACCOUNT_SCHEMA}
   CREATE TABLE IF NOT EXISTS challenges(
     id TEXT PRIMARY KEY,
     address TEXT NOT NULL,
@@ -207,6 +225,7 @@ const SQLITE_SCHEMA = `
   PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS users(address TEXT PRIMARY KEY, name TEXT NOT NULL, disabled INTEGER DEFAULT 0,
     resolver INTEGER DEFAULT 0, joined INTEGER NOT NULL);
+  ${ACCOUNT_SCHEMA}
   CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,address TEXT NOT NULL,message TEXT NOT NULL,expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,address TEXT REFERENCES users,created INTEGER NOT NULL,expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS deals(id TEXT PRIMARY KEY,seller TEXT NOT NULL REFERENCES users,buyer TEXT REFERENCES users,
@@ -305,20 +324,30 @@ const DEAL_MIGRATIONS = [
   ["funded_amount_minor", "TEXT"],
 ];
 
+const COLUMN_MIGRATIONS = {
+  deals: DEAL_MIGRATIONS,
+  sessions: [["account_id", "TEXT REFERENCES accounts(id)"]],
+  challenges: [["link_session", "TEXT"]],
+};
+
 function ensureSqliteMigrations(conn) {
-  const existing = new Set(
-    conn.prepare("PRAGMA table_info(deals)").all().map((c) => c.name),
-  );
-  for (const [col, def] of DEAL_MIGRATIONS) {
-    if (!existing.has(col)) {
-      conn.exec(`ALTER TABLE deals ADD COLUMN ${col} ${def}`);
+  for (const [table, columns] of Object.entries(COLUMN_MIGRATIONS)) {
+    const existing = new Set(
+      conn.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name),
+    );
+    for (const [col, def] of columns) {
+      if (!existing.has(col)) {
+        conn.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+      }
     }
   }
 }
 
 async function ensurePgMigrations(client) {
-  for (const [col, def] of DEAL_MIGRATIONS) {
-    await client.query(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS ${col} ${def}`);
+  for (const [table, columns] of Object.entries(COLUMN_MIGRATIONS)) {
+    for (const [col, def] of columns) {
+      await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${col} ${def}`);
+    }
   }
 }
 
@@ -328,7 +357,15 @@ function sqliteDb() {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const conn = new DatabaseSync(path);
   conn.exec(SQLITE_SCHEMA);
-  ensureSqliteMigrations(conn);
+  conn.exec("BEGIN IMMEDIATE");
+  try {
+    ensureSqliteMigrations(conn);
+    conn.exec("COMMIT");
+  } catch (error) {
+    conn.exec("ROLLBACK");
+    conn.close();
+    throw error;
+  }
   conn
     .prepare("INSERT INTO policy(version,body) VALUES(1,?) ON CONFLICT DO NOTHING")
     .run(DEFAULT_POLICY);
