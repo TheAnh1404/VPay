@@ -41,7 +41,7 @@ npm run worker:api
 npm run dev:web
 ```
 
-Mở `http://localhost:3000`. Tạo tài khoản tại `/register` bằng tên hiển thị, email và mật khẩu, rồi liên kết ví Varial trên Stellar Testnet khi bắt đầu giao dịch. Người bán tạo giao dịch tại `/app/transactions/new` và gửi liên kết `/join/<token>`. Người mua mở liên kết, đăng nhập hoặc tạo tài khoản, rồi quay lại giao dịch để xác nhận điều khoản và ký quỹ. Dùng hai ví Varial Testnet riêng trong hai hồ sơ trình duyệt. Lời mời cũ `/testnet?invite=<token>` vẫn mở đúng điều khoản. Quản trị viên phân công tại `/admin/arbitration`. Người phân xử xem hồ sơ tại `/arbitration/cases`.
+Mở `http://localhost:3000`. Tạo tài khoản tại `/register` và đăng nhập bằng email, mật khẩu để xem bảng điều khiển, lịch sử và lời mời. Người bán vào `/app/transactions/new`, nhập thông tin và chọn ví nhận tiền trong Varial ở bước cuối trước khi gửi liên kết `/join/<token>`. Người mua đọc điều khoản, chọn ví khi giữ chỗ rồi dùng ví đó để ký quỹ. Hai bên dùng ví Stellar Testnet riêng. Lời mời cũ `/testnet?invite=<token>` vẫn mở đúng điều khoản. Quản trị viên phân công tại `/admin/arbitration`. Người phân xử xem hồ sơ tại `/arbitration/cases`.
 
 API ở `http://localhost:4000/api/v1`. Web proxy cùng origin để dùng cookie HttpOnly. Chạy API và worker trên một máy với cùng file SQLite trên volume bền vững. Sao lưu nhất quán bằng cơ chế backup của SQLite. Bản demo hỗ trợ một worker, một coordinator và một Admin. Cấp quyền Resolver cho tài khoản đã đăng nhập qua API quản trị.
 
@@ -56,7 +56,7 @@ API ở `http://localhost:4000/api/v1`. Web proxy cùng origin để dùng cooki
 | Phân xử | Admin phân công một ví Resolver cho từng hồ sơ. Resolver ký kết luận với mã escrow và revision hiện hành. Buyer và Seller là các địa chỉ nhận duy nhất. |
 | Hoàn có điều kiện | Nếu cần hoàn hàng, kết luận chốt số tiền dự kiến và bắt đầu hạn mặc định 7 ngày để giao hoàn. Seller kiểm tra trong cùng khoảng hậu kiểm ghi ở điều khoản. Khiếu nại hàng hoàn mở lại phân xử. |
 | Quá hạn | SLA rà soát mặc định 48 giờ. Worker tạo ngoại lệ có chủ xử lý và hạn tiếp theo. Hàng hoàn quá hạn chuyển sang tái phân xử. |
-| Tài khoản | Một tài khoản email dùng cho cả hai vai trò, liên kết với một ví Varial. Email dùng để đăng nhập và tên hiển thị xuất hiện trong lời mời. Tài khoản ví hiện có có thể tiếp tục đăng nhập bằng chữ ký. Xác minh email và đặt lại mật khẩu qua email chưa được tích hợp. |
+| Tài khoản | Một tài khoản email dùng cho cả hai vai trò và có thể chọn ví khác nhau cho từng đơn. Lịch sử hiển thị các đơn của mọi ví đã xác nhận. Đơn giữ nguyên địa chỉ ví đã ghi khi tạo hoặc giữ chỗ. Tài khoản ví cũ có thể truy cập từ trang khôi phục. Xác minh email và đặt lại mật khẩu qua email chưa được tích hợp. |
 | P1 và P2 | Social login, ví nhúng, hội đồng nhiều thành viên, hãng vận chuyển thực, Anchor và thanh toán VND thuộc các giai đoạn tiếp theo. |
 
 Các thời hạn ngoài 72 giờ và mô hình quyền là giả định để chạy thử DEC-01, DEC-03 đến DEC-10. Admin có thể tạo phiên bản chính sách cho điều khoản mới. Mỗi lần chỉnh giao dịch trước thanh toán tạo phiên bản và yêu cầu chấp nhận lại.
