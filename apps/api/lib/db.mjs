@@ -40,6 +40,11 @@ const ACCOUNT_SCHEMA = `
     password_hash TEXT NOT NULL,
     address TEXT UNIQUE REFERENCES users(address)
   );
+  CREATE TABLE IF NOT EXISTS account_wallets(
+    address TEXT PRIMARY KEY REFERENCES users(address),
+    account_id TEXT NOT NULL REFERENCES accounts(id)
+  );
+  CREATE INDEX IF NOT EXISTS account_wallets_by_account ON account_wallets(account_id);
   CREATE TABLE IF NOT EXISTS password_attempts(
     identifier TEXT PRIMARY KEY,
     attempts INTEGER NOT NULL,
@@ -330,6 +335,15 @@ const COLUMN_MIGRATIONS = {
   challenges: [["link_session", "TEXT"]],
 };
 
+const migrateAccountWallets = `
+  UPDATE accounts SET name=(SELECT u.name FROM users u WHERE u.address=accounts.address)
+  WHERE address IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM account_wallets w WHERE w.address=accounts.address
+  );
+  INSERT INTO account_wallets(address,account_id)
+  SELECT address,id FROM accounts WHERE address IS NOT NULL
+  ON CONFLICT(address) DO NOTHING`;
+
 function ensureSqliteMigrations(conn) {
   for (const [table, columns] of Object.entries(COLUMN_MIGRATIONS)) {
     const existing = new Set(
@@ -360,6 +374,7 @@ function sqliteDb() {
   conn.exec("BEGIN IMMEDIATE");
   try {
     ensureSqliteMigrations(conn);
+    conn.exec(migrateAccountWallets);
     conn.exec("COMMIT");
   } catch (error) {
     conn.exec("ROLLBACK");
@@ -393,6 +408,7 @@ async function ensurePgPool() {
       try {
         await client.query(PG_SCHEMA);
         await ensurePgMigrations(client);
+        await client.query(migrateAccountWallets);
         await client.query(
           "INSERT INTO policy(version,body) VALUES(1,$1) ON CONFLICT DO NOTHING",
           [DEFAULT_POLICY],

@@ -9,7 +9,7 @@ import {
   secret,
   string,
 } from "./common.mjs";
-import { canAdmin, privileged } from "./accounts.mjs";
+import { canAdmin, ownsWallet, privileged, walletScope } from "./accounts.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 import {
   computeIndicativeVnd,
@@ -100,8 +100,8 @@ export async function deal(id) {
 
 export function access(user, d) {
   insist(
-    user.address === d.seller ||
-      user.address === d.buyer ||
+    ownsWallet(user, d.seller) ||
+      ownsWallet(user, d.buyer) ||
       (!user.disabled && canAdmin(user)) ||
       (user.resolver && !user.disabled && user.address === d.assigned),
     403,
@@ -328,7 +328,12 @@ async function invitation(token) {
 
 export async function preview(token) {
   const d = await invitation(token);
-  const sellerRow = await one("SELECT name FROM users WHERE address=?", d.seller);
+  const sellerRow = await one(
+    `SELECT COALESCE(a.name,u.name) AS name FROM users u
+     LEFT JOIN account_wallets w ON w.address=u.address
+     LEFT JOIN accounts a ON a.id=w.account_id WHERE u.address=?`,
+    d.seller,
+  );
   return {
     id: d.id,
     sellerName: sellerRow.name,
@@ -362,8 +367,8 @@ export async function offeredTerms(user, token) {
   insist(
     !user.disabled &&
       (!d.buyer ||
-        d.buyer === user.address ||
-        d.seller === user.address ||
+        ownsWallet(user, d.buyer) ||
+        ownsWallet(user, d.seller) ||
         d.reserved_until <= now()),
     409,
     "Đã có người giữ chỗ",
@@ -371,7 +376,8 @@ export async function offeredTerms(user, token) {
   return {
     ...(await preview(token)),
     ...d.terms,
-    ownOffer: d.seller === user.address,
+    ownOffer: ownsWallet(user, d.seller),
+    buyerWallet: ownsWallet(user, d.buyer) && d.reserved_until > now() ? d.buyer : null,
   };
 }
 
@@ -380,7 +386,7 @@ export async function accept(user, token, b) {
   return atomic(async () => {
     const d = await invitation(token);
     insist(
-      user.address !== d.seller,
+      !ownsWallet(user, d.seller),
       403,
       "Người bán không thể tham gia mua cùng giao dịch",
     );
@@ -647,16 +653,8 @@ export async function edit(user, id, action, b) {
 }
 
 export async function list(user, role, phase, query = new URLSearchParams()) {
-  const where =
-    role === "buying"
-      ? "buyer=?"
-      : role === "selling"
-        ? "seller=?"
-        : "(buyer=? OR seller=?)";
-  const args =
-    role === "buying" || role === "selling"
-      ? [user.address]
-      : [user.address, user.address];
+  const columns = role === "buying" ? ["buyer"] : role === "selling" ? ["seller"] : ["buyer", "seller"];
+  const { where, args } = walletScope(user, ...columns);
   const since = integer(
     Number(query.get("from") ?? 0),
     0,
@@ -743,18 +741,20 @@ export function financial(d) {
   };
 }
 
-export async function dashboard(address) {
+export async function dashboard(identity) {
+  const user = typeof identity === "string" ? { address: identity } : identity;
+  const { where, args } = walletScope(user, "d.seller", "d.buyer");
   const rows = await all(
-    `SELECT d.seller,d.phase,d.revision,d.buyer_share,d.escrow_asset,d.escrow_issuer,
+    `SELECT d.buyer,d.seller,d.phase,d.revision,d.buyer_share,d.escrow_asset,d.escrow_issuer,
       d.amount_minor,d.funded_amount_minor,t.body
      FROM deals d JOIN terms t ON t.deal=d.id AND t.version=d.version
-     WHERE d.seller=? OR d.buyer=?`,
-    address,
-    address,
+     WHERE ${where}`,
+    ...args,
   );
   let active = 0,
     disputes = 0,
-    buying = 0;
+    buying = 0,
+    selling = 0;
   const buckets = new Map();
   const getBucket = (asset, issuer) => {
     const key = asset === "XLM" ? "XLM" : `${asset}:${issuer || ""}`;
@@ -777,8 +777,11 @@ export async function dashboard(address) {
     const b = getBucket(f.asset, f.issuer);
     if (!final(row.phase)) active++;
     if (casePhases.includes(row.phase)) disputes++;
-    if (row.seller === address) b.expected += BigInt(f.expectedSellerMinor);
-    else {
+    if (ownsWallet(user, row.seller)) {
+      selling++;
+      b.expected += BigInt(f.expectedSellerMinor);
+    }
+    if (ownsWallet(user, row.buyer)) {
       buying++;
       b.locked += BigInt(f.lockedMinor);
     }
@@ -818,7 +821,7 @@ export async function dashboard(address) {
     active,
     disputes,
     buying,
-    selling: rows.length - buying,
+    selling,
     buyerLockedStroops: xlmBucket?.buyerLockedMinor ?? "0",
     sellerExpectedStroops: xlmBucket?.sellerExpectedMinor ?? "0",
     primaryAsset: xlmBucket ? "XLM" : singleFallback?.asset ?? "USDC",

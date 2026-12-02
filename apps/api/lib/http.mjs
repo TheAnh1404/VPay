@@ -4,11 +4,14 @@ import {
   cookie,
   login,
   loginAccount,
+  ownsWallet,
   manageUser,
   origin,
   privileged,
   session,
   registerAccount,
+  selectWallet,
+  walletScope,
 } from "./accounts.mjs";
 import {
   ApiError,
@@ -146,7 +149,7 @@ export async function handle(req, rawPath = []) {
       return json({ ok: true }, registering ? 201 : 200, { "Set-Cookie": cookie(token) });
     }
     const user = await session(req);
-    actor = user.address ?? "guest";
+    actor = user.address ?? user.accountId;
     if (post && key === "auth/logout") {
       await run("DELETE FROM sessions WHERE hash=?", user.sessionHash);
       return json({ ok: true }, 200, { "Set-Cookie": cookie("") });
@@ -162,11 +165,9 @@ export async function handle(req, rawPath = []) {
     if (post && (key === "auth/wallet/challenge" || key === "auth/wallet/verify")) {
       insist(user.accountId, 403, "Vui lòng đăng nhập bằng email để liên kết ví");
       if (key.endsWith("/challenge")) {
-        insist(!user.address || user.address === b.address, 409, "Hãy chọn đúng ví đã liên kết với tài khoản VPay này");
         return json(await challenge(b.address, user.sessionHash));
       }
-      const linked = await login(b, user);
-      return json({ address: linked.address }, 200, { "Set-Cookie": cookie(linked.token) });
+      return json(await login(b, user));
     }
     if (key === "me") {
       let name = user.name;
@@ -181,13 +182,13 @@ export async function handle(req, rawPath = []) {
         address: user.address,
         name,
         ...(user.email ? { email: user.email } : {}),
+        ...(user.wallets ? { wallets: user.wallets } : {}),
         disabled: user.disabled ?? 0,
         resolver: user.resolver ?? 0,
         admin: canAdmin(user),
         network: networkName(),
       });
     }
-    insist(user.address, 403, "Hãy liên kết ví Varial để tiếp tục giao dịch", "WALLET_LINK_REQUIRED");
     if (
       !post &&
       path.length === 3 &&
@@ -195,36 +196,33 @@ export async function handle(req, rawPath = []) {
       path[2] === "terms"
     )
       return json(await offeredTerms(user, path[1]));
-    if (!post && key === "notifications")
-      return json(
-        await all(
-          "SELECT e.* FROM events e JOIN deals d ON e.deal=d.id WHERE (d.seller=? OR d.buyer=?) AND e.scope='parties' ORDER BY e.id DESC LIMIT 200",
-          actor,
-          actor,
-        ),
-      );
-    if (!post && key === "dashboard") return json(await dashboard(actor));
-    if (!post && key === "wallet/history")
-      return json(
-        await all(
-          "SELECT i.deal,i.hash,i.action,i.status,i.created FROM intents i JOIN deals d ON d.id=i.deal WHERE (d.buyer=? OR d.seller=?) AND i.action IN ('fund','release','cancel','decide') ORDER BY i.created DESC LIMIT 200",
-          actor,
-          actor,
-        ),
-      );
+    if (!post && key === "dashboard") return json(await dashboard(user));
+    if (!post && (key === "notifications" || key === "wallet/history")) {
+      const { where, args } = walletScope(user, "d.seller", "d.buyer");
+      return json(await all(
+        key === "notifications"
+          ? `SELECT e.* FROM events e JOIN deals d ON e.deal=d.id WHERE ${where} AND e.scope='parties' ORDER BY e.id DESC LIMIT 200`
+          : `SELECT i.deal,i.hash,i.action,i.status,i.created FROM intents i JOIN deals d ON d.id=i.deal WHERE ${where} AND i.action IN ('fund','release','cancel','decide') ORDER BY i.created DESC LIMIT 200`,
+        ...args,
+      ));
+    }
     if (post && key === "wallet/trustline/prepare") {
+      const wallet = selectWallet(user, b.walletAddress);
+      insist(!wallet.disabled, 403, "Ví này đang bị hạn chế");
       return json(
         await prepareChangeTrust(
-          actor,
+          wallet.address,
           b.assetCode ? string(b.assetCode, 12).toUpperCase() : "USDC",
           b.assetIssuer ? string(b.assetIssuer, 56) : usdcIssuer(),
         ),
       );
     }
     if (post && key === "wallet/trustline/submit") {
+      const wallet = selectWallet(user, b.walletAddress);
+      insist(!wallet.disabled, 403, "Ví này đang bị hạn chế");
       return json(
         await submitChangeTrust(
-          actor,
+          wallet.address,
           string(b.hash, 64),
           string(b.signedXdr, 60000),
         ),
@@ -232,10 +230,11 @@ export async function handle(req, rawPath = []) {
       );
     }
     if (!post && key === "wallet") {
+      const wallet = selectWallet(user, url.searchParams.get("address"));
       const issuer = usdcIssuer();
       const [acct, portfolio, policyInfo] = await Promise.all([
-        fetchHorizonAccount(actor, issuer),
-        dashboard(actor),
+        fetchHorizonAccount(wallet.address, issuer),
+        dashboard(user),
         stellarPolicyInfo(),
       ]);
       const xlmTotals = portfolio.totalsByAsset?.XLM;
@@ -283,7 +282,7 @@ export async function handle(req, rawPath = []) {
     if (key === "transactions" || key === "deals")
       return json(
         post
-          ? await create(user, b)
+          ? await create(selectWallet(user, b.walletAddress), b)
           : await list(
               user,
               url.searchParams.get("role"),
@@ -298,7 +297,7 @@ export async function handle(req, rawPath = []) {
       path[0] === "invites" &&
       path[2] === "accept"
     )
-      return json(await accept(user, path[1], b));
+      return json(await accept(selectWallet(user, b.walletAddress), path[1], b));
     if (!post && key === "cases") {
       insist(
         !user.disabled && user.resolver && !canAdmin(user),
@@ -369,25 +368,32 @@ export async function handle(req, rawPath = []) {
     ) {
       const [, id, op, eid] = path;
       auditDeal = id;
-      if (!post && !op) return json(await details(user, id));
+      let participant = user;
+      if (user.accountId) {
+        const d = await deal(id);
+        const address = ownsWallet(user, d.seller) ? d.seller : d.buyer;
+        insist(ownsWallet(user, address), 403, "Không có quyền xem hồ sơ");
+        participant = selectWallet(user, address);
+      }
+      if (!post && !op) return json(await details(participant, id));
       if (!post && op === "preflight" && !eid)
-        return json(await preflightDeal(user, id));
-      if (!post && op === "evidence" && eid) return await readFile(user, id, eid);
+        return json(await preflightDeal(participant, id));
+      if (!post && op === "evidence" && eid) return await readFile(participant, id, eid);
       insist(post && !eid, 404, "Không tìm thấy chức năng");
-      if (op === "quotes") return json(await createQuote(user, id), 201);
+      if (op === "quotes") return json(await createQuote(participant, id), 201);
       if (["terms", "leave", "cancel", "invite"].includes(op))
-        return json(await edit(user, id, op, b));
-      if (op === "prepare") return json(await prepare(user, id, b));
-      if (op === "submit") return json(await submit(user, id, b), 202);
+        return json(await edit(participant, id, op, b));
+      if (op === "prepare") return json(await prepare(participant, id, b));
+      if (op === "submit") return json(await submit(participant, id, b), 202);
       if (op === "reconcile") {
         const d = await deal(id);
-        access(user, d);
+        access(participant, d);
         if (d.contract) await reconcile(id, await stellar(d.contract));
-        return json(await details(user, id));
+        return json(await details(participant, id));
       }
-      if (op === "shipment") return json(await label(user, id, b), 201);
-      if (op === "evidence") return json(await file(user, id, b), 201);
-      if (op === "notes") return json(await note(user, id, b), 201);
+      if (op === "shipment") return json(await label(participant, id, b), 201);
+      if (op === "evidence") return json(await file(participant, id, b), 201);
+      if (op === "notes") return json(await note(participant, id, b), 201);
     }
     throw new ApiError(404, "Không tìm thấy chức năng");
   } catch (error) {

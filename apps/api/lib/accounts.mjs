@@ -9,13 +9,31 @@ import {
   string,
   verifyMessage,
 } from "./common.mjs";
-import { atomic, jsonText, log, one, run } from "./db.mjs";
+import { all, atomic, jsonText, log, one, run } from "./db.mjs";
 
 export const origin = () =>
   new URL(process.env.VPAY_ORIGIN || "http://localhost:3000").origin;
 export const admin = (address) =>
   Boolean(address && address === process.env.VPAY_ADMIN_ADDRESS);
 export const canAdmin = (user) => !user.accountId && admin(user.address);
+
+export function ownsWallet(user, address) {
+  return Boolean(address && (user.wallets ? user.wallets.includes(address) : user.address === address));
+}
+
+export function selectWallet(user, address) {
+  if (!user.accountId) return user;
+  insist(ownsWallet(user, address), 403, "Hãy chọn và xác nhận ví Varial cho giao dịch này", "WALLET_LINK_REQUIRED");
+  return { ...user, address, disabled: Number(user.disabledWallets.includes(address)) };
+}
+
+export function walletScope(user, ...columns) {
+  const wallet = user.accountId ? "IN (SELECT address FROM account_wallets WHERE account_id=?)" : "= ?";
+  return {
+    where: `(${columns.map((column) => `${column} ${wallet}`).join(" OR ")})`,
+    args: columns.map(() => user.accountId ?? user.address ?? null),
+  };
+}
 
 const SESSION_AGE = 86400;
 const ATTEMPT_WINDOW = 900;
@@ -120,7 +138,7 @@ export async function challenge(address, linkSession = null) {
   const message = [
     origin(),
     linkSession
-      ? "Liên kết hoặc xác thực lại ví cho tài khoản VPay đang đăng nhập."
+      ? "Xác nhận ví này để dùng cho giao dịch và lưu vào lịch sử của tài khoản VPay đang đăng nhập."
       : "Đăng nhập VPay và đồng ý điều khoản thử nghiệm Stellar Testnet.",
     address,
     id,
@@ -168,31 +186,18 @@ export async function login(body, accountSession = null) {
     if (accountSession) {
       const current = await one("SELECT account_id FROM sessions WHERE hash=? AND expires>?", accountSession.sessionHash, now());
       insist(current?.account_id === accountSession.accountId, 401, "Vui lòng đăng nhập lại");
-      const account = await one("SELECT id,name,address FROM accounts WHERE id=?", current.account_id);
-      insist(!account.address || account.address === row.address, 409, "Hãy chọn đúng ví đã liên kết với tài khoản VPay này");
-      const owner = await one("SELECT id FROM accounts WHERE address=?", row.address);
-      insist(!owner || owner.id === account.id, 409, "Ví này đã liên kết với một tài khoản VPay khác");
+      const account = await one("SELECT id,name FROM accounts WHERE id=?", current.account_id);
       await run(
         "INSERT INTO users(address,name,joined) VALUES(?,?,?) ON CONFLICT DO NOTHING",
         row.address, account.name, now(),
       );
-      if (!account.address) {
-        try {
-          const linked = await run(
-            "UPDATE accounts SET address=? WHERE id=? AND address IS NULL",
-            row.address, account.id,
-          );
-          insist(linked.changes, 409, "Tài khoản đã liên kết ví. Vui lòng đăng nhập lại.");
-        } catch (error) {
-          insist(error?.code !== "23505", 409, "Ví này đã liên kết với một tài khoản VPay khác");
-          throw error;
-        }
-        await run("UPDATE users SET name=? WHERE address=?", account.name, row.address);
-        await run("DELETE FROM sessions WHERE account_id=?", account.id);
-      } else {
-        await run("DELETE FROM sessions WHERE hash=?", accountSession.sessionHash);
-      }
-      return { address: row.address, token: await issueSession(null, account.id) };
+      await run(
+        "INSERT INTO account_wallets(address,account_id) VALUES(?,?) ON CONFLICT(address) DO NOTHING",
+        row.address, account.id,
+      );
+      const owner = await one("SELECT account_id FROM account_wallets WHERE address=?", row.address);
+      insist(owner?.account_id === account.id, 409, "Ví này đã được xác nhận bởi một tài khoản VPay khác");
+      return { address: row.address };
     }
     await run(
       "INSERT INTO users(address,name,joined) VALUES(?,?,?) ON CONFLICT DO NOTHING",
@@ -211,17 +216,26 @@ export async function session(req) {
   const identity =
     sessionHash &&
     (await one(
-      `SELECT u.address,COALESCE(u.name,a.name) AS name,u.disabled,u.resolver,
+      `SELECT u.address,COALESCE(a.name,u.name) AS name,u.disabled,u.resolver,
               s.created AS authenticated,s.account_id,a.email
        FROM sessions s LEFT JOIN accounts a ON a.id=s.account_id
-       LEFT JOIN users u ON u.address=COALESCE(s.address,a.address)
+       LEFT JOIN users u ON u.address=s.address
        WHERE s.hash=? AND s.expires>? AND (u.address IS NOT NULL OR a.id IS NOT NULL)`,
       sessionHash,
       now(),
     ));
   insist(identity, 401, "Vui lòng đăng nhập VPay");
   const { account_id: accountId, ...user } = identity;
-  return { ...user, accountId, resolver: accountId ? 0 : user.resolver, sessionHash };
+  if (!accountId) return { ...user, accountId, sessionHash };
+  const rows = await all(
+    "SELECT w.address,u.disabled FROM account_wallets w JOIN users u ON u.address=w.address WHERE w.account_id=? ORDER BY w.address",
+    accountId,
+  );
+  return {
+    ...user, accountId, resolver: 0, sessionHash,
+    wallets: rows.map((row) => row.address),
+    disabledWallets: rows.filter((row) => row.disabled).map((row) => row.address),
+  };
 }
 export function cookie(token) {
   return (
