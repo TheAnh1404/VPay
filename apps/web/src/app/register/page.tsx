@@ -1,14 +1,13 @@
+import { Suspense } from "react";
 import { AuthSplitShell } from "@/components/features/auth/AuthSplitShell";
-import { RegisterClient } from "@/components/features/auth/RegisterClient";
+import { LoginClient } from "@/components/features/auth/LoginClient";
 
 export default function Page() {
   return (
-    <AuthSplitShell
-      badgeText="Định danh ví Stellar • Không cần mật khẩu"
-      asideTitle="Chỉ cần ví Varial trên Stellar Testnet."
-      asideDescription="VPay tự động nhận diện hồ sơ người mua/người bán gắn với địa chỉ ví công khai G... thông qua chữ ký SEP-53."
-    >
-      <RegisterClient />
+    <AuthSplitShell>
+      <Suspense fallback={null}>
+        <LoginClient registering />
+      </Suspense>
     </AuthSplitShell>
   );
 }

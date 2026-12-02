@@ -1,173 +1,144 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-  WalletCards,
-} from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { AlertCircle, ArrowRight, Loader2, WalletCards } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { usePublicIdentity } from "@/components/live/session";
-import { truncateMiddle } from "@/lib/formatters";
-import { VPAY_ROUTES } from "@/lib/routes";
-import { STELLAR_TESTNET_PASSPHRASE } from "@/services/stellar.service";
+import { authDestination, authHref, VPAY_ROUTES } from "@/lib/routes";
+import { api } from "@/services/stellar.service";
 
-function resolveSafeNext(raw: string | null): string {
-  if (!raw) return VPAY_ROUTES.APP_DASHBOARD;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
-    return VPAY_ROUTES.APP_DASHBOARD;
-  }
-  return trimmed;
-}
-
-export function LoginClient() {
+export function LoginClient({ registering = false }: { registering?: boolean }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const nextPath = resolveSafeNext(searchParams.get("next"));
-  const { user, error: sessionError, load, connect } = usePublicIdentity();
-
+  const params = useSearchParams();
+  const next = authDestination(params.get("next"));
+  const { identity, error: sessionError, load, connect } = usePublicIdentity();
   const [busy, setBusy] = useState(false);
-  const [connectError, setConnectError] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (user) {
-      router.replace(nextPath);
-    }
-  }, [user, router, nextPath]);
+    if (identity) router.replace(next);
+  }, [identity, next, router]);
 
-  const handleConnect = async () => {
-    setConnectError(null);
+  async function run(action: () => Promise<unknown>) {
     setBusy(true);
+    setError("");
     try {
-      const signedInUser = await connect();
-      if (signedInUser) {
-        router.replace(nextPath);
-      }
+      await action();
     } catch (err) {
-      setConnectError(
-        err instanceof Error
-          ? err.message
-          : "Không thể kết nối ví Varial. Kiểm tra mạng Stellar Testnet."
-      );
+      setError(err instanceof Error ? err.message : "Vui lòng thử lại.");
     } finally {
       setBusy(false);
     }
-  };
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const password = String(form.get("password") ?? "");
+    if (registering && password !== form.get("confirmation")) {
+      setError("Mật khẩu nhập lại chưa khớp.");
+      return;
+    }
+    void run(async () => {
+      await api(registering ? "auth/register" : "auth/login", {
+        email: form.get("email"),
+        password,
+        ...(registering ? { name: form.get("name") } : {}),
+      });
+      if (!(await load())) throw new Error("Chưa tải được phiên. Vui lòng thử lại.");
+    });
+  }
+
+  const switching = identity || (identity === undefined && !sessionError);
 
   return (
     <Card className="rounded-2xl border-border bg-surface-lowest shadow-elevated">
       <CardContent className="space-y-6 p-6 sm:p-8">
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="emerald">Stellar Testnet</Badge>
-            <Badge variant="outline" className="font-mono-tabular text-[11px]">
-              SEP-53 Signature
-            </Badge>
-          </div>
           <h2 className="text-2xl font-bold tracking-tight text-vpay-ink">
-            Đăng nhập bằng ví Varial
+            {registering ? "Tạo tài khoản VPay" : "Đăng nhập VPay"}
           </h2>
           <p className="text-sm leading-relaxed text-vpay-muted">
-            Mở tiện ích Varial (Freighter), chọn mạng Stellar Testnet và ký
-            thông điệp SEP-53 để xác thực địa chỉ ví của bạn.
+            {registering
+              ? "Dùng một tài khoản để tham gia lời mời mua hàng và tạo giao dịch bán hàng."
+              : "Đăng nhập để tiếp tục giao dịch hoặc xem đơn mua và đơn bán của bạn."}
           </p>
         </div>
 
-        {(connectError || sessionError) && (
-          <Alert variant="destructive">
+        {(error || sessionError) && (
+          <Alert variant="destructive" role="alert">
             <AlertCircle className="h-4 w-4" />
-            <AlertTitle>Chưa thể xác thực ví</AlertTitle>
-            <AlertDescription className="space-y-2">
-              <p>{connectError || sessionError}</p>
-              {sessionError && (
-                <button
-                  type="button"
-                  onClick={() => void load()}
-                  className="inline-flex items-center gap-1 text-xs font-semibold underline"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  Kiểm tra lại phiên
-                </button>
-              )}
-            </AlertDescription>
+            <AlertDescription>{error || sessionError}</AlertDescription>
           </Alert>
         )}
 
-        {user ? (
-          <Alert variant="emerald">
-            <CheckCircle2 className="h-4 w-4" />
-            <AlertDescription>
-              Đã đăng nhập ví{" "}
-              <strong className="font-mono-tabular">
-                {truncateMiddle(user.address, 6, 4)}
-              </strong>
-              . Đang chuyển hướng...
-            </AlertDescription>
-          </Alert>
+        {switching ? (
+          <p className="flex items-center gap-2 text-sm text-vpay-muted" role="status">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {identity ? "Đang mở VPay…" : "Đang kiểm tra phiên đăng nhập…"}
+          </p>
         ) : (
-          <div className="space-y-4">
-            <div className="space-y-2.5 rounded-xl border border-border bg-surface-low p-4 text-xs text-vpay-muted">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-vpay-ink">Mạng yêu cầu</span>
-                <code className="font-mono-tabular rounded bg-surface-lowest px-2 py-0.5 text-[11px] font-semibold text-vpay-emerald-deep">
-                  {STELLAR_TESTNET_PASSPHRASE}
-                </code>
-              </div>
-              <p className="leading-relaxed">
-                Ký thông điệp SEP-53 là miễn phí (không phát sinh giao dịch
-                on-chain và không tốn XLM).
-              </p>
-            </div>
-
-            <Button
-              type="button"
-              variant="accent"
-              size="lg"
-              className="w-full"
-              disabled={busy || user === undefined}
-              onClick={handleConnect}
-            >
-              {busy || user === undefined ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {user === undefined
-                    ? "Đang kiểm tra phiên..."
-                    : "Đang chờ chữ ký Varial..."}
-                </>
-              ) : (
-                <>
-                  <WalletCards className="h-4 w-4" />
-                  Kết nối Varial &amp; Ký SEP-53
-                  <ArrowRight className="h-4 w-4" />
-                </>
+          <>
+            <form className="space-y-4" onSubmit={submit}>
+              {registering && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="auth-name">Tên hiển thị</Label>
+                  <Input id="auth-name" name="name" autoComplete="name" maxLength={80} required />
+                  <p className="text-xs text-vpay-muted">Tên này xuất hiện trên lời mời bạn gửi khi bán hàng.</p>
+                </div>
               )}
-            </Button>
-          </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="auth-email">Email</Label>
+                <Input id="auth-email" name="email" type="email" autoComplete="username" maxLength={254} required />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="auth-password">Mật khẩu</Label>
+                <Input
+                  id="auth-password"
+                  name="password"
+                  type="password"
+                  autoComplete={registering ? "new-password" : "current-password"}
+                  minLength={registering ? 15 : undefined}
+                  maxLength={256}
+                  aria-describedby={registering ? "password-hint" : undefined}
+                  required
+                />
+                {registering && <p id="password-hint" className="text-xs text-vpay-muted">Từ 15 đến 128 ký tự.</p>}
+              </div>
+              {registering && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="auth-confirmation">Nhập lại mật khẩu</Label>
+                  <Input id="auth-confirmation" name="confirmation" type="password" autoComplete="new-password" maxLength={256} required />
+                </div>
+              )}
+              <Button type="submit" variant="accent" size="lg" className="w-full" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {registering ? "Tạo tài khoản" : "Đăng nhập"}
+                {!busy && <ArrowRight className="h-4 w-4" />}
+              </Button>
+            </form>
+            {!registering && (
+              <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void run(connect)}>
+                <WalletCards className="h-4 w-4" />
+                Đăng nhập bằng ví Varial
+              </Button>
+            )}
+          </>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-vpay-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-sm">
+          <span className="text-vpay-muted">{registering ? "Bạn đã có tài khoản?" : "Bạn mới dùng VPay?"}</span>
           <Link
-            href={VPAY_ROUTES.RECOVERY}
+            href={authHref(registering ? VPAY_ROUTES.LOGIN : VPAY_ROUTES.REGISTER, next)}
             className="font-semibold text-vpay-emerald hover:underline"
           >
-            Trợ giúp khôi phục ví
-          </Link>
-          <Link
-            href={VPAY_ROUTES.ONBOARDING}
-            className="inline-flex items-center gap-1 font-semibold text-vpay-ink hover:text-vpay-emerald"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Hướng dẫn cài đặt Varial
+            {registering ? "Đăng nhập" : "Tạo tài khoản"}
           </Link>
         </div>
       </CardContent>

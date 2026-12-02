@@ -137,11 +137,17 @@ export interface HealthInfo {
 export interface LiveUser {
   address: string;
   name: string;
+  email?: string;
   admin: boolean;
   resolver: number;
   disabled: number;
   network?: StellarNetwork;
 }
+
+export type LiveIdentity = LiveUser | (Omit<LiveUser, "address" | "email"> & {
+  address: null;
+  email: string;
+});
 
 export interface LiveTerms {
   title: string;

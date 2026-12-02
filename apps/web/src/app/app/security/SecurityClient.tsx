@@ -69,7 +69,7 @@ export function SecurityClient() {
   const handleLogoutAll = async () => {
     if (
       !window.confirm(
-        "Đăng xuất tất cả thiết bị đang giữ phiên của ví này? Thao tác này yêu cầu phiên xác thực mới trong vòng 10 phút."
+        "Đăng xuất mọi thiết bị dùng cùng phương thức đăng nhập? Thao tác này yêu cầu xác thực trong vòng 10 phút."
       )
     ) {
       return;
@@ -108,11 +108,8 @@ export function SecurityClient() {
         <Clock className="h-4 w-4" />
         <AlertTitle>Cửa sổ xác thực đặc quyền 10 phút (600 giây)</AlertTitle>
         <AlertDescription className="text-xs leading-relaxed">
-          Phiên đăng nhập chuẩn có thời hạn 24 giờ qua cookie HttpOnly. Tuy
-          nhiên, các thao tác nhạy cảm như <strong>Đăng xuất mọi thiết bị</strong>{" "}
-          (cũng như nghiệp vụ Trọng tài / Quản trị) yêu cầu chữ ký SEP-53 gần
-          nhất không quá <strong>10 phút</strong>. Nếu quá hạn, bấm &quot;Xác
-          thực lại bằng Varial&quot; bên dưới.
+          Phiên đăng nhập có thời hạn 24 giờ. Để đăng xuất mọi thiết bị dùng cùng
+          phương thức đăng nhập, hãy đăng nhập hoặc xác thực lại trong vòng 10 phút.
         </AlertDescription>
       </Alert>
 

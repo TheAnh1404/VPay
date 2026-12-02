@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { stellarService } from "../../web/src/services/stellar.service.ts";
 import { inviteToken, stroops, xlm } from "../../web/src/components/live/model.ts";
+import { authDestination, authHref } from "../../web/src/lib/routes.ts";
+
+test("login returns to an internal invitation and discards external destinations", () => {
+  const invite = `/join/${"ab".repeat(32)}/agreement?view=full`;
+  const login = new URL(authHref("/login", invite), "https://vpay.example");
+  assert.equal(authDestination(login.searchParams.get("next")), invite);
+  for (const url of ["https://elsewhere.test", "//elsewhere.test", "/\\elsewhere.test", "/\t/elsewhere.test", "/app/../login"]) {
+    assert.equal(authDestination(url), "/app/dashboard");
+  }
+});
 
 test("checkout preserves one stroop, supports decimal commas and rejects amounts beyond the Stellar limit", () => {
   assert.equal(stroops("0,0000001"), "1");

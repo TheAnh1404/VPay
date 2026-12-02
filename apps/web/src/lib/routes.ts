@@ -111,6 +111,31 @@ export const VPAY_ROUTES = {
   ADMIN_POLICY: "/admin/policy",
 } as const;
 
+const RETURN_ORIGIN = "https://vpay.invalid";
+
+export function authDestination(raw: string | null): string {
+  const value = raw?.trim();
+  if (!value?.startsWith("/") || /^\/[\\/]/.test(value)) {
+    return VPAY_ROUTES.APP_DASHBOARD;
+  }
+  try {
+    const url = new URL(value, RETURN_ORIGIN);
+    if (
+      url.origin === RETURN_ORIGIN &&
+      /^\/(app|join|checkout|admin|arbitration|testnet)(?:\/|$)/.test(url.pathname)
+    ) {
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
+  } catch {
+    return VPAY_ROUTES.APP_DASHBOARD;
+  }
+  return VPAY_ROUTES.APP_DASHBOARD;
+}
+
+export function authHref(route: string, next: string): string {
+  return `${route}?${new URLSearchParams({ next: authDestination(next) })}`;
+}
+
 /**
  * @deprecated Retained temporarily only so unmigrated mock feature views compile
  * during Phase 2 migration. Do not reference in new or rewired code.

@@ -7,7 +7,6 @@ import {
   ShieldCheck,
   ArrowRight,
   Wallet,
-  LogIn,
   Menu,
   X,
 } from "lucide-react";
@@ -15,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/components/live/session";
 import { truncateMiddle } from "@/lib/formatters";
-import { VPAY_ROUTES } from "@/lib/routes";
+import { authHref, VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 export interface PublicHeaderProps {
@@ -34,19 +33,10 @@ const PUBLIC_NAV_LINKS = [
 export function PublicHeader({ className, compact = false }: PublicHeaderProps) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { user, connect } = useSession();
-  const [connecting, setConnecting] = useState(false);
-
-  const handleQuickConnect = async () => {
-    setConnecting(true);
-    try {
-      await connect();
-    } catch {
-      // Errors are surfaced on /login or WalletGate; header keeps flow non-blocking
-    } finally {
-      setConnecting(false);
-    }
-  };
+  const { user, identity } = useSession();
+  const onJoinPage = pathname === VPAY_ROUTES.JOIN_ROOT || pathname.startsWith(`${VPAY_ROUTES.JOIN_ROOT}/`);
+  const loginHref = onJoinPage ? authHref(VPAY_ROUTES.LOGIN, pathname) : VPAY_ROUTES.LOGIN;
+  const registerHref = onJoinPage ? authHref(VPAY_ROUTES.REGISTER, pathname) : VPAY_ROUTES.REGISTER;
 
   return (
     <header
@@ -128,31 +118,20 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
                   {truncateMiddle(user.address, 5, 4)}
                 </Link>
               </Button>
-            ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                asChild
-                className="hidden lg:inline-flex"
-              >
-                <Link href={VPAY_ROUTES.LOGIN}>
-                  <LogIn className="h-4 w-4" />
-                  Đăng nhập Varial
-                </Link>
-              </Button>
-            ))}
+            ) : null)}
 
-          <Button
-            variant="ghost"
-            size="sm"
-            asChild
-            className="hidden sm:inline-flex"
-          >
-            <Link href={VPAY_ROUTES.APP_DASHBOARD}>
-              <Wallet className="h-4 w-4" />
-              Bảng điều khiển
-            </Link>
-          </Button>
+          {user ? (
+            <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
+              <Link href={VPAY_ROUTES.APP_DASHBOARD}>
+                <Wallet className="h-4 w-4" />
+                Bảng điều khiển
+              </Link>
+            </Button>
+          ) : !identity ? (
+            <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
+              <Link href={registerHref}>Tạo tài khoản</Link>
+            </Button>
+          ) : null}
 
           {user ? (
             <Button variant="accent" size="sm" asChild>
@@ -162,16 +141,11 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
               </Link>
             </Button>
           ) : (
-            <Button
-              variant="accent"
-              size="sm"
-              type="button"
-              disabled={connecting}
-              onClick={handleQuickConnect}
-              asChild={false}
-            >
-              <span>{connecting ? "Đang kết nối..." : "Kết nối Varial"}</span>
-              <ArrowRight className="h-4 w-4" />
+            <Button variant="accent" size="sm" asChild>
+              <Link href={identity ? VPAY_ROUTES.APP_DASHBOARD : loginHref}>
+                {identity ? "Liên kết ví" : "Đăng nhập"}
+                <ArrowRight className="h-4 w-4" />
+              </Link>
             </Button>
           )}
         </div>
@@ -198,20 +172,20 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
             <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
               <Button variant="outline" size="sm" asChild className="flex-1">
                 <Link
-                  href={VPAY_ROUTES.LOGIN}
+                  href={identity ? VPAY_ROUTES.APP_DASHBOARD : loginHref}
                   onClick={() => setMobileMenuOpen(false)}
                 >
-                  {user ? truncateMiddle(user.address, 4, 4) : "Đăng nhập"}
+                  {identity ? "Bảng điều khiển" : "Đăng nhập"}
                 </Link>
               </Button>
-              <Button variant="default" size="sm" asChild className="flex-1">
+              {!identity && <Button variant="default" size="sm" asChild className="flex-1">
                 <Link
-                  href={VPAY_ROUTES.APP_DASHBOARD}
+                  href={registerHref}
                   onClick={() => setMobileMenuOpen(false)}
                 >
-                  Bảng điều khiển
+                  Tạo tài khoản
                 </Link>
-              </Button>
+              </Button>}
             </div>
           </nav>
         </div>

@@ -32,7 +32,7 @@ import {
   SessionProvider,
   useOptionalAccount,
   usePublicIdentity,
-  WalletGate,
+  UserSignInGate,
 } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import type { UserRole } from "@/types/vpay";
@@ -226,7 +226,7 @@ export function AppShell({
       );
     }
     if (!user) {
-      return <WalletGate connect={session.connect} />;
+      return <UserSignInGate session={session} />;
     }
     return children;
   };

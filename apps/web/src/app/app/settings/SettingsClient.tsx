@@ -10,7 +10,7 @@ import {
   User,
   Wallet,
 } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -86,11 +86,16 @@ export function SettingsClient() {
             Danh tính ví Stellar (SEP-53)
           </CardTitle>
           <CardDescription>
-            Tài khoản được định danh trực tiếp bằng địa chỉ ví Varial trên
-            Stellar Testnet
+            Địa chỉ ví Varial dùng để ký giao dịch trên Stellar Testnet
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 pt-5 text-sm">
+          {user.email && (
+            <div className="rounded-xl border border-border bg-surface-low p-4">
+              <div className="text-xs font-semibold text-vpay-muted">Email đăng nhập</div>
+              <p className="mt-1 break-all font-medium text-vpay-ink">{user.email}</p>
+            </div>
+          )}
           <div className="rounded-xl border border-border bg-surface-low p-4">
             <div className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
               Địa chỉ công khai (Public Key)

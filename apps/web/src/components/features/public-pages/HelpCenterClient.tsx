@@ -86,7 +86,7 @@ const HELP_ARTICLES: HelpArticle[] = [
       "Mở trang Đăng nhập VPay, bấm Kết nối Varial và ký thông điệp SEP-53 để tạo phiên an toàn.",
       "Nếu đổi máy hoặc hết hạn 24h, chỉ cần ký lại bằng đúng địa chỉ ví cũ.",
     ],
-    actionLabel: "Mở trang Đăng nhập Varial",
+    actionLabel: "Mở trang đăng nhập VPay",
     actionHref: VPAY_ROUTES.LOGIN,
   },
   {
@@ -164,7 +164,7 @@ const HELP_ARTICLES: HelpArticle[] = [
     title: "Khôi phục quyền truy cập khi đổi thiết bị hoặc mất phiên",
     readTime: "2 phút đọc",
     summary:
-      "VPay không lưu seed phrase hay mật khẩu. Khôi phục ví trong Varial và ký lại để mở toàn bộ đơn hàng.",
+      "Khôi phục đúng ví trong Varial rồi ký đăng nhập để mở lại các đơn hàng gắn với ví đó.",
     steps: [
       "Khôi phục địa chỉ ví Stellar của bạn ngay trong ứng dụng/tiện ích Varial.",
       "Đảm bảo ví đang chọn mạng Stellar Testnet.",

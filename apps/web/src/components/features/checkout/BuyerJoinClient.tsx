@@ -27,6 +27,7 @@ import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { useSession } from "@/components/live/session";
+import { InviteSignInButton } from "@/components/features/auth/InviteSignInButton";
 import {
   getDealAsset,
   getDealPrincipalMinor,
@@ -57,7 +58,6 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
 
   const [agreedHash, setAgreedHash] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [connecting, setConnecting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const loadInvite = useCallback(async () => {
@@ -85,20 +85,6 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
     void loadInvite();
   }, [loadInvite]);
 
-  const handleConnect = async () => {
-    setActionError(null);
-    setConnecting(true);
-    try {
-      await session.connect();
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Chưa kết nối được ví Varial"
-      );
-    } finally {
-      setConnecting(false);
-    }
-  };
-
   const handleAccept = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invite) return;
@@ -125,7 +111,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
     }
   };
 
-  if (session.user === undefined || loading) {
+  if (!session.error && (session.user === undefined || loading)) {
     return (
       <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
         <StateDisplay
@@ -149,7 +135,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
             "Liên kết mời đã hết hạn, bị thu hồi hoặc giao dịch đã có người mua khác giữ chỗ."
           }
           actionLabel="Thử tải lại"
-          onAction={() => void loadInvite()}
+          onAction={() => void (session.error ? session.load() : loadInvite())}
           secondaryActionLabel="Nhập mã mời khác"
           secondaryActionHref={VPAY_ROUTES.JOIN_ROOT}
         />
@@ -304,9 +290,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                   <WalletCards className="h-4 w-4" />
                   <AlertTitle>Đang xem bản tóm tắt công khai</AlertTitle>
                   <AlertDescription className="text-xs">
-                    Kết nối ví Varial ở cột bên phải để tải đầy đủ mô tả/tình
-                    trạng (<code>/invites/:token/terms</code>) và tiến hành giữ
-                    chỗ.
+                    Đăng nhập và liên kết ví Varial để xem đầy đủ thông tin hàng hóa và giữ chỗ.
                   </AlertDescription>
                 </Alert>
               )}
@@ -432,27 +416,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
 
               {!session.user ? (
                 <div className="space-y-3 pt-1">
-                  <Button
-                    type="button"
-                    variant="accent"
-                    size="lg"
-                    className="w-full"
-                    disabled={connecting}
-                    onClick={handleConnect}
-                  >
-                    {connecting ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Đang kết nối Varial...
-                      </>
-                    ) : (
-                      <>
-                        <WalletCards className="h-4 w-4" />
-                        Kết nối Varial để tiếp tục
-                        <ArrowRight className="h-4 w-4" />
-                      </>
-                    )}
-                  </Button>
+                  <InviteSignInButton next={VPAY_ROUTES.JOIN_INVITE(token)} />
                   <Button variant="outline" size="sm" className="w-full" asChild>
                     <Link href={VPAY_ROUTES.JOIN_AGREEMENT(token)}>
                       Xem toàn văn thỏa thuận 4 điều khoản

@@ -296,7 +296,8 @@ export const stellarService = {
   },
 
   async connectWallet(
-    _provider: "FREIGHTER" = "FREIGHTER"
+    _provider: "FREIGHTER" = "FREIGHTER",
+    forEmailAccount = false
   ): Promise<StellarWalletState> {
     const w = await varial();
     if (!(await w.isConnected()).isConnected) {
@@ -315,7 +316,8 @@ export const stellarService = {
       );
     }
     await checkNetwork(w);
-    const c = await api<{ id: string; message: string }>("auth/challenge", {
+    const authPath = forEmailAccount ? "auth/wallet" : "auth";
+    const c = await api<{ id: string; message: string }>(`${authPath}/challenge`, {
       address: a.address,
     });
     const sig = await w.signMessage(c.message, { address: a.address });
@@ -327,7 +329,7 @@ export const stellarService = {
         sig.error?.message || "Chữ ký ví SEP-53 không hợp lệ hoặc bị hủy."
       );
     }
-    await api("auth/verify", { id: c.id, signature: sig.signedMessage });
+    await api(`${authPath}/verify`, { id: c.id, signature: sig.signedMessage });
     return state(a.address);
   },
 

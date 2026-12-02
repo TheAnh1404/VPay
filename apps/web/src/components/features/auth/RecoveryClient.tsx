@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   ArrowRight,
-  CheckCircle2,
   KeyRound,
   Loader2,
   ShieldCheck,
@@ -17,22 +16,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { usePublicIdentity } from "@/components/live/session";
-import { VPAY_ROUTES } from "@/lib/routes";
+import { authDestination, VPAY_ROUTES } from "@/lib/routes";
 import { STELLAR_TESTNET_PASSPHRASE } from "@/services/stellar.service";
-
-function resolveSafeNext(raw: string | null): string {
-  if (!raw) return VPAY_ROUTES.APP_DASHBOARD;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
-    return VPAY_ROUTES.APP_DASHBOARD;
-  }
-  return trimmed;
-}
 
 export function RecoveryClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = resolveSafeNext(searchParams.get("next"));
+  const nextPath = authDestination(searchParams.get("next"));
   const { user, connect } = usePublicIdentity();
 
   const [busy, setBusy] = useState(false);

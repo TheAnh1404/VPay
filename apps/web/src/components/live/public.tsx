@@ -350,7 +350,7 @@ export function Home() {
             <Button variant="accent" size="lg" asChild>
               <Link href={VPAY_ROUTES.LOGIN}>
                 <WalletCards className="h-4 w-4" />
-                Đăng nhập Varial
+                Đăng nhập VPay
               </Link>
             </Button>
           </div>
@@ -386,7 +386,7 @@ export function Info({
       <AuthSplitShell
         badgeText="Khôi phục ví Stellar • Non-custodial"
         asideTitle="Khôi phục truy cập chỉ bằng đúng địa chỉ ví của bạn."
-        asideDescription="VPay không lưu khóa bí mật hay mật khẩu. Khôi phục ví trong Varial và ký lại SEP-53 để mở lại mọi đơn ký quỹ."
+        asideDescription="Khôi phục ví trong Varial và ký lại SEP-53 để mở lại các đơn ký quỹ gắn với ví đó."
       >
         <RecoveryClient />
       </AuthSplitShell>

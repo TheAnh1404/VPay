@@ -14,7 +14,6 @@ import {
   Lock,
   ShieldCheck,
   Truck,
-  WalletCards,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +25,7 @@ import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { useSession } from "@/components/live/session";
+import { InviteSignInButton } from "@/components/features/auth/InviteSignInButton";
 import {
   getDealAsset,
   getDealPrincipalMinor,
@@ -58,7 +58,6 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
   const [agreeInspection, setAgreeInspection] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [connecting, setConnecting] = useState(false);
 
   const loadInvite = useCallback(async () => {
     if (!sessionKnown) return;
@@ -84,20 +83,6 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
   useEffect(() => {
     void loadInvite();
   }, [loadInvite]);
-
-  const handleConnect = async () => {
-    setErrorMsg(null);
-    setConnecting(true);
-    try {
-      await session.connect();
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Chưa kết nối được ví Varial"
-      );
-    } finally {
-      setConnecting(false);
-    }
-  };
 
   const handleAcceptAndContinue = async () => {
     if (!invite) return;
@@ -126,7 +111,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
     }
   };
 
-  if (session.user === undefined || loading) {
+  if (!session.error && (session.user === undefined || loading)) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
         <StateDisplay variant="loading" />
@@ -146,7 +131,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
             "Liên kết mời có thể đã hết hạn hoặc bị người tạo thu hồi."
           }
           actionLabel="Thử lại"
-          onAction={() => void loadInvite()}
+          onAction={() => void (session.error ? session.load() : loadInvite())}
           secondaryActionLabel="Nhập mã mời khác"
           secondaryActionHref={VPAY_ROUTES.JOIN_ROOT}
         />
@@ -391,27 +376,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
               )}
 
               {!session.user ? (
-                <Button
-                  type="button"
-                  variant="accent"
-                  size="lg"
-                  className="w-full"
-                  disabled={connecting}
-                  onClick={handleConnect}
-                >
-                  {connecting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Đang kết nối Varial...
-                    </>
-                  ) : (
-                    <>
-                      <WalletCards className="h-4 w-4" />
-                      Kết nối Varial để chấp nhận
-                      <ArrowRight className="h-4 w-4" />
-                    </>
-                  )}
-                </Button>
+                <InviteSignInButton next={VPAY_ROUTES.JOIN_AGREEMENT(token)} />
               ) : invite.ownOffer ? (
                 <Button variant="default" className="w-full" asChild>
                   <Link href={VPAY_ROUTES.APP_TX_DETAIL(invite.id)}>

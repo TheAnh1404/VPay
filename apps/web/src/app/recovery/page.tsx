@@ -7,7 +7,7 @@ export default function Page() {
     <AuthSplitShell
       badgeText="Khôi phục ví Stellar • Non-custodial"
       asideTitle="Khôi phục truy cập chỉ bằng đúng địa chỉ ví của bạn."
-      asideDescription="VPay không lưu khóa bí mật hay mật khẩu. Khôi phục ví trong Varial và ký lại SEP-53 để mở lại mọi đơn ký quỹ."
+      asideDescription="Khôi phục ví trong Varial và ký lại SEP-53 để mở lại các đơn ký quỹ gắn với ví đó."
     >
       <Suspense fallback={null}>
         <RecoveryClient />

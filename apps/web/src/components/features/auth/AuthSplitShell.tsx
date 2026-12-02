@@ -24,17 +24,15 @@ interface AuthSplitShellProps {
 }
 
 const AUTH_NAV_SHORTCUTS = [
-  { label: "Đăng nhập Varial", href: VPAY_ROUTES.LOGIN },
-  { label: "Hướng dẫn tạo ví", href: VPAY_ROUTES.REGISTER },
   { label: "Thiết lập Testnet", href: VPAY_ROUTES.ONBOARDING },
-  { label: "Khôi phục truy cập", href: VPAY_ROUTES.RECOVERY },
+  { label: "Khôi phục ví", href: VPAY_ROUTES.RECOVERY },
 ];
 
 export function AuthSplitShell({
   children,
-  badgeText = "Varial SEP-53 × Stellar Testnet",
-  asideTitle = "Xác thực không mật khẩu bằng chữ ký ví Varial.",
-  asideDescription = "VPay dùng chữ ký thông điệp SEP-53 trên Stellar Testnet để mở khóa giao dịch ký quỹ XLM và hợp đồng thông minh Soroban.",
+  badgeText = "Stellar Testnet",
+  asideTitle = "Một tài khoản để mua và bán trên VPay.",
+  asideDescription = "Người bán tạo giao dịch và gửi lời mời. Người mua xem điều khoản, xác nhận và ký quỹ bằng ví Varial.",
   maxWidthClass = "max-w-md",
 }: AuthSplitShellProps) {
   const pathname = usePathname();
@@ -90,10 +88,10 @@ export function AuthSplitShell({
               <WalletCards className="mt-0.5 h-4 w-4 shrink-0 text-vpay-lime" />
               <div>
                 <p className="text-xs font-semibold text-white">
-                  Non-custodial: VPay không bao giờ giữ khóa bí mật
+                  Xác nhận giao dịch trong ví Varial
                 </p>
                 <p className="mt-0.5 text-[11px] text-white/65">
-                  Chỉ ký challenge SEP-53 trong tiện ích Varial để nhận cookie phiên HttpOnly 24h.
+                  Bạn dùng ví của mình để ký liên kết tài khoản và xác nhận giao dịch trên Stellar Testnet.
                 </p>
               </div>
             </div>
@@ -172,9 +170,6 @@ export function AuthSplitShell({
 
         <footer className="border-t border-border/80 bg-surface-lowest/80 px-4 py-3 sm:px-6">
           <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px]">
-            <span className="font-semibold uppercase tracking-wider text-vpay-muted">
-              Truy cập VPay:
-            </span>
             {AUTH_NAV_SHORTCUTS.map((item) => {
               const active = pathname === item.href;
               return (

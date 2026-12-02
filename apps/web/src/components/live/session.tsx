@@ -9,14 +9,17 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { WalletCards, ChevronRight } from "lucide-react";
 import { api, ApiFailure, stellarService } from "@/services/stellar.service";
+import { authHref, VPAY_ROUTES } from "@/lib/routes";
 import { StateDisplay } from "@/components/shared/StateDisplay";
+import { Button } from "@/components/ui/button";
 import { Feedback, useTask } from "./ui";
-import type { User } from "./model";
+import type { LiveIdentity, LiveUser } from "@/types/vpay";
 
 function useIdentity(enabled = true) {
-  const [user, set] = useState<User | null | undefined>(
+  const [identity, set] = useState<LiveIdentity | null | undefined>(
     enabled ? undefined : null
   );
   const [error, setError] = useState("");
@@ -24,7 +27,7 @@ function useIdentity(enabled = true) {
   const load = useCallback(async () => {
     setError("");
     try {
-      const u = await api<User>("me");
+      const u = await api<LiveIdentity>("me");
       set(u);
       return u;
     } catch (e) {
@@ -46,11 +49,11 @@ function useIdentity(enabled = true) {
   }, [enabled, load]);
 
   const connect = useCallback(async () => {
-    await stellarService.connectWallet();
+    await stellarService.connectWallet("FREIGHTER", Boolean(identity?.email));
     const u = await load();
-    if (!u) throw new Error("Vui lòng kiểm tra lại phiên đăng nhập.");
+    if (!u?.address) throw new Error("Vui lòng kiểm tra lại phiên đăng nhập.");
     return u;
-  }, [load]);
+  }, [identity?.email, load]);
 
   const disconnect = useCallback(async () => {
     await stellarService.disconnectWallet();
@@ -58,7 +61,8 @@ function useIdentity(enabled = true) {
   }, []);
 
   return {
-    user,
+    user: identity?.address ? identity : identity === undefined ? undefined : null,
+    identity,
     error,
     load,
     connect,
@@ -98,7 +102,7 @@ export function useAccount() {
 }
 
 export function hasPortalAccess(
-  user: User | null | undefined,
+  user: LiveUser | null | undefined,
   area: "user" | "admin" | "resolver"
 ): boolean {
   if (!user) return false;
@@ -110,9 +114,13 @@ export function hasPortalAccess(
 
 export function WalletGate({
   connect,
+  disconnect,
+  linking = false,
   title = "Đăng nhập bằng ví Stellar",
 }: {
   connect: () => Promise<unknown>;
+  disconnect?: () => Promise<void>;
+  linking?: boolean;
   title?: string;
 }) {
   const t = useTask();
@@ -122,11 +130,12 @@ export function WalletGate({
         <WalletCards size={28} />
       </div>
       <h1 className="text-2xl font-bold tracking-tight text-vpay-ink">
-        {title}
+        {linking ? "Liên kết ví để bắt đầu giao dịch" : title}
       </h1>
       <p className="text-sm leading-relaxed text-vpay-muted">
-        Mở Varial (Freighter), chọn Stellar Testnet và ký thông điệp SEP-53 để
-        xác nhận địa chỉ ví.
+        {linking
+          ? "Mở Varial và chọn Stellar Testnet. Ký một lần để liên kết ví với tài khoản VPay và dùng cùng ví khi mua hoặc bán."
+          : "Mở Varial (Freighter), chọn Stellar Testnet và ký thông điệp SEP-53 để xác nhận địa chỉ ví."}
       </p>
       <button
         type="button"
@@ -138,16 +147,44 @@ export function WalletGate({
           })
         }
       >
-        Kết nối Varial <ChevronRight size={16} />
+        {t.busy ? "Đang xử lý…" : linking ? "Liên kết ví Varial" : "Kết nối Varial"} <ChevronRight size={16} />
       </button>
       <Feedback task={t} />
-      <Link
-        className="text-sm font-semibold text-vpay-emerald underline underline-offset-4"
-        href="/recovery"
-      >
-        Trợ giúp đăng nhập
-      </Link>
+      <div className="flex flex-wrap items-center gap-4 text-sm font-semibold">
+        <Link className="text-vpay-emerald underline underline-offset-4" href={VPAY_ROUTES.RECOVERY}>
+          Trợ giúp về ví
+        </Link>
+        {linking && (
+          <Link className="text-vpay-emerald underline underline-offset-4" href={VPAY_ROUTES.JOIN_ROOT}>
+            Tôi có mã mời
+          </Link>
+        )}
+        {disconnect && (
+          <Button variant="ghost" disabled={t.busy} onClick={() => t.run(disconnect)}>
+            Đăng xuất
+          </Button>
+        )}
+      </div>
     </section>
+  );
+}
+
+export function UserSignInGate({ session }: { session: Session }) {
+  const router = useRouter();
+  useEffect(() => {
+    if (session.identity !== null) return;
+    const { pathname, search } = window.location;
+    router.replace(authHref(VPAY_ROUTES.LOGIN, pathname + search));
+  }, [router, session.identity]);
+  if (session.identity) {
+    return <WalletGate connect={session.connect} disconnect={session.disconnect} linking />;
+  }
+  return (
+    <StateDisplay
+      variant="loading"
+      title="Đang mở trang đăng nhập…"
+      description="VPay sẽ đưa bạn trở lại giao dịch sau khi đăng nhập."
+    />
   );
 }
 
@@ -165,6 +202,7 @@ export function Portal({
 }) {
   const s = useIdentity(true);
   const permitted = hasPortalAccess(s.user, area);
+  const staffSignIn = area !== "user" && (!s.user || s.identity?.email);
 
   const gateTitle =
     area === "admin"
@@ -187,9 +225,16 @@ export function Portal({
             <StateDisplay variant="loading" />
           )}
         </div>
+      ) : staffSignIn ? (
+        <div className="min-h-screen bg-surface px-4 py-12">
+          <WalletGate connect={async () => {
+            await stellarService.connectWallet();
+            await s.load();
+          }} title={gateTitle} />
+        </div>
       ) : !s.user ? (
         <div className="min-h-screen bg-surface px-4 py-12">
-          <WalletGate connect={s.connect} title={gateTitle} />
+          <UserSignInGate session={s} />
         </div>
       ) : !permitted ? (
         <div className="mx-auto max-w-3xl px-4 py-12">
