@@ -117,7 +117,7 @@ fn load(e: &Env, id: &BytesN<32>) -> Escrow {
 }
 
 fn save(e: &Env, id: &BytesN<32>, s: &mut Escrow) {
-    s.revision += 1;
+    s.revision = s.revision.checked_add(1).unwrap_or_else(|| panic_with_error!(e, Error::Conflict));
     e.storage().persistent().set(id, s);
     refresh(e, id);
     e.events().publish((symbol_short!("escrow"), id.clone()), (s.revision, s.phase));
@@ -140,7 +140,8 @@ fn try_payout(
         return 0;
     }
     let key = ClaimKey::Unclaimed(id.clone(), to.clone());
-    let next = e.storage().persistent().get::<_, i128>(&key).unwrap_or(0) + amount;
+    let current = e.storage().persistent().get::<_, i128>(&key).unwrap_or(0);
+    let next = current.checked_add(amount).unwrap_or_else(|| panic_with_error!(e, Error::Invalid));
     e.storage().persistent().set(&key, &next);
     let target = ttl_target(e);
     e.storage().persistent().extend_ttl(&key, target / 2, target);
@@ -181,9 +182,11 @@ impl VPayEscrowContract {
     pub fn __constructor(e: Env, token: Address, coordinator: Address, admin: Address) {
         let vault = e.current_contract_address();
         check(&e, coordinator != admin
+            && coordinator != vault && admin != vault
             && token != coordinator && token != admin && token != vault, Error::Invalid);
         e.storage().instance().set(&symbol_short!("config"), &Config { token, coordinator, admin });
         e.storage().instance().set(&symbol_short!("paused"), &false);
+        extend_instance(&e);
     }
 
     pub fn version(_e: Env) -> u32 { 2 }
@@ -196,6 +199,9 @@ impl VPayEscrowContract {
         e.storage().persistent().get(&ClaimKey::Unclaimed(id, party)).unwrap_or(0)
     }
 
+    /// Rotates the coordinator address. Admin-only; rejects admin, token, and contract
+    /// vault addresses. Operators should always use a dedicated coordinator account distinct
+    /// from active escrow participants (buyer, seller, resolver).
     pub fn set_coordinator(e: Env, new_coordinator: Address) {
         let mut c = config(&e);
         c.admin.require_auth();
@@ -229,19 +235,23 @@ impl VPayEscrowContract {
     pub fn fund(e: Env, id: BytesN<32>, offer: Offer) {
         check(&e, !paused(&e), Error::Conflict);
         let c = config(&e);
+        let vault = e.current_contract_address();
         c.coordinator.require_auth();
-        offer.buyer.require_auth();
         let now = e.ledger().timestamp();
         check(&e, !e.storage().persistent().has(&id), Error::Conflict);
         check(&e, now < offer.fund_until, Error::Time);
         check(&e, offer.amount > 0 && offer.buyer != offer.seller
             && offer.buyer != c.coordinator && offer.seller != c.coordinator
-            && offer.buyer != c.admin && offer.seller != c.admin, Error::Invalid);
+            && offer.buyer != c.admin && offer.seller != c.admin
+            && offer.buyer != c.token && offer.seller != c.token
+            && offer.buyer != vault && offer.seller != vault, Error::Invalid);
         for window in [offer.inspection, offer.ship_window, offer.return_window] {
             check(&e, (1..=2_592_000).contains(&window), Error::Invalid);
         }
-        token::Client::new(&e, &c.token).transfer(&offer.buyer, &e.current_contract_address(), &offer.amount);
-        let deadline = now + offer.ship_window;
+        let deadline = now.checked_add(offer.ship_window)
+            .unwrap_or_else(|| panic_with_error!(&e, Error::Time));
+        offer.buyer.require_auth();
+        token::Client::new(&e, &c.token).transfer(&offer.buyer, &vault, &offer.amount);
         let ev = FundedEvent {
             token: c.token,
             buyer: offer.buyer.clone(),
@@ -302,16 +312,22 @@ impl VPayEscrowContract {
         save(&e, &id, &mut s);
     }
 
+    /// Records verified delivery and opens the inspection window `[at, at + inspection)`.
+    /// Rejects late reports where `now >= at + inspection` (`Error::Time`) so the inspecting
+    /// party can never be deprived of their inspection window; late carrier reports must be
+    /// escalated via `incident()` for resolver arbitration.
     pub fn delivered(e: Env, id: BytesN<32>, at: u64) {
         config(&e).coordinator.require_auth();
         let mut s = load(&e, &id);
         check(&e, matches!(s.phase, Phase::Shipped | Phase::ReturnRequired), Error::Conflict);
         let now = e.ledger().timestamp();
-        check(&e, s.since <= at && at <= now && now < at + s.offer.inspection, Error::Time);
+        let deadline = at.checked_add(s.offer.inspection)
+            .unwrap_or_else(|| panic_with_error!(&e, Error::Time));
+        check(&e, s.since <= at && at <= now && now < deadline, Error::Time);
         if s.phase == Phase::ReturnRequired { check(&e, at <= s.deadline, Error::Time); }
         s.phase = if s.phase == Phase::Shipped { Phase::Inspecting } else { Phase::ReturnInspect };
         s.since = at;
-        s.deadline = at + s.offer.inspection;
+        s.deadline = deadline;
         save(&e, &id, &mut s);
     }
 
@@ -375,8 +391,9 @@ impl VPayEscrowContract {
         let mut s = load(&e, &id);
         check(&e, revision == s.revision, Error::Conflict);
         check(&e, matches!(s.phase, Phase::Disputed | Phase::ReturnDisputed), Error::Conflict);
-        check(&e, resolver != c.admin && resolver != c.coordinator &&
-            resolver != s.offer.buyer && resolver != s.offer.seller, Error::Forbidden);
+        check(&e, resolver != c.admin && resolver != c.coordinator
+            && resolver != c.token && resolver != e.current_contract_address()
+            && resolver != s.offer.buyer && resolver != s.offer.seller, Error::Forbidden);
         s.resolver = Some(resolver);
         save(&e, &id, &mut s);
     }
@@ -390,9 +407,12 @@ impl VPayEscrowContract {
         s.decision = Some(decision);
         if needs_return {
             check(&e, s.phase == Phase::Disputed && buyer_share > 0, Error::Invalid);
+            let since = e.ledger().timestamp();
+            let deadline = since.checked_add(s.offer.return_window)
+                .unwrap_or_else(|| panic_with_error!(&e, Error::Time));
             s.phase = Phase::ReturnRequired;
-            s.since = e.ledger().timestamp();
-            s.deadline = s.since + s.offer.return_window;
+            s.since = since;
+            s.deadline = deadline;
             s.buyer_share = buyer_share;
             save(&e, &id, &mut s);
         } else { pay(&e, &id, &mut s, buyer_share); }

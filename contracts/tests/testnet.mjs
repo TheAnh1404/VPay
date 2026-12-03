@@ -23,19 +23,34 @@ const arbitrated = ["split", "refund", "return", "return-dispute"].includes(
   scenario,
 );
 const network = sdk.Networks.TESTNET;
+const nativeTokenSac = sdk.Asset.native().contractId(network);
 const contractId =
     process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC ||
     process.env.SOROBAN_ESCROW_CONTRACT_ID,
-  usdcIssuer = process.env.VPAY_USDC_ISSUER || "",
-  expectedTokenSac =
-    process.env.VPAY_TOKEN_SAC_ADDRESS ||
-    (usdcIssuer
-      ? new sdk.Asset("USDC", usdcIssuer).contractId(network)
-      : sdk.Asset.native().contractId(network)),
-  isUsdc = Boolean(usdcIssuer || process.env.VPAY_TOKEN_SAC_ADDRESS),
+  usdcIssuer = (process.env.VPAY_USDC_ISSUER || "").trim(),
+  configuredTokenSac = (process.env.VPAY_TOKEN_SAC_ADDRESS || "").trim(),
+  derivedUsdcSac = usdcIssuer
+    ? new sdk.Asset("USDC", usdcIssuer).contractId(network)
+    : "",
+  expectedTokenSac = configuredTokenSac || derivedUsdcSac || nativeTokenSac,
+  isUsdc = expectedTokenSac !== nativeTokenSac,
   carrierKey = process.env.VPAY_LOGISTICS_SECRET;
 assert(contractId, "Set the deployed Testnet contract ID");
 new sdk.Contract(contractId);
+new sdk.Contract(expectedTokenSac);
+if (configuredTokenSac && derivedUsdcSac) {
+  assert.equal(
+    configuredTokenSac,
+    derivedUsdcSac,
+    `VPAY_TOKEN_SAC_ADDRESS (${configuredTokenSac}) does not match USDC SAC derived from VPAY_USDC_ISSUER (${derivedUsdcSac})`,
+  );
+}
+if (isUsdc) {
+  assert(
+    usdcIssuer,
+    "VPAY_TOKEN_SAC_ADDRESS is a non-native SAC, so VPAY_USDC_ISSUER must also be set to verify Circle USDC trustlines and balances (or unset VPAY_TOKEN_SAC_ADDRESS / set it to the native XLM SAC for legacy XLM mode)",
+  );
+}
 assert(
   carrierKey?.length >= 32,
   "Set the simulated carrier credential in the acceptance runner",
@@ -234,17 +249,34 @@ function toBaseUnits(decimalStr) {
   const [units, fraction = ""] = String(decimalStr).split(".");
   return BigInt(units) * 10000000n + BigInt(fraction.padEnd(7, "0").slice(0, 7));
 }
+async function simulateReadOnly(fnName, sourceAddress) {
+  const contract = new sdk.Contract(contractId);
+  const simAccount = new sdk.Account(sourceAddress, "0");
+  const tx = new sdk.TransactionBuilder(simAccount, {
+    fee: sdk.BASE_FEE,
+    networkPassphrase: network,
+  })
+    .addOperation(contract.call(fnName))
+    .setTimeout(30)
+    .build();
+  const sim = await rpc.simulateTransaction(tx);
+  assert(
+    sdk.rpc.Api.isSimulationSuccess(sim) && sim.result,
+    `Failed to simulate ${fnName}() on ${contractId}: ${sim.error || "missing result"}`,
+  );
+  assert(
+    !sim.restorePreamble,
+    `Contract ${contractId} requires ledger restoration before ${fnName}() can run`,
+  );
+  return sdk.scValToNative(sim.result.retval);
+}
 async function verifyContractSettings() {
   const instance = await rpc.getContractData(
     contractId,
     sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
   );
-  const item = instance.val
-    .contractData()
-    .val()
-    .instance()
-    .storage()
-    .find((k) => sdk.scValToNative(k.key()) === "config");
+  const storage = instance.val.contractData().val().instance().storage() ?? [];
+  const item = storage.find((k) => sdk.scValToNative(k.key()) === "config");
   const cfg = item && sdk.scValToNative(item.val());
   assert(cfg, "Missing contract instance config");
   assert.equal(
@@ -252,9 +284,55 @@ async function verifyContractSettings() {
     expectedTokenSac,
     `Contract token SAC mismatch: got ${cfg.token}, expected ${expectedTokenSac}`,
   );
-  if (process.env.VPAY_ADMIN_ADDRESS) {
-    assert.equal(cfg.admin, process.env.VPAY_ADMIN_ADDRESS);
+  const expectedAdmin = (process.env.VPAY_ADMIN_ADDRESS || "").trim();
+  if (expectedAdmin) {
+    assert.equal(
+      cfg.admin,
+      expectedAdmin,
+      `Contract admin mismatch: got ${cfg.admin}, expected ${expectedAdmin}`,
+    );
   }
+  const configuredCoordAddr = (
+    process.env.VPAY_COORDINATOR_ADDRESS || ""
+  ).trim();
+  const configuredCoordSecret = (
+    process.env.VPAY_COORDINATOR_SECRET || ""
+  ).trim();
+  const derivedCoordAddr = configuredCoordSecret
+    ? sdk.Keypair.fromSecret(configuredCoordSecret).publicKey()
+    : "";
+  if (configuredCoordAddr && derivedCoordAddr) {
+    assert.equal(
+      configuredCoordAddr,
+      derivedCoordAddr,
+      "VPAY_COORDINATOR_ADDRESS does not match VPAY_COORDINATOR_SECRET",
+    );
+  }
+  const expectedCoordinator = configuredCoordAddr || derivedCoordAddr;
+  if (expectedCoordinator) {
+    assert.equal(
+      cfg.coordinator,
+      expectedCoordinator,
+      `Contract coordinator mismatch: got ${cfg.coordinator}, expected ${expectedCoordinator}`,
+    );
+  }
+  const simSource = sdk.StrKey.isValidEd25519PublicKey(cfg.coordinator)
+    ? cfg.coordinator
+    : sdk.StrKey.isValidEd25519PublicKey(cfg.admin)
+      ? cfg.admin
+      : sdk.Keypair.random().publicKey();
+  const contractVersion = await simulateReadOnly("version", simSource);
+  assert.equal(
+    contractVersion,
+    2,
+    `Expected escrow contract version 2, got ${String(contractVersion)}`,
+  );
+  const contractPaused = await simulateReadOnly("is_paused", simSource);
+  assert.equal(
+    contractPaused,
+    false,
+    `Contract ${contractId} is paused (is_paused() === true)`,
+  );
 }
 async function xlmBalance(address) {
   const acct = await horizon.loadAccount(address);

@@ -1,9 +1,10 @@
 use super::*;
-use soroban_sdk::testutils::{Address as _, Ledger};
+use soroban_sdk::testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke};
+use soroban_sdk::{IntoVal, Val, Vec};
 
 struct Fixture {
     e: Env, contract: Address, asset: Address, buyer: Address, seller: Address,
-    resolver: Address, admin: Address, id: BytesN<32>, offer: Offer,
+    resolver: Address, admin: Address, coordinator: Address, id: BytesN<32>, offer: Offer,
 }
 impl Fixture {
     fn new() -> Self {
@@ -17,17 +18,28 @@ impl Fixture {
         let admin = Address::generate(&e);
         let resolver = Address::generate(&e);
         let coordinator = Address::generate(&e);
-        let contract = e.register(VPayEscrowContract, (asset.clone(), coordinator, admin.clone()));
+        let contract = e.register(VPayEscrowContract, (asset.clone(), coordinator.clone(), admin.clone()));
         token::StellarAssetClient::new(&e, &asset).mint(&buyer, &1000);
         let offer = Offer { buyer: buyer.clone(), seller: seller.clone(), amount: 100,
             terms: BytesN::from_array(&e, &[2;32]), inspection: 259200, ship_window: 600,
             return_window: 7200, fund_until: 1300 };
         let id = BytesN::from_array(&e, &[1;32]);
-        Self {e,contract,asset,buyer,seller,resolver,admin,id,offer}
+        Self {e,contract,asset,buyer,seller,resolver,admin,coordinator,id,offer}
     }
     fn c(&self) -> VPayEscrowContractClient<'_> { VPayEscrowContractClient::new(&self.e,&self.contract) }
     fn balance(&self, a: &Address) -> i128 { token::Client::new(&self.e,&self.asset).balance(a) }
     fn at(&self,t: u64) { self.e.ledger().with_mut(|l| l.timestamp=t); }
+    fn mock_auth(&self, who: &Address, fn_name: &str, args: Vec<Val>) {
+        self.e.mock_auths(&[MockAuth {
+            address: who,
+            invoke: &MockAuthInvoke {
+                contract: &self.contract,
+                fn_name,
+                args,
+                sub_invokes: &[],
+            },
+        }]);
+    }
     fn fund(&self) { self.c().fund(&self.id,&self.offer); }
     fn delivered(&self) {
         self.fund();
@@ -266,5 +278,393 @@ fn frozen_recipient_falls_back_to_claim() {
     assert_eq!(f.balance(&f.contract), 0);
     assert_eq!(f.c().unclaimed(&f.id, &f.seller), 0);
     assert!(f.c().try_claim(&f.id, &f.seller).is_err());
+}
+
+#[test]
+fn unauthorized_admin_controls_are_rejected() {
+    let f = Fixture::new();
+    let outsider = Address::generate(&f.e);
+    let next_coord = Address::generate(&f.e);
+
+    // Non-admin cannot rotate coordinator.
+    f.mock_auth(&f.coordinator, "set_coordinator", (next_coord.clone(),).into_val(&f.e));
+    assert!(f.c().try_set_coordinator(&next_coord).is_err());
+    f.mock_auth(&outsider, "set_coordinator", (next_coord.clone(),).into_val(&f.e));
+    assert!(f.c().try_set_coordinator(&next_coord).is_err());
+    assert_eq!(f.c().settings().coordinator, f.coordinator);
+
+    // Admin can rotate coordinator.
+    f.mock_auth(&f.admin, "set_coordinator", (next_coord.clone(),).into_val(&f.e));
+    f.c().set_coordinator(&next_coord);
+    assert_eq!(f.c().settings().coordinator, next_coord);
+
+    // Non-admin cannot toggle pause.
+    f.mock_auth(&next_coord, "set_paused", (true,).into_val(&f.e));
+    assert!(f.c().try_set_paused(&true).is_err());
+    f.mock_auth(&f.buyer, "set_paused", (true,).into_val(&f.e));
+    assert!(f.c().try_set_paused(&true).is_err());
+    assert!(!f.c().is_paused());
+
+    // Admin can toggle pause and unpause.
+    f.mock_auth(&f.admin, "set_paused", (true,).into_val(&f.e));
+    f.c().set_paused(&true);
+    assert!(f.c().is_paused());
+    f.mock_auth(&f.admin, "set_paused", (false,).into_val(&f.e));
+    f.c().set_paused(&false);
+    assert!(!f.c().is_paused());
+
+    // Non-admin cannot assign resolver in Disputed.
+    f.e.mock_all_auths();
+    f.delivered();
+    f.c().dispute(&f.id, &f.buyer, &f.offer.terms);
+    let rev = f.c().get(&f.id).revision;
+    f.mock_auth(&next_coord, "assign", (f.id.clone(), rev, f.resolver.clone()).into_val(&f.e));
+    assert!(f.c().try_assign(&f.id, &rev, &f.resolver).is_err());
+    f.mock_auth(&f.buyer, "assign", (f.id.clone(), rev, f.resolver.clone()).into_val(&f.e));
+    assert!(f.c().try_assign(&f.id, &rev, &f.resolver).is_err());
+    assert_eq!(f.c().get(&f.id).resolver, None);
+
+    // Admin can assign resolver.
+    f.mock_auth(&f.admin, "assign", (f.id.clone(), rev, f.resolver.clone()).into_val(&f.e));
+    f.c().assign(&f.id, &rev, &f.resolver);
+    assert_eq!(f.c().get(&f.id).resolver, Some(f.resolver.clone()));
+}
+
+#[test]
+fn unauthorized_coordinator_actions_are_rejected() {
+    // Non-coordinator cannot call shipped, delivered, or incident.
+    let f = Fixture::new();
+    f.fund();
+
+    f.mock_auth(&f.admin, "shipped", (f.id.clone(), 1000u64).into_val(&f.e));
+    assert!(f.c().try_shipped(&f.id, &1000).is_err());
+    f.mock_auth(&f.seller, "shipped", (f.id.clone(), 1000u64).into_val(&f.e));
+    assert!(f.c().try_shipped(&f.id, &1000).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Funded);
+
+    f.mock_auth(&f.coordinator, "shipped", (f.id.clone(), 1000u64).into_val(&f.e));
+    f.c().shipped(&f.id, &1000);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Shipped);
+
+    f.at(1100);
+    f.mock_auth(&f.admin, "delivered", (f.id.clone(), 1100u64).into_val(&f.e));
+    assert!(f.c().try_delivered(&f.id, &1100).is_err());
+    f.mock_auth(&f.buyer, "delivered", (f.id.clone(), 1100u64).into_val(&f.e));
+    assert!(f.c().try_delivered(&f.id, &1100).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Shipped);
+
+    f.mock_auth(&f.coordinator, "delivered", (f.id.clone(), 1100u64).into_val(&f.e));
+    f.c().delivered(&f.id, &1100);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Inspecting);
+
+    let rev = f.c().get(&f.id).revision;
+    f.mock_auth(&f.admin, "incident", (f.id.clone(), rev, f.offer.terms.clone()).into_val(&f.e));
+    assert!(f.c().try_incident(&f.id, &rev, &f.offer.terms).is_err());
+    f.mock_auth(&f.buyer, "incident", (f.id.clone(), rev, f.offer.terms.clone()).into_val(&f.e));
+    assert!(f.c().try_incident(&f.id, &rev, &f.offer.terms).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Inspecting);
+
+    f.mock_auth(&f.coordinator, "incident", (f.id.clone(), rev, f.offer.terms.clone()).into_val(&f.e));
+    f.c().incident(&f.id, &rev, &f.offer.terms);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Disputed);
+
+    // Non-coordinator cannot finalize cancel.
+    let f = Fixture::new();
+    f.fund();
+    f.c().request_cancel(&f.id);
+    f.mock_auth(&f.buyer, "cancel", (f.id.clone(), 1000u64).into_val(&f.e));
+    assert!(f.c().try_cancel(&f.id, &1000).is_err());
+    f.mock_auth(&f.admin, "cancel", (f.id.clone(), 1000u64).into_val(&f.e));
+    assert!(f.c().try_cancel(&f.id, &1000).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::CancelPending);
+
+    f.mock_auth(&f.coordinator, "cancel", (f.id.clone(), 1000u64).into_val(&f.e));
+    f.c().cancel(&f.id, &1000);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Refunded);
+    assert_eq!(f.balance(&f.buyer), 1000);
+}
+
+#[test]
+fn unauthorized_party_and_resolver_actions_are_rejected() {
+    // request_cancel: only buyer may request.
+    let f = Fixture::new();
+    f.fund();
+    f.mock_auth(&f.seller, "request_cancel", (f.id.clone(),).into_val(&f.e));
+    assert!(f.c().try_request_cancel(&f.id).is_err());
+    f.mock_auth(&f.coordinator, "request_cancel", (f.id.clone(),).into_val(&f.e));
+    assert!(f.c().try_request_cancel(&f.id).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Funded);
+    f.mock_auth(&f.buyer, "request_cancel", (f.id.clone(),).into_val(&f.e));
+    f.c().request_cancel(&f.id);
+    assert_eq!(f.c().get(&f.id).phase, Phase::CancelPending);
+
+    // release(true) in Inspecting: only buyer may accept early.
+    let f = Fixture::new();
+    f.delivered();
+    f.mock_auth(&f.seller, "release", (f.id.clone(), true).into_val(&f.e));
+    assert!(f.c().try_release(&f.id, &true).is_err());
+    f.mock_auth(&f.admin, "release", (f.id.clone(), true).into_val(&f.e));
+    assert!(f.c().try_release(&f.id, &true).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Inspecting);
+    f.mock_auth(&f.buyer, "release", (f.id.clone(), true).into_val(&f.e));
+    f.c().release(&f.id, &true);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Released);
+
+    // dispute + decide + ReturnInspect release(true) + claim auth checks.
+    let f = Fixture::new();
+    let outsider = Address::generate(&f.e);
+    f.delivered();
+
+    // Outsider cannot open a dispute even with their own auth.
+    f.mock_auth(&outsider, "dispute", (f.id.clone(), outsider.clone(), f.offer.terms.clone()).into_val(&f.e));
+    assert!(f.c().try_dispute(&f.id, &outsider, &f.offer.terms).is_err());
+    // Buyer cannot spoof seller as `who`.
+    f.mock_auth(&f.buyer, "dispute", (f.id.clone(), f.seller.clone(), f.offer.terms.clone()).into_val(&f.e));
+    assert!(f.c().try_dispute(&f.id, &f.seller, &f.offer.terms).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Inspecting);
+
+    // Buyer opens dispute with own auth.
+    f.mock_auth(&f.buyer, "dispute", (f.id.clone(), f.buyer.clone(), f.offer.terms.clone()).into_val(&f.e));
+    f.c().dispute(&f.id, &f.buyer, &f.offer.terms);
+    f.e.mock_all_auths();
+    f.c().assign(&f.id, &f.c().get(&f.id).revision, &f.resolver);
+
+    // Non-resolver cannot decide.
+    let rev = f.c().get(&f.id).revision;
+    f.mock_auth(&f.admin, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 60i128, true).into_val(&f.e));
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &60, &true).is_err());
+    f.mock_auth(&f.buyer, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 60i128, true).into_val(&f.e));
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &60, &true).is_err());
+    f.mock_auth(&outsider, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 60i128, true).into_val(&f.e));
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &60, &true).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Disputed);
+
+    // Assigned resolver decides return required.
+    f.mock_auth(&f.resolver, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 60i128, true).into_val(&f.e));
+    f.c().decide(&f.id, &rev, &f.offer.terms, &60, &true);
+    assert_eq!(f.c().get(&f.id).phase, Phase::ReturnRequired);
+
+    // Deliver return; freeze seller to also test claim auth after early release.
+    f.e.mock_all_auths();
+    f.c().delivered(&f.id, &1100);
+    assert_eq!(f.c().get(&f.id).phase, Phase::ReturnInspect);
+
+    // In ReturnInspect, buyer cannot accept early or dispute.
+    f.mock_auth(&f.buyer, "release", (f.id.clone(), true).into_val(&f.e));
+    assert!(f.c().try_release(&f.id, &true).is_err());
+    f.mock_auth(&f.buyer, "dispute", (f.id.clone(), f.buyer.clone(), f.offer.terms.clone()).into_val(&f.e));
+    assert!(f.c().try_dispute(&f.id, &f.buyer, &f.offer.terms).is_err());
+
+    // Freeze seller SAC authorization so seller's 40 becomes unclaimed upon seller early release.
+    f.e.mock_all_auths();
+    let sac_admin = token::StellarAssetClient::new(&f.e, &f.asset);
+    sac_admin.set_authorized(&f.seller, &false);
+
+    f.mock_auth(&f.seller, "release", (f.id.clone(), true).into_val(&f.e));
+    f.c().release(&f.id, &true);
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), 40);
+
+    // Restore seller authorization, then verify wrong party cannot claim seller's unclaimed balance.
+    f.e.mock_all_auths();
+    sac_admin.set_authorized(&f.seller, &true);
+    f.mock_auth(&f.buyer, "claim", (f.id.clone(), f.seller.clone()).into_val(&f.e));
+    assert!(f.c().try_claim(&f.id, &f.seller).is_err());
+    f.mock_auth(&f.admin, "claim", (f.id.clone(), f.seller.clone()).into_val(&f.e));
+    assert!(f.c().try_claim(&f.id, &f.seller).is_err());
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), 40);
+
+    // Seller can claim with own auth.
+    f.mock_auth(&f.seller, "claim", (f.id.clone(), f.seller.clone()).into_val(&f.e));
+    f.c().claim(&f.id, &f.seller);
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), 0);
+    assert_eq!(f.balance(&f.seller), 40);
+    assert_eq!(f.balance(&f.buyer), 960);
+}
+
+#[test]
+fn fund_rejects_invalid_parties_amounts_and_windows() {
+    let f = Fixture::new();
+
+    // Invalid party addresses: token, contract vault, self, coordinator, admin.
+    for (bad_buyer, bad_seller) in [
+        (f.asset.clone(), f.seller.clone()),
+        (f.buyer.clone(), f.asset.clone()),
+        (f.contract.clone(), f.seller.clone()),
+        (f.buyer.clone(), f.contract.clone()),
+        (f.buyer.clone(), f.buyer.clone()),
+        (f.coordinator.clone(), f.seller.clone()),
+        (f.buyer.clone(), f.coordinator.clone()),
+        (f.admin.clone(), f.seller.clone()),
+        (f.buyer.clone(), f.admin.clone()),
+    ] {
+        let mut offer = f.offer.clone();
+        offer.buyer = bad_buyer;
+        offer.seller = bad_seller;
+        assert!(f.c().try_fund(&f.id, &offer).is_err());
+    }
+
+    // Non-positive amounts.
+    for bad_amount in [0i128, -1i128] {
+        let mut offer = f.offer.clone();
+        offer.amount = bad_amount;
+        assert!(f.c().try_fund(&f.id, &offer).is_err());
+    }
+
+    // Out-of-bounds windows (0 and > 2_592_000).
+    for bad_window in [0u64, 2_592_001u64] {
+        let mut o1 = f.offer.clone();
+        o1.inspection = bad_window;
+        assert!(f.c().try_fund(&f.id, &o1).is_err());
+
+        let mut o2 = f.offer.clone();
+        o2.ship_window = bad_window;
+        assert!(f.c().try_fund(&f.id, &o2).is_err());
+
+        let mut o3 = f.offer.clone();
+        o3.return_window = bad_window;
+        assert!(f.c().try_fund(&f.id, &o3).is_err());
+    }
+
+    assert!(!f.c().exists(&f.id));
+    assert_eq!(f.balance(&f.buyer), 1000);
+    assert_eq!(f.balance(&f.contract), 0);
+
+    // Inclusive boundary values (1 and 2_592_000) succeed.
+    let mut min_offer = f.offer.clone();
+    min_offer.inspection = 1;
+    min_offer.ship_window = 1;
+    min_offer.return_window = 2_592_000;
+    f.c().fund(&f.id, &min_offer);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Funded);
+}
+
+#[test]
+fn decide_edge_cases() {
+    let f = Fixture::new();
+    f.delivered();
+    f.c().dispute(&f.id, &f.buyer, &f.offer.terms);
+
+    // Cannot decide before a resolver is assigned.
+    let rev = f.c().get(&f.id).revision;
+    assert_eq!(f.c().get(&f.id).resolver, None);
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &50, &false).is_err());
+
+    // Assign resolver, then test invalid decide arguments.
+    f.c().assign(&f.id, &rev, &f.resolver);
+    let rev = f.c().get(&f.id).revision;
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &0, &true).is_err());
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &(-1i128), &false).is_err());
+
+    // Valid return-required decision.
+    f.c().decide(&f.id, &rev, &f.offer.terms, &80, &true);
+    assert_eq!(f.c().get(&f.id).phase, Phase::ReturnRequired);
+
+    // Deliver return and have seller dispute into ReturnDisputed.
+    f.c().delivered(&f.id, &1100);
+    f.c().dispute(&f.id, &f.seller, &f.offer.terms);
+    assert_eq!(f.c().get(&f.id).phase, Phase::ReturnDisputed);
+
+    // Second return loop (needs_return == true) is forbidden in ReturnDisputed.
+    let rev = f.c().get(&f.id).revision;
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &80, &true).is_err());
+
+    // Direct settlement (needs_return == false) succeeds.
+    f.c().decide(&f.id, &rev, &f.offer.terms, &30, &false);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Split);
+    assert_eq!(f.balance(&f.buyer), 930);
+    assert_eq!(f.balance(&f.seller), 70);
+}
+
+#[test]
+fn return_inspect_timeout_allows_permissionless_release() {
+    let f = Fixture::new();
+    f.delivered();
+    f.dispute();
+    f.decide(70, true);
+    f.at(1200);
+    f.c().delivered(&f.id, &1200);
+    assert_eq!(f.c().get(&f.id).phase, Phase::ReturnInspect);
+    assert_eq!(f.c().get(&f.id).deadline, 260400);
+
+    // Permissionless release fails one second before deadline.
+    f.at(260399);
+    f.e.set_auths(&[]);
+    assert!(f.c().try_release(&f.id, &false).is_err());
+
+    // At deadline, anyone can settle with zero auths and buyer receives awarded buyer_share.
+    f.at(260400);
+    f.c().release(&f.id, &false);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Split);
+    assert_eq!(f.balance(&f.buyer), 970);
+    assert_eq!(f.balance(&f.seller), 30);
+    assert_eq!(f.balance(&f.contract), 0);
+}
+
+#[test]
+fn assign_reassignment_in_disputed_and_return_disputed() {
+    let f = Fixture::new();
+    let resolver2 = Address::generate(&f.e);
+    let resolver3 = Address::generate(&f.e);
+    f.delivered();
+    f.dispute();
+
+    // Invalid resolver targets (token, vault, coordinator, seller) are rejected.
+    let rev = f.c().get(&f.id).revision;
+    for bad in [&f.asset, &f.contract, &f.coordinator, &f.seller] {
+        assert!(f.c().try_assign(&f.id, &rev, bad).is_err());
+    }
+
+    // Reassign resolver in Disputed from f.resolver -> resolver2.
+    f.c().assign(&f.id, &rev, &resolver2);
+    assert_eq!(f.c().get(&f.id).resolver, Some(resolver2.clone()));
+
+    // Old resolver can no longer decide.
+    let rev = f.c().get(&f.id).revision;
+    f.mock_auth(&f.resolver, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 50i128, true).into_val(&f.e));
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &50, &true).is_err());
+
+    // New resolver2 decides return required.
+    f.mock_auth(&resolver2, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 50i128, true).into_val(&f.e));
+    f.c().decide(&f.id, &rev, &f.offer.terms, &50, &true);
+    assert_eq!(f.c().get(&f.id).phase, Phase::ReturnRequired);
+
+    // Deliver return and open ReturnDisputed.
+    f.e.mock_all_auths();
+    f.c().delivered(&f.id, &1100);
+    f.c().dispute(&f.id, &f.seller, &f.offer.terms);
+    assert_eq!(f.c().get(&f.id).phase, Phase::ReturnDisputed);
+
+    // Reassign resolver in ReturnDisputed from resolver2 -> resolver3.
+    let rev = f.c().get(&f.id).revision;
+    f.c().assign(&f.id, &rev, &resolver3);
+    assert_eq!(f.c().get(&f.id).resolver, Some(resolver3.clone()));
+
+    // Old resolver2 can no longer decide in ReturnDisputed.
+    let rev = f.c().get(&f.id).revision;
+    f.mock_auth(&resolver2, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 20i128, false).into_val(&f.e));
+    assert!(f.c().try_decide(&f.id, &rev, &f.offer.terms, &20, &false).is_err());
+
+    // New resolver3 settles ReturnDisputed.
+    f.mock_auth(&resolver3, "decide", (f.id.clone(), rev, f.offer.terms.clone(), 20i128, false).into_val(&f.e));
+    f.c().decide(&f.id, &rev, &f.offer.terms, &20, &false);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Split);
+    assert_eq!(f.balance(&f.buyer), 920);
+    assert_eq!(f.balance(&f.seller), 80);
+}
+
+#[test]
+fn late_delivery_report_is_rejected_and_escalates_via_incident() {
+    let f = Fixture::new();
+    f.fund();
+    f.c().shipped(&f.id, &1000);
+    // Advance ledger to at + inspection so inspection window would already be expired.
+    f.at(1100 + f.offer.inspection);
+    assert!(f.c().try_delivered(&f.id, &1100).is_err());
+    assert_eq!(f.c().get(&f.id).phase, Phase::Shipped);
+
+    // Coordinator escalates the late carrier report via incident().
+    let rev = f.c().get(&f.id).revision;
+    f.c().incident(&f.id, &rev, &f.offer.terms);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Disputed);
 }
 

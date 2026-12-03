@@ -1,6 +1,6 @@
 # Escrow Soroban (V2 · Circle USDC + Legacy XLM)
 
-Một instance quản lý nhiều escrow cho một tài sản SAC duy nhất (tách riêng instance Circle USDC và instance XLM legacy để cô lập thanh khoản và giữ đối soát các đơn XLM cũ). Constructor nhận địa chỉ Stellar Asset Contract (`token`), địa chỉ `coordinator` và địa chỉ `admin`. Config và trạng thái `paused` nằm trong instance storage. Mỗi escrow có một persistent entry riêng với khóa `BytesN<32>`. ID, digest, số tiền (7 chữ số thập phân SAC, `1 USDC = 10_000_000` đơn vị nhỏ nhất), địa chỉ, thời hạn và kết quả tài chính nằm trên chain. Tệp và nội dung khiếu nại nằm trong DB có phân quyền.
+Một instance quản lý nhiều escrow cho một tài sản SAC duy nhất (tách riêng instance Circle USDC và instance XLM legacy để cô lập thanh khoản và giữ đối soát các đơn XLM cũ). Constructor nhận địa chỉ Stellar Asset Contract (`token`), địa chỉ `coordinator` và địa chỉ `admin` (tất cả phải khác nhau và khác địa chỉ contract vault), đồng thời gia hạn instance TTL ngay khi triển khai. Config và trạng thái `paused` nằm trong instance storage. Mỗi escrow có một persistent entry riêng với khóa `BytesN<32>`. ID, digest, số tiền (7 chữ số thập phân SAC, `1 USDC = 10_000_000` đơn vị nhỏ nhất), địa chỉ, thời hạn và kết quả tài chính nằm trên chain. Tệp và nội dung khiếu nại nằm trong DB có phân quyền.
 
 ## Build và triển khai Testnet (Circle USDC SAC)
 
@@ -20,13 +20,13 @@ stellar contract deploy --network testnet --source vpay-deployer --wasm target/w
 
 | Hàm | Người xác thực và hiệu lực |
 | --- | --- |
-| `fund(id, offer)` | Bị chặn nếu `is_paused() == true`. Buyer và coordinator cùng xác thực một offer còn hạn (`now < offer.fund_until`, dùng chung với hạn tỷ giá VND). Contract chuyển đúng `amount` từ Buyer vào vault rồi tạo escrow trong cùng một lần thực thi. ID chỉ dùng một lần. |
+| `fund(id, offer)` | Bị chặn nếu `is_paused() == true`. Buyer và coordinator cùng xác thực một offer còn hạn (`now < offer.fund_until`, dùng chung với hạn tỷ giá VND). Từ chối `amount <= 0`, cửa sổ thời gian ngoài `[1, 2_592_000]`, hoặc `buyer`/`seller` trùng nhau hay trùng `coordinator`/`admin`/`token`/contract vault. Contract chuyển đúng `amount` từ Buyer vào vault rồi tạo escrow trong cùng một lần thực thi. ID chỉ dùng một lần. |
 | `request_cancel`, `cancel` | Buyer yêu cầu khi Funded. Coordinator xác thực kết quả chưa bàn giao để hoàn. Sự kiện bàn giao được xác minh có thể chuyển CancelPending sang Shipped. |
-| `shipped`, `delivered` | Coordinator ghi mốc do adapter xác minh. `shipped` kiểm tra `at <= s.deadline` (khớp `ship_window`). Chỉ mốc giao hợp lệ mới bắt đầu hậu kiểm. |
+| `shipped`, `delivered` | Coordinator ghi mốc do adapter xác minh. `shipped` kiểm tra `at <= s.deadline` (khớp `ship_window`). `delivered` yêu cầu `now < at + inspection` để bảo vệ cửa sổ hậu kiểm; báo cáo giao hàng trễ quá cửa sổ hậu kiểm sẽ bị từ chối (`Error::Time`) và chuyển xử lý qua `incident`. |
 | `release(id, early)` | Hậu kiểm thường cho phép Buyer xác nhận sớm, hàng hoàn cho phép Seller xác nhận sớm. Hết hạn thì bất kỳ nguồn trả phí nào cũng gọi được. |
 | `dispute` | Ví của bên liên quan đóng băng escrow. Hàng hoàn đang kiểm tra chỉ Seller được khiếu nại. |
-| `incident` | Coordinator ghi nhận ngoại lệ giao nhận đã xác minh hoặc nghĩa vụ hoàn quá hạn và chuyển hồ sơ sang phân xử. |
-| `assign` | Admin chỉ định hoặc thay Resolver cho hồ sơ đang tranh chấp. Contract kiểm tra phiên bản và loại trừ các bên xung đột. |
+| `incident` | Coordinator ghi nhận ngoại lệ giao nhận đã xác minh, báo cáo giao trễ quá cửa sổ hậu kiểm, hoặc nghĩa vụ hoàn quá hạn và chuyển hồ sơ sang phân xử. |
+| `assign` | Admin chỉ định hoặc thay Resolver cho hồ sơ đang tranh chấp. Contract kiểm tra phiên bản và loại trừ các bên xung đột (`admin`, `coordinator`, `token`, contract vault, `buyer`, `seller`). |
 | `decide` | Resolver được phân công ký đúng ID, revision, hash kết luận và số trả Buyer. Seller nhận phần còn lại. Kết luận cần trả hàng giữ toàn bộ số tiền trong contract. |
 | `claim(id, party)` | Pull-claim dự phòng khi thanh toán `pay()` trực tiếp qua SAC thất bại (ví dụ một bên đóng trustline USDC hoặc bị Circle đóng băng theo `AUTH_REVOCABLE`), tránh kẹt phần tiền của bên còn lại trong giao dịch `Split`. |
 | `set_coordinator`, `set_paused` | Chỉ Admin gọi được để xoay vòng khóa coordinator hoặc tạm dừng `fund()` mới (không ảnh hưởng các escrow đang hoạt động). |
