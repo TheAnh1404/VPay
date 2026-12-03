@@ -1,6 +1,10 @@
-import { redirect } from "next/navigation";
-import { VPAY_ROUTES } from "@/lib/routes";
+import { AccountEmailClient } from "@/components/features/auth/AccountEmailClient";
+import { AuthSplitShell } from "@/components/features/auth/AuthSplitShell";
 
 export default function Page() {
-  redirect(VPAY_ROUTES.LOGIN);
+  return (
+    <AuthSplitShell>
+      <AccountEmailClient mode="verify" />
+    </AuthSplitShell>
+  );
 }

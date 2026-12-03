@@ -136,9 +136,14 @@ export function LoginClient({ registering = false }: { registering?: boolean }) 
           </Link>
         </div>
         {!registering && (
-          <Link href={authHref(VPAY_ROUTES.RECOVERY, next)} className="block text-xs text-vpay-muted hover:underline">
-            Truy cập tài khoản ví cũ
-          </Link>
+          <div className="flex flex-wrap justify-between gap-2 text-xs">
+            <Link href={VPAY_ROUTES.RESET_PASSWORD} className="font-semibold text-vpay-emerald-deep hover:underline">
+              Quên mật khẩu
+            </Link>
+            <Link href={authHref(VPAY_ROUTES.RECOVERY, next)} className="text-vpay-muted hover:underline">
+              Truy cập tài khoản ví cũ
+            </Link>
+          </div>
         )}
       </CardContent>
     </Card>

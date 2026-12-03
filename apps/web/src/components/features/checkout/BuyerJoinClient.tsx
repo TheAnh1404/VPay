@@ -69,6 +69,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
         ? await escrowService.getInviteTerms(token)
         : await escrowService.getInvitePreview(token);
       setInvite(data);
+      void escrowService.recordInviteOpen(token).catch(() => {});
     } catch (err) {
       setInvite(null);
       setLoadError(
@@ -397,6 +398,17 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                   <Gavel className="h-3.5 w-3.5 text-vpay-emerald" />
                   <span>Bảo vệ khiếu nại &amp; trọng tài on-chain</span>
                 </div>
+                {!invite.ownOffer && (
+                  <div className="flex items-start gap-2">
+                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-vpay-emerald" />
+                    <span>
+                      Chuẩn bị ví Varial trên {invite.network === "PUBLIC" ? "Stellar Mainnet" : "Stellar Testnet"}.
+                      {assetCode === "USDC"
+                        ? " Ví cần kích hoạt và có đủ Circle USDC để ký quỹ, cùng XLM để trả phí mạng."
+                        : " Ví cần đủ XLM cho khoản ký quỹ và phí mạng."}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {actionError && (
@@ -442,6 +454,13 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                     </Link>
                   </Button>
                 </div>
+              ) : invite.buyerWallet ? (
+                <Button variant="accent" size="lg" className="w-full" asChild>
+                  <Link href={VPAY_ROUTES.CHECKOUT(invite.id)}>
+                    Tiếp tục ký quỹ đơn đã giữ chỗ
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
               ) : (
                 <form onSubmit={handleAccept} className="space-y-4 pt-1">
                   <div className="flex items-start gap-2.5 rounded-xl border border-border bg-surface p-3">

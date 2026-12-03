@@ -58,7 +58,7 @@ export function SellerInviteShare({
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [token, setToken] = useState(initialToken);
+  const [token, setToken] = useState("");
   const [origin, setOrigin] = useState("");
   const [copied, setCopied] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -74,14 +74,17 @@ export function SellerInviteShare({
     setLoading(true);
     setError("");
     try {
-      const data = await escrowService.getDeal(txId);
+      const [data, share] = await Promise.all([
+        escrowService.getDeal(txId),
+        escrowService.getSellerInvite(txId),
+      ]);
       setOrder(data);
-      if (initialToken) {
-        saveInviteToken(data.seller, data.id, initialToken);
-        setToken(initialToken);
+      const cached = initialToken || loadInviteToken(data.seller, data.id);
+      if (!share.invitation && share.requiresOriginalLink && cached) {
+        const restored = await escrowService.restoreSellerInvite(txId, cached).catch(() => null);
+        setToken(restored?.invitation ?? "");
       } else {
-        const cached = loadInviteToken(data.seller, data.id);
-        if (cached) setToken(cached);
+        setToken(share.invitation ?? "");
       }
     } catch (err) {
       setError(
@@ -293,11 +296,11 @@ export function SellerInviteShare({
               <Alert variant="info">
                 <CheckCircle2 className="h-4 w-4" />
                 <AlertTitle>
-                  Liên kết mời chỉ được cấp một lần khi tạo hoặc cấp lại
+                  Không có liên kết mời đang sử dụng được
                 </AlertTitle>
                 <AlertDescription className="text-xs">
                   {canRotate
-                    ? "Trình duyệt hiện chưa lưu mã mời của giao dịch này. Bấm nút bên dưới để tạo liên kết mời mới."
+                    ? "Bạn có thể cấp liên kết mới nếu link cũ đã hết hạn hoặc chỉ còn lưu trên thiết bị cũ."
                     : "Giao dịch đã qua giai đoạn chờ người mua tham gia."}
                 </AlertDescription>
               </Alert>

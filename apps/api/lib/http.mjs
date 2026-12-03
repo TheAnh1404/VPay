@@ -10,8 +10,12 @@ import {
   privileged,
   session,
   registerAccount,
+  requestAccountVerification,
+  requestPasswordReset,
+  resetPassword,
   selectWallet,
   walletScope,
+  verifyAccountEmail,
 } from "./accounts.mjs";
 import {
   ApiError,
@@ -37,12 +41,17 @@ import {
   list,
   note,
   offeredTerms,
+  pilotFunnel,
   policyUpdate,
   preview,
   readFile,
+  recordInviteOpen,
+  restoreSellerInvitation,
+  sellerInvitation,
 } from "./deals.mjs";
 import { fxConfig } from "./fx.mjs";
-import { carrier, label } from "./logistics.mjs";
+import { carrier, label, logisticsMode } from "./logistics.mjs";
+import { accountMailEnabled } from "./mail.mjs";
 import {
   preflightDeal,
   prepare,
@@ -89,7 +98,7 @@ export async function handle(req, rawPath = []) {
       return json({
         service: "VPay",
         network: networkName(),
-        logistics: "simulated",
+        logistics: logisticsMode(),
         database: isPostgres() ? "postgresql" : "sqlite",
         storage: (await one("SELECT 1 AS ok")).ok,
       });
@@ -105,6 +114,8 @@ export async function handle(req, rawPath = []) {
     }
     if (post && key === "logistics/webhook")
       return json(await carrier(await jsonBody(req), req.headers), 202);
+    if (post && key === "logistics/carrier")
+      return json(await carrier(await jsonBody(req), req.headers, "relay"), 202);
     if (post && req.headers.has("origin"))
       insist(
         req.headers.get("origin") === origin(),
@@ -148,6 +159,16 @@ export async function handle(req, rawPath = []) {
       const token = await (registering ? registerAccount(b) : loginAccount(b));
       return json({ ok: true }, registering ? 201 : 200, { "Set-Cookie": cookie(token) });
     }
+    if (post && key === "auth/email/verify") return json(await verifyAccountEmail(b));
+    if (post && key === "auth/password/request") return json(await requestPasswordReset(b), 202);
+    if (post && key === "auth/password/reset") return json(await resetPassword(b));
+    if (post && path[0] === "invites" && path[2] === "opened" && path.length === 3) {
+      const identity = await session(req).catch((error) => {
+        if (error instanceof ApiError && error.status === 401) return null;
+        throw error;
+      });
+      return json(await recordInviteOpen(path[1], identity), 202);
+    }
     const user = await session(req);
     actor = user.address ?? user.accountId;
     if (post && key === "auth/logout") {
@@ -169,6 +190,7 @@ export async function handle(req, rawPath = []) {
       }
       return json(await login(b, user));
     }
+    if (post && key === "auth/email/request") return json(await requestAccountVerification(user), 202);
     if (key === "me") {
       let name = user.name;
       if (post) {
@@ -181,7 +203,11 @@ export async function handle(req, rawPath = []) {
       return json({
         address: user.address,
         name,
-        ...(user.email ? { email: user.email } : {}),
+        ...(user.email ? {
+          email: user.email,
+          emailVerified: Boolean(user.email_verified_at),
+          emailDeliveryEnabled: accountMailEnabled(),
+        } : {}),
         ...(user.wallets ? { wallets: user.wallets } : {}),
         disabled: user.disabled ?? 0,
         resolver: user.resolver ?? 0,
@@ -199,11 +225,14 @@ export async function handle(req, rawPath = []) {
     if (!post && key === "dashboard") return json(await dashboard(user));
     if (!post && (key === "notifications" || key === "wallet/history")) {
       const { where, args } = walletScope(user, "d.seller", "d.buyer");
+      const recipient = walletScope(user, "e.actor");
       return json(await all(
         key === "notifications"
-          ? `SELECT e.* FROM events e JOIN deals d ON e.deal=d.id WHERE ${where} AND e.scope='parties' ORDER BY e.id DESC LIMIT 200`
+          ? `SELECT e.* FROM events e JOIN deals d ON e.deal=d.id WHERE ${where}
+             AND (e.scope='parties' OR (e.scope='recipient' AND ${recipient.where})) ORDER BY e.id DESC LIMIT 200`
           : `SELECT i.deal,i.hash,i.action,i.status,i.created FROM intents i JOIN deals d ON d.id=i.deal WHERE ${where} AND i.action IN ('fund','release','cancel','decide') ORDER BY i.created DESC LIMIT 200`,
         ...args,
+        ...(key === "notifications" ? recipient.args : []),
       ));
     }
     if (post && key === "wallet/trustline/prepare") {
@@ -336,12 +365,13 @@ export async function handle(req, rawPath = []) {
       if (!post && key === "admin/dashboard")
         return json({
           network: networkName(),
-          logistics: "simulated",
+          logistics: logisticsMode(),
           totals: await all(
             "SELECT phase,count(*) AS n FROM deals GROUP BY phase",
           ),
           alerts: (await one("SELECT count(*) AS n FROM alerts WHERE state='Open'"))
             .n,
+          pilotFunnel: await pilotFunnel(),
         });
       if (post && key === "admin/alerts") {
         privileged(user, true);
@@ -376,6 +406,10 @@ export async function handle(req, rawPath = []) {
         participant = selectWallet(user, address);
       }
       if (!post && !op) return json(await details(participant, id));
+      if (!post && op === "invite" && !eid)
+        return json(await sellerInvitation(participant, id));
+      if (post && op === "invite" && eid === "restore")
+        return json(await restoreSellerInvitation(participant, id, b));
       if (!post && op === "preflight" && !eid)
         return json(await preflightDeal(participant, id));
       if (!post && op === "evidence" && eid) return await readFile(participant, id, eid);

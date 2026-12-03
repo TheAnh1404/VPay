@@ -28,7 +28,6 @@ import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { useSession } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
 import {
@@ -50,6 +49,7 @@ import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { ApiFailure } from "@/services/stellar.service";
 import type { LiveOrder, PreflightResult, QuoteDTO } from "@/types/vpay";
+import { fundingState } from "@/components/features/checkout/checkout-helpers";
 
 interface CheckoutSelectClientProps {
   txId: string;
@@ -239,7 +239,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     try {
       const updated = await escrowService.reconcileDeal(deal.id);
       setDeal(updated);
-      if (updated.phase === "Funded" || updated.revision > 0) {
+      if (fundingState(updated) === "confirmed") {
         router.push(VPAY_ROUTES.CHECKOUT_SUCCESS(updated.id));
         return;
       }
@@ -269,7 +269,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
           const updated = await escrowService.reconcileDeal(targetId);
           if (cancelled) return;
           setDeal(updated);
-          if (updated.phase === "Funded" || updated.revision > 0) {
+          if (fundingState(updated) === "confirmed") {
             router.push(VPAY_ROUTES.CHECKOUT_SUCCESS(updated.id));
             return;
           }
@@ -338,7 +338,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       }
       setDeal(current);
 
-      if (current.phase === "Funded" || current.revision > 0) {
+      if (fundingState(current) === "confirmed") {
         router.push(VPAY_ROUTES.CHECKOUT_SUCCESS(current.id));
         return;
       }
@@ -419,12 +419,10 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const assetCode = getDealAsset(deal);
   const principalMinor = getDealPrincipalMinor(deal);
   const vndInfo = getDealVndInfo(deal);
-  const isBuyer = deal.buyer === wallet;
-  const alreadyFunded =
-    deal.phase !== "AwaitingBuyer" &&
-    deal.phase !== "Reserved" &&
-    deal.phase !== "Processing" &&
-    deal.phase !== "Cancelled";
+  const isBuyer = Boolean(wallet && deal.buyer === wallet);
+  const alreadyFunded = fundingState(deal) === "confirmed";
+  const canShowPayment = isBuyer && !alreadyFunded &&
+    (deal.phase === "Reserved" || deal.phase === "Processing");
 
   const quoteMissingOrExpired =
     isVndQuoted && (!activeQuote || quoteCountdown.expired);
@@ -482,7 +480,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         <Alert variant="emerald" className="rounded-xl p-5">
           <CheckCircle2 className="h-5 w-5" />
           <AlertTitle className="text-base">
-            Giao dịch đã khóa {assetCode} trên Soroban!
+            Stellar đã xác nhận khoản ký quỹ {assetCode}
           </AlertTitle>
           <AlertDescription className="mt-2 flex flex-wrap items-center justify-between gap-3 text-sm">
             <span>
@@ -499,7 +497,17 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         </Alert>
       )}
 
-      {isBuyer && !alreadyFunded && (
+      {isBuyer && !alreadyFunded && !canShowPayment && (
+        <StateDisplay
+          variant="expired"
+          title={deal.phase === "Cancelled" ? "Giao dịch đã hủy" : "Đơn cần được giữ chỗ để thanh toán"}
+          description="Xem chi tiết giao dịch để biết trạng thái hiện tại."
+          actionLabel="Về chi tiết giao dịch"
+          actionHref={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
+        />
+      )}
+
+      {canShowPayment && (
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           <div className="space-y-6 lg:col-span-7">
             <Card className="rounded-xl">
@@ -1001,23 +1009,21 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
 
                 <Separator />
 
-                {/* Separate Financial Breakdown: Principal USDC / VND Value / XLM Network Fee */}
                 <div className="space-y-2.5">
                   <div className="flex items-baseline justify-between">
                     <span className="font-semibold text-vpay-ink">
-                      1. Ký quỹ hợp đồng ({assetCode})
+                      Số tiền ký quỹ
                     </span>
                     <span className="font-mono-tabular text-base font-bold text-vpay-ink">
-                      {formatAssetFromBaseUnits(principalMinor, assetCode, {
-                        showUnit: true,
-                      })}
+                      {quoteMissingOrExpired && !hasPendingFund
+                        ? "Chờ báo giá"
+                        : formatAssetFromBaseUnits(principalMinor, assetCode, { showUnit: true })}
                     </span>
                   </div>
 
                   <div className="flex items-baseline justify-between">
                     <span className="text-vpay-muted">
-                      2. Giá trị quy đổi VND{" "}
-                      {vndInfo.mode === "locked" ? "(đã khóa)" : "(tham khảo)"}
+                      {isVndQuoted ? "Giá niêm yết (VND)" : "Giá quy đổi (tham khảo)"}
                     </span>
                     <span className="font-mono-tabular font-semibold text-vpay-ink">
                       {vndInfo.vndAmount
@@ -1025,16 +1031,17 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                         : "—"}
                     </span>
                   </div>
-                  {activeQuote && (
+                  {activeQuote && !quoteCountdown.expired && (
                     <div className="rounded-lg bg-surface-low px-2.5 py-1.5 text-[11px] text-vpay-muted">
-                      Tỷ giá khóa: 1 USDC = {activeQuote.fxRateDisplay} ₫ (
-                      {activeQuote.sources.map((s) => s.name).join(", ") || "FX"})
+                      <p>Tỷ giá: 1 USDC = {activeQuote.fxRateDisplay} ₫</p>
+                      <p>Chênh lệch đã tính vào số USDC: {(activeQuote.spreadBps / 100).toLocaleString("vi-VN")}%</p>
+                      <p>Hiệu lực đến {formatUnixTimestampVi(activeQuote.expiresAt)}</p>
                     </div>
                   )}
 
                   <div className="flex items-baseline justify-between">
                     <span className="text-vpay-muted">
-                      3. Phí mạng Stellar (trả bằng XLM)
+                      Phí mạng Stellar ước tính
                     </span>
                     <span className="font-mono-tabular font-semibold text-vpay-ink">
                       ~
@@ -1053,22 +1060,6 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                 </div>
 
                 <Separator />
-
-                <div className="flex items-baseline justify-between">
-                  <span className="text-sm font-bold text-vpay-ink">
-                    Tổng khóa on-chain
-                  </span>
-                  <EscrowAmount
-                    amount={principalMinor}
-                    asset={assetCode}
-                    vndAmount={vndInfo.vndAmount}
-                    vndLabelMode={vndInfo.mode}
-                    networkFeeStroops={estimatedFeeStroops}
-                    showNetwork
-                    size="lg"
-                    className="items-end"
-                  />
-                </div>
 
                 <div className="space-y-1.5 rounded-xl bg-surface-low p-3 text-[11px] text-vpay-muted">
                   <div className="flex justify-between">

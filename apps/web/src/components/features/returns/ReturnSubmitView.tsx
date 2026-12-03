@@ -111,7 +111,7 @@ export function ReturnSubmitView({ disputeId }: ReturnSubmitViewProps) {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <SendToBack className="h-4 w-4 text-vpay-emerald" />
-            Khai báo vận đơn hoàn trả (Simulated Logistics)
+            Khai báo vận đơn hoàn trả
           </CardTitle>
           <CardDescription>
             Hạn gửi hàng hoàn: {formatUnixTimestampVi(order.deadline)} (
@@ -126,14 +126,12 @@ export function ReturnSubmitView({ disputeId }: ReturnSubmitViewProps) {
               <AlertTitle>Đã khai báo vận đơn hoàn: {returnShipment.tracking}</AlertTitle>
               <AlertDescription className="mt-2 space-y-2">
                 <div className="flex items-center gap-2">
-                  <span>Trạng thái hãng vận chuyển mô phỏng:</span>
+                  <span>{returnShipment.provider === "relay" ? "Trạng thái hãng vận chuyển" : "Trạng thái giao nhận mô phỏng"}</span>
                   <StatusBadge status={returnShipment.status} />
                 </div>
                 <p className="text-xs">
-                  Khi hãng mô phỏng gửi webhook Delivered cho chiều{" "}
-                  <code className="font-mono-tabular">return</code>, giao dịch sẽ
-                  tự chuyển sang <code className="font-mono-tabular">ReturnInspect</code>{" "}
-                  để Người bán kiểm tra hàng hoàn.
+                  Thời hạn kiểm tra hàng hoàn của người bán bắt đầu sau khi
+                  giao hàng hoàn được xác nhận.
                 </p>
               </AlertDescription>
             </Alert>

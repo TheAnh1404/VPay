@@ -80,6 +80,8 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   DeclineAssignment: "Từ chối phân công",
   LabelDeclared: "Đã khai vận đơn",
   CarrierEvent: "Cập nhật từ hãng vận chuyển",
+  CarrierRegistrationRequired: "Cần kiểm tra đăng ký vận đơn với hãng",
+  DeadlineReminder: "Nhắc thời hạn giao dịch",
   UserPermission: "Cập nhật quyền tài khoản",
   PolicyChanged: "Ban hành chính sách",
   Denied: "Từ chối truy cập",
@@ -547,6 +549,11 @@ export function parseActivityBody(row: LiveActivity): Record<string, unknown> {
 
 export function formatActivitySummary(row: LiveActivity): string {
   const b = parseActivityBody(row);
+  if (row.kind === "DeadlineReminder" && typeof b.deadline === "number") {
+    const task = b.phase === "ReturnRequired" ? "Gửi hàng hoàn" :
+      b.phase === "ReturnInspect" ? "Kiểm tra hàng hoàn" : "Kiểm tra hàng đã nhận";
+    return `${task} trước ${formatUnixTimestampVi(b.deadline)}`;
+  }
   const parts: string[] = [];
   if (typeof b.phase === "string") parts.push(getLiveLabel(b.phase));
   if (typeof b.action === "string") parts.push(getLiveLabel(b.action));

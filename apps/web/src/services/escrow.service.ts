@@ -365,6 +365,8 @@ export const escrowService = {
 
   getPolicy: () => api<LivePolicy>("policy"),
 
+  recordInviteOpen: (token: string) => api(`invites/${enc(token)}/opened`, {}),
+
   getInvitePreview: (token: string) =>
     api<LiveInvitePreview>(`invites/${enc(token)}`),
 
@@ -441,6 +443,12 @@ export const escrowService = {
       `transactions/${enc(id)}/terms`,
       input
     ),
+
+  getSellerInvite: (id: string) =>
+    api<{ invitation: string | null; expiresAt: number; requiresOriginalLink?: boolean }>(`transactions/${enc(id)}/invite`),
+
+  restoreSellerInvite: (id: string, invitation: string) =>
+    api<{ invitation: string }>(`transactions/${enc(id)}/invite/restore`, { invitation }),
 
   rotateInvite: (id: string) =>
     api<{ invitation: string }>(`transactions/${enc(id)}/invite`, {}),

@@ -65,7 +65,7 @@ export async function deal(id) {
     id,
   );
   insist(d, 404, "Không tìm thấy giao dịch");
-  const { body, invite, ...safe } = d;
+  const { body, invite, invite_token, ...safe } = d;
   const parsedTerms = JSON.parse(body);
   const qRow = d.quote_id
     ? await one("SELECT * FROM quotes WHERE id=?", d.quote_id)
@@ -276,12 +276,13 @@ export async function create(user, b) {
       invitation = secret();
     await run(
       `INSERT INTO deals(
-        id,seller,invite,invite_until,created,
+        id,seller,invite,invite_token,invite_until,created,
         escrow_asset,escrow_issuer,token_contract,pricing_mode,display_currency,amount_minor,quoted_vnd
-      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       user.address,
       digest(invitation),
+      invitation,
       now() + t.invite,
       now(),
       cfg.assetCode,
@@ -316,6 +317,42 @@ export async function create(user, b) {
   });
 }
 
+export async function sellerInvitation(user, id) {
+  const row = await one(
+    "SELECT seller,phase,invite,invite_token,invite_until FROM deals WHERE id=?",
+    id,
+  );
+  insist(row, 404, "Không tìm thấy giao dịch");
+  seller(user, row);
+  if (!row.invite || row.invite_until <= now() || !["AwaitingBuyer", "Reserved"].includes(row.phase)) {
+    return { invitation: null, expiresAt: row.invite_until };
+  }
+  const replay = row.invite_token ? null : await one(
+    `SELECT result FROM replay WHERE actor=? AND ${jsonText("result", "id")}=?`,
+    row.seller, id,
+  );
+  const token = row.invite_token ?? (replay && JSON.parse(replay.result).invitation);
+  const current = typeof token === "string" && digest(token) === row.invite;
+  return {
+    invitation: current ? token : null,
+    expiresAt: row.invite_until,
+    ...(current ? {} : { requiresOriginalLink: true }),
+  };
+}
+
+export async function restoreSellerInvitation(user, id, body) {
+  const d = await deal(id);
+  seller(user, d);
+  const token = string(body.invitation, 128);
+  const result = await run(
+    `UPDATE deals SET invite_token=? WHERE id=? AND invite=? AND invite_until>?
+     AND phase IN ('AwaitingBuyer','Reserved')`,
+    token, id, digest(token), now(),
+  );
+  insist(result.changes, 409, "Liên kết này không còn hiệu lực");
+  return { invitation: token };
+}
+
 async function invitation(token) {
   const row = await one(
     "SELECT id FROM deals WHERE invite=? AND invite_until>? AND phase IN ('AwaitingBuyer','Reserved')",
@@ -324,6 +361,32 @@ async function invitation(token) {
   );
   insist(row, 404, "Lời mời đã dùng, hết hạn hoặc không hợp lệ");
   return deal(row.id);
+}
+
+export async function recordInviteOpen(token, identity) {
+  const d = await invitation(token);
+  if (identity && ownsWallet(identity, d.seller)) return { ok: true };
+  await run(
+    "INSERT INTO invite_views(deal,opened) VALUES(?,?) ON CONFLICT(deal) DO NOTHING",
+    d.id, now(),
+  );
+  return { ok: true };
+}
+
+export async function pilotFunnel() {
+  return one(
+    `SELECT COUNT(*) AS opened,
+       COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM acceptances a WHERE a.deal=d.id)
+         THEN 1 ELSE 0 END),0) AS reserved,
+       COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM intents i WHERE i.deal=d.id AND i.action='fund' AND i.signed IS NOT NULL)
+         THEN 1 ELSE 0 END),0) AS signed,
+       COALESCE(SUM(CASE WHEN d.revision>0 THEN 1 ELSE 0 END),0) AS confirmed,
+       COALESCE(SUM(CASE WHEN d.revision=0 AND EXISTS(
+         SELECT 1 FROM intents i WHERE i.deal=d.id AND i.action='fund' AND i.status IN ('Expired','Failed')
+       ) THEN 1 ELSE 0 END),0) AS interrupted
+     FROM deals d JOIN invite_views v ON v.deal=d.id WHERE v.opened>=?`,
+    now() - 30 * 86400,
+  );
 }
 
 export async function preview(token) {
@@ -608,7 +671,7 @@ export async function edit(user, id, action, b) {
           id,
         );
         await run(
-          "UPDATE deals SET invite=NULL,quote_id=NULL,phase='Cancelled' WHERE id=?",
+          "UPDATE deals SET invite=NULL,invite_token=NULL,quote_id=NULL,phase='Cancelled' WHERE id=?",
           id,
         );
       } else if (action === "invite") {
@@ -618,8 +681,9 @@ export async function edit(user, id, action, b) {
           id,
         );
         await run(
-          "UPDATE deals SET invite=?,invite_until=?,buyer=NULL,reserved_until=NULL,quote_id=NULL,amount_minor=?,phase='AwaitingBuyer' WHERE id=?",
+          "UPDATE deals SET invite=?,invite_token=?,invite_until=?,buyer=NULL,reserved_until=NULL,quote_id=NULL,amount_minor=?,phase='AwaitingBuyer' WHERE id=?",
           digest(token),
+          token,
           now() + d.terms.invite,
           d.pricingMode === "VND_QUOTED" ? null : d.terms.amount,
           id,
@@ -863,7 +927,7 @@ export async function details(user, id) {
       id,
     ),
     all(
-      "SELECT leg,tracking,status,last_at,'simulated' AS provider FROM shipments WHERE deal=?",
+      "SELECT leg,tracking,status,last_at,provider FROM shipments WHERE deal=?",
       id,
     ),
     all(

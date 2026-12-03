@@ -25,7 +25,8 @@ import {
   readFile,
 } from "../lib/deals.mjs";
 import { applyState, prepare, reconcile, submit } from "../lib/payments.mjs";
-import { label, carrier, nextCarrier } from "../lib/logistics.mjs";
+import { label, carrier, nextCarrier, registerCarrierShipments } from "../lib/logistics.mjs";
+import { deliverAccountMail } from "../lib/mail.mjs";
 import { handle } from "../lib/http.mjs";
 import { tick } from "../lib/worker.mjs";
 
@@ -194,6 +195,17 @@ async function http(path, u, body, headers = {}) {
   );
 }
 
+function testEnv(t, values) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
 test("email accounts browse without a wallet and keep transactions for several verified wallets", async () => {
   const password = "an example passphrase for VPay";
   const tokenFrom = (response) => {
@@ -344,12 +356,20 @@ test("guest preview, versioned acceptance, unique reservation, cancel and invite
   assert.deepEqual(await create(seller, b), t);
   const p = await preview(t.invitation);
   assert(!("buyer" in p || "seller" in p));
+  assert.equal((await http(`transactions/${t.id}/invite`, seller)).status, 200);
+  assert.equal((await http(`transactions/${t.id}/invite`, other)).status, 403);
   await assert.rejects(() => details(other, t.id), status(403));
   await edit(seller, t.id, "terms", { ...b, title: "Phiên bản 2", version: 1 });
   await assert.rejects(() => accept(buyer, t.invitation, p), status(409));
   const current = await preview(t.invitation);
   await accept(buyer, t.invitation, current);
   await accept(buyer, t.invitation, current);
+  assert.equal((await http(`transactions/${t.id}/invite`, buyer)).status, 403);
+  assert.equal((await (await http(`transactions/${t.id}/invite`, seller)).json()).invitation, t.invitation);
+  assert.equal((await deal(t.id)).buyer, buyer.address);
+  assert.equal("invite_token" in (await details(buyer, t.id)), false);
+  await run("UPDATE deals SET invite_token=NULL WHERE id=?", t.id);
+  assert.equal((await (await http(`transactions/${t.id}/invite`, seller)).json()).invitation, t.invitation);
   await assert.rejects(() => accept(other, t.invitation, current), status(409));
   assert.equal(
     (await all("SELECT * FROM acceptances WHERE deal=?", t.id)).length,
@@ -357,14 +377,83 @@ test("guest preview, versioned acceptance, unique reservation, cancel and invite
   );
   await edit(buyer, t.id, "leave", {});
   const fresh = await edit(seller, t.id, "invite", {});
+  assert.equal((await (await http(`transactions/${t.id}/invite`, seller)).json()).invitation, fresh.invitation);
   await assert.rejects(() => preview(t.invitation), status(404));
   await accept(other, fresh.invitation, current);
+  await run("UPDATE deals SET invite_token=NULL WHERE id=?", t.id);
+  assert.equal((await (await http(`transactions/${t.id}/invite`, seller)).json()).requiresOriginalLink, true);
+  const restore = `transactions/${t.id}/invite/restore`;
+  assert.equal((await http(restore, other, { invitation: fresh.invitation })).status, 403);
+  assert.equal((await http(restore, seller, { invitation: t.invitation })).status, 409);
+  assert.equal((await http(restore, seller, { invitation: fresh.invitation })).status, 200);
+  assert.equal((await deal(t.id)).buyer, other.address);
   await edit(seller, t.id, "cancel", {});
   assert.equal((await deal(t.id)).phase, "Cancelled");
   assert.equal(
     (await one("SELECT count(*) AS n FROM intents WHERE deal=?", t.id)).n,
     0,
   );
+});
+
+test("pilot funnel counts opened orders once and keeps the reservation stage", async () => {
+  const { t } = await setup();
+  const path = `invites/${t.invitation}/opened`;
+  const overview = async () => (await (await http("admin/dashboard", administrator)).json()).pilotFunnel;
+  const prior = await overview();
+  await http(path, seller, {});
+  assert.deepEqual(await overview(), prior);
+  assert.equal((await http(path, null, {})).status, 202);
+  assert.equal((await http(path, null, {})).status, 202);
+  const result = await overview();
+  assert.equal(result.opened, prior.opened + 1);
+  assert.equal(result.reserved, prior.reserved + 1);
+  assert.equal(result.signed, prior.signed);
+  assert.equal(result.confirmed, prior.confirmed);
+});
+
+test("email links have a single purpose and reset revokes previous sessions", async (t) => {
+  const relay = "https://mail.example.test/jobs";
+  testEnv(t, {
+    VPAY_MAIL_RELAY_URL: relay,
+    VPAY_MAIL_RELAY_TOKEN: secret(),
+    VPAY_EMAIL_TOKEN_SECRET: secret(),
+  });
+  const messages = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(String(url), relay);
+    assert.equal(options.headers.Authorization, "Bearer " + process.env.VPAY_MAIL_RELAY_TOKEN);
+    messages.push(JSON.parse(options.body));
+    return new Response(null, { status: 202 });
+  });
+  const email = "recovery@example.test";
+  const password = "original password for this test";
+  const register = await http("auth/register", null, { email, name: "Mail Test", password });
+  assert.equal(register.status, 201);
+  const session = { token: register.headers.get("set-cookie").split(";")[0].split("=")[1] };
+  assert.equal((await (await http("me", session)).json()).emailVerified, false);
+  const open = async () => deliverAccountMail("https://vpay.example.test");
+  await open();
+  await open();
+  assert.equal(messages.length, 1);
+  const tokenOf = (item) => new URLSearchParams(new URL(item.text.split("\n")[1]).hash.slice(1)).get("token");
+  const verify = tokenOf(messages[0]);
+  assert.equal((await http("auth/password/reset", null, { token: verify, password })).status, 400);
+  assert.equal((await http("auth/email/verify", null, { token: verify })).status, 200);
+  assert.equal((await http("auth/email/verify", null, { token: verify })).status, 400);
+  assert.equal((await (await http("me", session)).json()).emailVerified, true);
+  const request = await http("auth/password/request", null, { email });
+  const unknown = await http("auth/password/request", null, { email: "unknown@example.test" });
+  assert.equal(request.status, 202);
+  assert.deepEqual(await request.json(), await unknown.json());
+  await open();
+  assert.equal(messages.length, 2);
+  const token = tokenOf(messages[1]);
+  const newPassword = "new password for an existing account";
+  assert.equal((await http("auth/password/reset", null, { token, password: newPassword })).status, 200);
+  assert.equal((await http("auth/password/reset", null, { token, password: newPassword })).status, 400);
+  assert.equal((await http("me", session)).status, 401);
+  assert.equal((await http("auth/login", null, { email, password })).status, 401);
+  assert.equal((await http("auth/login", null, { email, password: newPassword })).status, 200);
 });
 test("pending signature freezes terms, simulation racing an edit never returns funding permission", async () => {
   const { d } = await setup();
@@ -510,6 +599,45 @@ test("carrier signature, binding, event ordering and replay", async () => {
     2,
   );
 });
+test("carrier relay registers once and only its signed events can update the shipment", async (t) => {
+  const relay = "https://carrier.example.test/shipments";
+  testEnv(t, {
+    VPAY_CARRIER_RELAY_URL: relay,
+    VPAY_CARRIER_RELAY_TOKEN: secret(),
+    VPAY_CARRIER_WEBHOOK_SECRET: secret(),
+  });
+  const { d } = await funded();
+  const shipment = await label(seller, d.id, { leg: "outbound", tracking: "RELAY-" + secret().slice(0, 12) });
+  assert.equal(shipment.provider, "relay");
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(String(url), relay);
+    assert.equal(options.headers["Idempotency-Key"], shipment.binding);
+    calls.push(JSON.parse(options.body));
+    return new Response(null, { status: 202 });
+  });
+  await registerCarrierShipments();
+  await registerCarrierShipments();
+  assert.equal(calls.length, 1);
+  const job = calls[0];
+  const event = {
+    eventId: secret(), deal: job.deal, leg: job.leg, tracking: job.tracking,
+    binding: job.binding, sender: job.sender, recipient: job.recipient,
+    kind: "Accepted", at: now(),
+  };
+  const headers = (key) => ({
+    "x-vpay-time": String(event.at),
+    "x-vpay-signature": createHmac("sha256", key).update(
+      event.at + "." + JSON.stringify(Object.values(event)),
+    ).digest("hex"),
+  });
+  assert.equal((await http("logistics/webhook", null, event, headers(process.env.VPAY_LOGISTICS_SECRET))).status, 409);
+  assert.equal((await http("logistics/carrier", null, event, headers(process.env.VPAY_LOGISTICS_SECRET))).status, 401);
+  const accepted = await http("logistics/carrier", null, event, headers(process.env.VPAY_CARRIER_WEBHOOK_SECRET));
+  assert.equal(accepted.status, 202);
+  assert.equal((await nextCarrier(d)).action, "shipped");
+});
+
 test("evidence is private, hashed and append-only; admin cannot approve a verdict", async () => {
   const { d, chain } = await funded(),
     buf = Buffer.from("255044462d312e37", "hex");
@@ -552,6 +680,22 @@ test("evidence is private, hashed and append-only; admin cannot approve a verdic
     status(409),
   );
 });
+test("worker sends deadline reminders to the responsible party without duplicates", async () => {
+  const { d, chain } = await funded();
+  const deadline = now() + 3600;
+  chain.record = { ...escrow(d, 3, 2), deadline };
+  await reconcile(d.id, chain);
+  await run("UPDATE deals SET next_check=?", now() + 999);
+  await tick(async () => chain);
+  await tick(async () => chain);
+  const reminders = async (user) => (await (await http("notifications", user)).json())
+    .filter((event) => event.deal === d.id && event.kind === "DeadlineReminder");
+  const received = await reminders(buyer);
+  assert.equal(received.length, 1);
+  assert.equal(JSON.parse(received[0].body).deadline, deadline);
+  assert.equal((await reminders(seller)).length, 0);
+});
+
 test("worker escalates a missed shipping deadline, schedules timeout release only for inspection", async () => {
   const { d, chain } = await funded();
   chain.record = { ...escrow(d, 1, 2), deadline: now() - 1 };

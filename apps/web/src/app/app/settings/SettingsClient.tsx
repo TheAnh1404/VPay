@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { useAccount } from "@/components/live/session";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
+import { api } from "@/services/stellar.service";
 
 export function SettingsClient() {
   const session = useAccount();
@@ -34,6 +35,21 @@ export function SettingsClient() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [sendingVerification, setSendingVerification] = useState(false);
+
+  async function requestVerification() {
+    setSendingVerification(true);
+    setError("");
+    setNotice("");
+    try {
+      await api("auth/email/request", {});
+      setNotice("Đã yêu cầu gửi liên kết xác minh. Hãy kiểm tra hộp thư.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Chưa thể gửi liên kết xác minh.");
+    } finally {
+      setSendingVerification(false);
+    }
+  }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,6 +110,16 @@ export function SettingsClient() {
             <div className="rounded-xl border border-border bg-surface-low p-4">
               <div className="text-xs font-semibold text-vpay-muted">Email đăng nhập</div>
               <p className="mt-1 break-all font-medium text-vpay-ink">{user.email}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Badge variant={user.emailVerified ? "emerald" : "outline"}>
+                  {user.emailVerified ? "Đã xác minh" : "Chưa xác minh"}
+                </Badge>
+                {!user.emailVerified && user.emailDeliveryEnabled && (
+                  <Button type="button" size="sm" variant="outline" onClick={requestVerification} disabled={sendingVerification}>
+                    {sendingVerification ? "Đang gửi yêu cầu…" : "Gửi lại liên kết xác minh"}
+                  </Button>
+                )}
+              </div>
             </div>
           )}
           <div className="rounded-xl border border-border bg-surface-low p-4">

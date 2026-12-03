@@ -59,6 +59,8 @@ export function NotificationsClient() {
 
   useEffect(() => {
     void loadNotifications(false);
+    const timer = window.setInterval(() => void loadNotifications(true), 60000);
+    return () => window.clearInterval(timer);
   }, [loadNotifications]);
 
   const kinds = useMemo(() => {

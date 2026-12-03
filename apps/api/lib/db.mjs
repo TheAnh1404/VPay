@@ -51,6 +51,24 @@ const ACCOUNT_SCHEMA = `
     expires BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS password_attempts_expiry ON password_attempts(expires);
+  CREATE TABLE IF NOT EXISTS account_mail(
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    purpose TEXT NOT NULL,
+    expires BIGINT NOT NULL,
+    next_attempt BIGINT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    sent_at BIGINT
+  );
+  CREATE INDEX IF NOT EXISTS account_mail_due ON account_mail(next_attempt);
+  CREATE INDEX IF NOT EXISTS account_mail_owner ON account_mail(account_id, purpose);
+`;
+
+const INVITE_VIEWS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS invite_views(
+    deal TEXT PRIMARY KEY REFERENCES deals(id),
+    opened BIGINT NOT NULL
+  );
 `;
 
 const PG_SCHEMA = `
@@ -105,6 +123,7 @@ const PG_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_buyer ON deals(buyer);
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
+  ${INVITE_VIEWS_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(
     deal TEXT REFERENCES deals(id),
     version INTEGER,
@@ -245,6 +264,7 @@ const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_buyer ON deals(buyer);
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
+  ${INVITE_VIEWS_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(deal TEXT REFERENCES deals,version INTEGER,hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(deal,version));
   CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY,deal TEXT NOT NULL REFERENCES deals(id),
     terms_version INTEGER NOT NULL,terms_hash TEXT NOT NULL,binding_hash TEXT NOT NULL,
@@ -318,6 +338,7 @@ function toPgSql(sql) {
 }
 
 const DEAL_MIGRATIONS = [
+  ["invite_token", "TEXT"],
   ["escrow_asset", "TEXT NOT NULL DEFAULT 'XLM'"],
   ["escrow_issuer", "TEXT"],
   ["token_contract", "TEXT"],
@@ -332,7 +353,15 @@ const DEAL_MIGRATIONS = [
 const COLUMN_MIGRATIONS = {
   deals: DEAL_MIGRATIONS,
   sessions: [["account_id", "TEXT REFERENCES accounts(id)"]],
+  accounts: [["email_verified_at", "BIGINT"]],
   challenges: [["link_session", "TEXT"]],
+  shipments: [
+    ["provider", "TEXT NOT NULL DEFAULT 'simulated'"],
+    ["carrier_registered_at", "BIGINT"],
+    ["carrier_next_attempt", "BIGINT NOT NULL DEFAULT 0"],
+    ["carrier_attempts", "INTEGER NOT NULL DEFAULT 0"],
+  ],
+  carrier_events: [["provider", "TEXT NOT NULL DEFAULT 'simulated'"]],
 };
 
 const migrateAccountWallets = `

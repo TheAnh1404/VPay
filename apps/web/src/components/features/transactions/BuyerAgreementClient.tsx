@@ -68,6 +68,9 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
         ? await escrowService.getInviteTerms(token)
         : await escrowService.getInvitePreview(token);
       setInvite(data);
+      setAgreeTerms(false);
+      setAgreeInspection(false);
+      void escrowService.recordInviteOpen(token).catch(() => {});
     } catch (err) {
       setInvite(null);
       setLoadError(
@@ -385,6 +388,13 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                 <Button variant="default" className="w-full" asChild>
                   <Link href={VPAY_ROUTES.APP_TX_DETAIL(invite.id)}>
                     Quản lý giao dịch của bạn
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              ) : invite.buyerWallet ? (
+                <Button variant="accent" size="lg" className="w-full" asChild>
+                  <Link href={VPAY_ROUTES.CHECKOUT(invite.id)}>
+                    Tiếp tục ký quỹ đơn đã giữ chỗ
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </Button>

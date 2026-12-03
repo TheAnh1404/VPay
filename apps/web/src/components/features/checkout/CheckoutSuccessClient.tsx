@@ -28,6 +28,8 @@ import {
   getDealAsset,
   getDealPrincipalMinor,
   getDealVndInfo,
+  getLiveLabel,
+  isFinalEscrowPhase,
 } from "@/components/features/transactions/transaction-helpers";
 import {
   formatAssetFromBaseUnits,
@@ -40,6 +42,17 @@ import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { ApiFailure, stellarService } from "@/services/stellar.service";
 import type { LiveOrder } from "@/types/vpay";
+import { fundingState } from "./checkout-helpers";
+import { walletForDeal } from "@/lib/wallet";
+
+const unconfirmedCopy = {
+  pending: ["Đang chờ Stellar xác nhận", "Hệ thống đang đối soát giao dịch. Kiểm tra trạng thái trước khi thử ký lại."],
+  prepared: ["Đang chờ chữ ký từ ví", "Mở Varial để hoàn thành yêu cầu ký hiện tại. Nếu đã đóng ví, kiểm tra lại trạng thái lệnh."],
+  cancelled: ["Giao dịch đã hủy", "Giao dịch này đã kết thúc trước khi ký quỹ."],
+  failed: ["Ký quỹ chưa thành công", "Xem trạng thái thanh toán để kiểm tra lỗi hoặc thử lại khi đơn còn giữ chỗ."],
+  expired: ["Phiên ký quỹ đã hết hạn", "Mở lại lời mời nếu còn hiệu lực hoặc liên hệ người bán để tiếp tục."],
+  unfunded: ["Đơn chưa được ký quỹ", "Tiền sẽ được ghi nhận sau khi Stellar xác nhận giao dịch ký quỹ."],
+} as const;
 
 interface CheckoutSuccessClientProps {
   txId: string;
@@ -51,6 +64,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
   const [deal, setDeal] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [reconciling, setReconciling] = useState(false);
+  const [reconcileError, setReconcileError] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusCode, setStatusCode] = useState<number | null>(null);
   const [receiptDownloaded, setReceiptDownloaded] = useState(false);
@@ -85,11 +99,12 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
   const handleReconcile = async () => {
     if (!deal) return;
     setReconciling(true);
+    setReconcileError("");
     try {
       const updated = await escrowService.reconcileDeal(deal.id);
       setDeal(updated);
     } catch (err) {
-      setErrorMsg(
+      setReconcileError(
         err instanceof Error ? err.message : "Không thể đối soát Stellar."
       );
     } finally {
@@ -118,14 +133,52 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
     );
   }
 
+  const state = fundingState(deal);
+  if (state !== "confirmed") {
+    const [title, description] = unconfirmedCopy[state];
+    const canReconcile = state === "pending" || state === "prepared";
+    const canCheckout =
+      walletForDeal(session.user, deal) === deal.buyer &&
+      deal.phase === "Reserved" && deal.reserved_until > Date.now() / 1000;
+    return (
+      <Card className="mx-auto max-w-2xl">
+        <CardHeader>
+          <StatusBadge status={deal.phase} />
+          <CardTitle>{title}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-vpay-muted">{description}</p>
+          {reconcileError && <p role="alert" className="text-sm text-vpay-danger">{reconcileError}</p>}
+          <div className="flex flex-wrap gap-2">
+            {canReconcile && (
+              <Button onClick={handleReconcile} disabled={reconciling}>
+                {reconciling ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                Kiểm tra xác nhận Stellar
+              </Button>
+            )}
+            {canCheckout && (
+              <Button variant="accent" asChild>
+                <Link href={VPAY_ROUTES.CHECKOUT(deal.id)}>Tiếp tục ký quỹ</Link>
+              </Button>
+            )}
+            <Button variant="outline" asChild>
+              <Link href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}>Xem chi tiết giao dịch</Link>
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   const contractId = deal.contract || stellarService.getContractAddress();
   const assetCode = getDealAsset(deal);
   const principalMinor = getDealPrincipalMinor(deal);
   const vndInfo = getDealVndInfo(deal);
-  const primaryLedger = deal.ledgerReceipts[0];
-  const primaryIntent =
-    [...deal.receipts].reverse().find((r) => r.action === "fund") ??
-    deal.receipts[deal.receipts.length - 1];
+  const settled = isFinalEscrowPhase(deal.phase);
+  const primaryLedger = deal.ledgerReceipts.find((receipt) => receipt.phase === "Funded");
+  const primaryIntent = deal.receipts.find(
+    (receipt) => receipt.action === "fund" && receipt.status === "Confirmed"
+  );
   const primaryHash = primaryLedger?.hash || primaryIntent?.hash || "";
 
   const handleDownloadReceipt = () => {
@@ -148,7 +201,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
       `Phi nen tang: 0 ${assetCode} (Phi gas mang tra rieng bang XLM)`,
       `Hau kiem: ${formatDurationVi(deal.terms.inspection)}`,
       `Soroban Contract ID: ${contractId || "—"}`,
-      `Stellar Tx Hash: ${primaryHash || "Dang doi soat"}`,
+      `Stellar Tx Hash: ${primaryHash || "Chua co ma giao dich goc trong bien nhan"}`,
     ].join("\n");
 
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
@@ -174,15 +227,11 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
         </div>
 
         <Badge variant="emerald" className="mb-3 px-3 py-1 uppercase">
-          {deal.phase === "Processing"
-            ? "Đang đối soát xác nhận Stellar"
-            : `Đã khóa ${assetCode} trên Soroban • Bảo vệ 100%`}
+          Ký quỹ đã được Stellar xác nhận
         </Badge>
 
         <h1 className="text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
-          {deal.phase === "Processing"
-            ? "Giao dịch đã gửi lên Stellar Testnet"
-            : `Khoản ${assetCode} đã được khóa an toàn vào Hợp đồng thông minh`}
+          {settled ? getLiveLabel(deal.phase) : `Đã ký quỹ ${assetCode} trên Soroban`}
         </h1>
 
         <p className="mt-3 text-sm leading-relaxed text-vpay-muted">
@@ -207,26 +256,9 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
           trên mạng Stellar.
         </p>
 
-        {deal.phase === "Processing" && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="mt-4"
-            disabled={reconciling}
-            onClick={handleReconcile}
-          >
-            {reconciling ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4" />
-            )}
-            Đối soát lại với Stellar
-          </Button>
-        )}
       </section>
 
-      <Alert variant="emerald" className="rounded-xl p-5">
+      {deal.phase === "Funded" && <Alert variant="emerald" className="rounded-xl p-5">
         <Lock className="h-5 w-5" />
         <AlertTitle className="flex flex-wrap items-center gap-2 text-base">
           <span>Quỹ {assetCode} được cô lập trên hợp đồng Soroban</span>
@@ -238,7 +270,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
           <strong>{formatDurationVi(deal.terms.inspection)}</strong>. Nếu hàng
           hóa không đúng cam kết, bạn có quyền mở khiếu nại trực tiếp trên chuỗi.
         </AlertDescription>
-      </Alert>
+      </Alert>}
 
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-7">
@@ -273,7 +305,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
                 <div className="flex justify-between">
                   <span className="text-vpay-muted">Số {assetCode} đang khóa</span>
                   <EscrowAmount
-                    amount={deal.financial.lockedMinor || deal.financial.lockedStroops || principalMinor}
+                    amount={deal.financial.lockedMinor ?? deal.financial.lockedStroops}
                     asset={assetCode}
                     vndAmount={vndInfo.vndAmount}
                     vndLabelMode={vndInfo.mode}

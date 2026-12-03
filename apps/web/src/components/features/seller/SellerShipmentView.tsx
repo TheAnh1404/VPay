@@ -265,7 +265,7 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
                 </div>
                 <p className="text-sm text-white/90">
                   {outbound
-                    ? `Đã khai báo mã vận đơn ${outbound.tracking}. Chờ hãng vận chuyển mô phỏng xác nhận tiếp nhận.`
+                    ? `Đã khai báo mã vận đơn ${outbound.tracking}. Chờ ${outbound.provider === "relay" ? "hãng vận chuyển" : "hệ thống mô phỏng"} xác nhận tiếp nhận.`
                     : "Vui lòng đóng gói, chụp chứng cứ niêm phong (nếu cần) và khai báo mã vận đơn gửi đi đúng hạn."}
                 </p>
               </div>

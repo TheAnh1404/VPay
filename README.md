@@ -1,6 +1,6 @@
 # VPay · Stellar Testnet
 
-VPay quản lý giao dịch hàng vật lý giữa hai bên. Seller tạo điều khoản, Buyer chấp nhận một phiên bản rồi ký nạp XLM Testnet bằng Varial (Freighter). Soroban giữ tài sản. API và worker đối chiếu ledger để cập nhật thanh toán, hậu kiểm, khiếu nại, trả hàng và quyết toán.
+VPay quản lý giao dịch hàng vật lý giữa hai bên. Người bán tạo điều khoản, người mua chấp nhận một phiên bản rồi ký quỹ trên Stellar Testnet bằng Varial. Khi hợp đồng USDC được kích hoạt, giao dịch có thể niêm yết VND và khóa số USDC theo báo giá. API và worker đối chiếu sổ cái để cập nhật thanh toán, hậu kiểm, khiếu nại, trả hàng và quyết toán.
 
 | Thành phần | Nơi triển khai |
 | --- | --- |
@@ -49,14 +49,14 @@ API ở `http://localhost:4000/api/v1`. Web proxy cùng origin để dùng cooki
 
 | Quyết định demo | Giá trị |
 | --- | --- |
-| Tài sản và phí | Native XLM SAC trên Testnet. Giá là tổng đơn hàng bằng stroop dạng chuỗi. 1 XLM = 10.000.000 stroop. Phí nền tảng bằng 0, ví nguồn trả phí mạng. |
+| Tài sản và phí | XLM hoặc Circle USDC tùy cấu hình contract Testnet. Với giá VND, người mua xem tỷ giá, chênh lệch và số USDC trước khi ký. Phí nền tảng bằng 0. Ví nguồn trả phí mạng bằng XLM. |
 | Giữ chỗ | Mặc định 15 phút, lời mời 7 ngày. Khi đã cấp quyền nạp, worker chỉ nhả Buyer sau khi đối soát Stellar. |
-| Giao nhận | Adapter mô phỏng có chữ ký độc lập. Hạn gửi mặc định 3 ngày. Mã vận đơn, hai bên và chiều giao phải khớp. |
+| Giao nhận | Mặc định mô phỏng. Có thể cấu hình cầu nối HTTPS tới hãng vận chuyển để đăng ký vận đơn và nhận sự kiện đã xác minh. Hạn gửi mặc định 3 ngày. |
 | Hậu kiểm | Mặc định 72 giờ từ thời điểm giao được xác minh. Ledger chứa lệnh khiếu nại phải đóng trước hạn. Từ đúng hạn trở đi contract cho phép quyết toán theo thời gian. |
 | Phân xử | Admin phân công một ví Resolver cho từng hồ sơ. Resolver ký kết luận với mã escrow và revision hiện hành. Buyer và Seller là các địa chỉ nhận duy nhất. |
 | Hoàn có điều kiện | Nếu cần hoàn hàng, kết luận chốt số tiền dự kiến và bắt đầu hạn mặc định 7 ngày để giao hoàn. Seller kiểm tra trong cùng khoảng hậu kiểm ghi ở điều khoản. Khiếu nại hàng hoàn mở lại phân xử. |
 | Quá hạn | SLA rà soát mặc định 48 giờ. Worker tạo ngoại lệ có chủ xử lý và hạn tiếp theo. Hàng hoàn quá hạn chuyển sang tái phân xử. |
-| Tài khoản | Một tài khoản email dùng cho cả hai vai trò và có thể chọn ví khác nhau cho từng đơn. Lịch sử hiển thị các đơn của mọi ví đã xác nhận. Đơn giữ nguyên địa chỉ ví đã ghi khi tạo hoặc giữ chỗ. Tài khoản ví cũ có thể truy cập từ trang khôi phục. Xác minh email và đặt lại mật khẩu qua email chưa được tích hợp. |
+| Tài khoản | Một tài khoản email dùng cho cả hai vai trò và có thể chọn ví khác nhau cho từng đơn. Lịch sử hiển thị các đơn của mọi ví đã xác nhận. Xác minh email và đặt lại mật khẩu hoạt động khi cấu hình cầu nối gửi email và chạy worker. Tài khoản ví cũ vẫn truy cập qua trang khôi phục ví. |
 | P1 và P2 | Social login, ví nhúng, hội đồng nhiều thành viên, hãng vận chuyển thực, Anchor và thanh toán VND thuộc các giai đoạn tiếp theo. |
 
 Các thời hạn ngoài 72 giờ và mô hình quyền là giả định để chạy thử DEC-01, DEC-03 đến DEC-10. Admin có thể tạo phiên bản chính sách cho điều khoản mới. Mỗi lần chỉnh giao dịch trước thanh toán tạo phiên bản và yêu cầu chấp nhận lại.

@@ -1,9 +1,32 @@
 import { digest, now } from "./common.mjs";
-import { alert, all, atomic, log, one, run } from "./db.mjs";
+import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 import { deal, final } from "./deals.mjs";
-import { finishCarrier, nextCarrier } from "./logistics.mjs";
+import { finishCarrier, nextCarrier, registerCarrierShipments } from "./logistics.mjs";
 import { automatic, reconcile } from "./payments.mjs";
 import { coordinatorXlmStatus, stellar } from "./stellar.mjs";
+import { origin } from "./accounts.mjs";
+import { deliverAccountMail } from "./mail.mjs";
+
+async function remindDeadlines() {
+  const time = now();
+  await atomic(async () => {
+    const rows = await all(
+      `SELECT id,phase,deadline,CASE WHEN phase='ReturnInspect' THEN seller ELSE buyer END AS recipient
+       FROM deals d WHERE phase IN ('Inspecting','ReturnRequired','ReturnInspect')
+       AND buyer IS NOT NULL AND deadline>? AND deadline<=? AND NOT EXISTS (
+         SELECT 1 FROM events e WHERE e.deal=d.id AND e.kind='DeadlineReminder'
+         AND ${jsonText("e.body", "deadline")}=CAST(d.deadline AS TEXT)
+         AND ${jsonText("e.body", "phase")}=d.phase
+         AND e.actor=CASE WHEN d.phase='ReturnInspect' THEN d.seller ELSE d.buyer END
+       ) ORDER BY deadline LIMIT 50`,
+      time, time + 86400,
+    );
+    for (const row of rows)
+      await log(row.id, row.recipient, "DeadlineReminder", {
+        phase: row.phase, deadline: row.deadline,
+      }, "recipient");
+  });
+}
 
 export async function tick(provider = stellar) {
   if (provider === stellar) {
@@ -144,5 +167,13 @@ export async function tick(provider = stellar) {
       result.push({ id, state: "RecoveryRequired" });
     }
   }
+  const auxiliary = await Promise.allSettled([
+    remindDeadlines(),
+    deliverAccountMail(origin()),
+    registerCarrierShipments(),
+  ]);
+  const kinds = ["DeadlineReminderRetry", "AccountMailRetry", "CarrierRegistrationRetry"];
+  for (const [index, outcome] of auxiliary.entries())
+    if (outcome.status === "rejected") await log(null, "system", kinds[index], {}, "staff");
   return result;
 }

@@ -9,7 +9,8 @@ import {
   string,
   verifyMessage,
 } from "./common.mjs";
-import { all, atomic, jsonText, log, one, run } from "./db.mjs";
+import { all, atomic, isPostgres, jsonText, log, one, run } from "./db.mjs";
+import { accountMailEnabled, accountMailId, queueAccountMail } from "./mail.mjs";
 
 export const origin = () =>
   new URL(process.env.VPAY_ORIGIN || "http://localhost:3000").origin;
@@ -112,6 +113,7 @@ export async function registerAccount(body) {
       id, email, name, salt, hash.toString("hex"),
     );
     insist(result.changes, 409, "Email này đã được đăng ký. Vui lòng đăng nhập.");
+    if (accountMailEnabled()) await queueAccountMail(id, "verify");
     return issueSession(null, id);
   });
 }
@@ -126,8 +128,80 @@ export async function loginAccount(body) {
   const expected = Buffer.from(row?.password_hash ?? "00".repeat(32), "hex");
   insist(timingSafeEqual(hash, expected) && row, 401, "Email hoặc mật khẩu không đúng");
   return atomic(async () => {
+    const current = await one(
+      "SELECT password_hash FROM accounts WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
+      row.id,
+    );
+    insist(current?.password_hash === row.password_hash, 401, "Email hoặc mật khẩu không đúng");
     await run("DELETE FROM password_attempts WHERE identifier=?", identifier);
     return issueSession(null, row.id);
+  });
+}
+
+export async function requestAccountVerification(user) {
+  insist(user.accountId, 403, "Vui lòng đăng nhập bằng email");
+  insist(accountMailEnabled(), 503, "Dịch vụ email VPay chưa được cấu hình");
+  if (!user.email_verified_at) {
+    await recordPasswordAttempt(digest("verify:" + user.accountId), 3);
+    await queueAccountMail(user.accountId, "verify");
+  }
+  return { ok: true };
+}
+
+export async function requestPasswordReset(body) {
+  insist(accountMailEnabled(), 503, "Dịch vụ email VPay chưa được cấu hình");
+  const email = emailAddress(body.email);
+  await recordPasswordAttempt(digest("reset:" + email), 3);
+  const account = await one("SELECT id FROM accounts WHERE email=?", email);
+  if (account) await queueAccountMail(account.id, "reset");
+  return { ok: true };
+}
+
+async function consumeAccountMail(id, purpose) {
+  if (isPostgres()) {
+    await one(
+      `SELECT a.id FROM accounts a JOIN account_mail m ON m.account_id=a.id
+       WHERE m.id=? AND m.purpose=? AND m.expires>? FOR UPDATE OF a`,
+      id, purpose, now(),
+    );
+  }
+  const entry = await one(
+    "DELETE FROM account_mail WHERE id=? AND purpose=? AND expires>? RETURNING account_id",
+    id, purpose, now(),
+  );
+  insist(entry, 400, "Liên kết đã dùng, hết hạn hoặc không hợp lệ");
+  return entry.account_id;
+}
+
+export async function verifyAccountEmail(body) {
+  const id = accountMailId(body.token, "verify");
+  return atomic(async () => {
+    const accountId = await consumeAccountMail(id, "verify");
+    await run(
+      "UPDATE accounts SET email_verified_at=COALESCE(email_verified_at,?) WHERE id=?",
+      now(), accountId,
+    );
+    await run("DELETE FROM account_mail WHERE account_id=? AND purpose='verify'", accountId);
+    return { ok: true };
+  });
+}
+
+export async function resetPassword(body) {
+  const id = accountMailId(body.token, "reset");
+  const pending = await one("SELECT id FROM account_mail WHERE id=? AND expires>?", id, now());
+  insist(pending, 400, "Liên kết đã dùng, hết hạn hoặc không hợp lệ");
+  const password = passwordValue(body.password, true);
+  const salt = secret();
+  const hash = await passwordKey(password, salt);
+  return atomic(async () => {
+    const accountId = await consumeAccountMail(id, "reset");
+    await run(
+      `UPDATE accounts SET salt=?,password_hash=?,email_verified_at=COALESCE(email_verified_at,?) WHERE id=?`,
+      salt, hash.toString("hex"), now(), accountId,
+    );
+    await run("DELETE FROM sessions WHERE account_id=?", accountId);
+    await run("DELETE FROM account_mail WHERE account_id=?", accountId);
+    return { ok: true };
   });
 }
 
@@ -217,7 +291,7 @@ export async function session(req) {
     sessionHash &&
     (await one(
       `SELECT u.address,COALESCE(a.name,u.name) AS name,u.disabled,u.resolver,
-              s.created AS authenticated,s.account_id,a.email
+              s.created AS authenticated,s.account_id,a.email,a.email_verified_at
        FROM sessions s LEFT JOIN accounts a ON a.id=s.account_id
        LEFT JOIN users u ON u.address=s.address
        WHERE s.hash=? AND s.expires>? AND (u.address IS NOT NULL OR a.id IS NOT NULL)`,

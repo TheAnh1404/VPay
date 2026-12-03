@@ -4,7 +4,7 @@ Next.js phục vụ API tại `/api/v1`. API và worker chạy với Node.js 24 
 
 ## Xác thực và phân quyền
 
-Tạo tài khoản thử nghiệm qua `POST /auth/register` với `name`, `email`, `password` hoặc đăng nhập qua `POST /auth/login` với `email`, `password`. API lưu mật khẩu dưới dạng hash scrypt với salt riêng và giới hạn số lần thử theo email. Phiên đăng nhập email dùng cookie HttpOnly SameSite=Strict, có cờ Secure trên HTTPS. `GET /me` trả `address: null` cùng danh sách `wallets` của tài khoản. Bản thử nghiệm chưa gửi email xác minh hoặc đặt lại mật khẩu.
+Tạo tài khoản thử nghiệm qua `POST /auth/register` với `name`, `email`, `password` hoặc đăng nhập qua `POST /auth/login` với `email`, `password`. API lưu mật khẩu dưới dạng hash scrypt với salt riêng và giới hạn số lần thử theo email. Phiên đăng nhập email dùng cookie HttpOnly SameSite=Strict, có cờ Secure trên HTTPS. `GET /me` trả `address: null`, danh sách `wallets`, `emailVerified` và `emailDeliveryEnabled` của tài khoản email.
 
 1. Gọi `POST /auth/wallet/challenge` với `{"address":"G…"}` khi người dùng chọn ví cho giao dịch. Dùng `POST /auth/challenge` cho tài khoản ví cũ và cổng vận hành.
 2. Cho Varial ký nguyên văn `message` bằng `signMessage`. Challenge chứa origin, địa chỉ, nonce ngẫu nhiên và hạn 5 phút.
@@ -15,6 +15,12 @@ Một tài khoản email có thể xác nhận nhiều ví. Mỗi ví thuộc m�
 
 Các POST nghiệp vụ nhận JSON. Lỗi trả `{ "error": "…" }`; 401 yêu cầu đăng nhập, 403 sai quyền, 409 xung đột trạng thái, 503 dịch vụ phụ thuộc chưa sẵn sàng. API không ghi private key hoặc signed envelope vào response theo dõi.
 
+### Cấu hình email tài khoản
+
+Đặt `VPAY_MAIL_RELAY_URL` thành URL HTTPS của dịch vụ gửi mail, `VPAY_MAIL_RELAY_TOKEN` và `VPAY_EMAIL_TOKEN_SECRET` thành hai bí mật riêng dài tối thiểu 32 ký tự, rồi chạy API và worker. Relay nhận POST JSON `{to,subject,text}` với Bearer token và `Idempotency-Key`. Trả 2xx sau khi đã nhận trách nhiệm gửi và dùng khóa này để loại trùng. `VPAY_ORIGIN` phải trỏ tới địa chỉ web mà người dùng mở được.
+
+Worker gửi thư xác minh sau đăng ký và thử gửi lại nếu relay lỗi. Người dùng có thể yêu cầu gửi lại qua `POST /auth/email/request`. `POST /auth/password/request` nhận email và phản hồi chung dù có tài khoản tương ứng hay không. Link chứa mã dùng một lần trong fragment của URL. Link xác minh có hạn 24 giờ và link đặt lại mật khẩu có hạn 30 phút. Đặt mật khẩu mới đóng các phiên email cũ của tài khoản. Xác minh email được ghi nhận trong hồ sơ và hoạt động độc lập với bước xác minh quyền sở hữu ví.
+
 ## Giao dịch
 
 | Endpoint | Dữ liệu / kết quả |
@@ -22,12 +28,14 @@ Các POST nghiệp vụ nhận JSON. Lỗi trả `{ "error": "…" }`; 401 yêu 
 | GET `/health`, `/policy` | Tình trạng DB, nhãn mô phỏng và chính sách Testnet hiện hành. |
 | POST `/transactions` | `requestId,title,description,quantity,condition,commitments,returnTerms,amount`. Có thể đặt `inspection,ship_window` theo giây. Amount là chuỗi stroop. Cùng requestId và payload trả cùng lời mời cho Seller. |
 | GET `/invites/{token}` | Preview công khai gồm thông tin cơ bản. |
+| POST `/invites/{token}/opened` | Ghi lần mở đầu tiên theo đơn để đo luồng pilot. Bỏ qua lượt mở từ tài khoản người bán đang đăng nhập. |
 | GET `/invites/{token}/terms` | Người đã đăng nhập xem điều khoản trước khi tham gia. |
 | POST `/invites/{token}/accept` | `version,hash`. SQLite khóa thao tác ghi để chỉ một Buyer giữ chỗ. |
 | GET `/transactions` | Danh sách của mình. Lọc `role=buying\|selling`, `phase,id,from,to,limit,offset`. Dùng `cases=1` cho giao dịch đang hoặc từng có tranh chấp. Thời gian là giây Unix. |
 | GET `/transactions/{id}` | Điều khoản, chấp nhận, vai trò, deadline, vận đơn, chứng cứ, lịch sử, lệnh đang xử lý và biên nhận ledger. |
 | POST `/transactions/{id}/terms` | Seller gửi bộ điều khoản mới cùng version hiện tại. Buyer phải chấp nhận lại. |
 | POST `/transactions/{id}/invite`, `/leave`, `/cancel` | Làm mới/thu hồi mã cũ, Buyer rời hoặc Seller hủy trước ký quỹ. |
+| GET `/transactions/{id}/invite` | Người bán lấy lại link còn hạn để chia sẻ từ thiết bị khác. Lượt giữ chỗ vẫn được giữ. |
 | POST `/transactions/{id}/prepare` | Đầu vào bên dưới. API tạo lệnh theo tài khoản và trạng thái, mô phỏng RPC, lưu intent rồi trả XDR để ví ký. |
 | POST `/transactions/{id}/submit` | `hash,signedXdr`. Kiểm tra đúng hash, ví nguồn và chữ ký. Lưu envelope trước khi gửi RPC. |
 | POST `/transactions/{id}/reconcile` | Đối chiếu hash đã lưu và persistent entry của chính escrow. Trả chi tiết mới nhất. |
@@ -63,6 +71,15 @@ Trạng thái Processing giữ chỗ ngay cả khi đồng hồ local đã hết
 | POST `/admin/alerts` | `deal,revision,kind,reason` ghi nhận leo thang cho Admin. Quyết toán tiếp tục cần điều kiện hợp lệ của contract. |
 | POST `/worker/tick` | Chạy một batch bằng Bearer VPAY_WORKER_SECRET. Có thể dùng cron thay cho tiến trình worker. |
 | POST `/logistics/webhook` | Adapter mô phỏng ký HMAC-SHA256. Chữ ký gắn timestamp và toàn bộ trường của sự kiện. |
+| POST `/logistics/carrier` | Cầu nối hãng vận chuyển ký HMAC-SHA256 bằng bí mật dành riêng cho luồng này. |
+
+Bảng quản trị đếm số đơn trong 30 ngày từ lúc mở lời mời, qua giữ chỗ, gửi chữ ký và được Stellar xác nhận. Khi còn tối đa 24 giờ tới hạn hậu kiểm, gửi hàng hoàn hoặc kiểm tra hàng hoàn, worker ghi một thông báo trong ứng dụng cho bên cần hành động.
+
+### Kết nối hãng vận chuyển
+
+Đặt `VPAY_CARRIER_RELAY_URL` và `VPAY_CARRIER_RELAY_TOKEN` cho cầu nối HTTPS của hãng đã chọn. Worker đăng ký vận đơn bằng POST JSON `{deal,leg,tracking,binding,sender,recipient}`, dùng Bearer token và `Idempotency-Key`. Cầu nối cần loại trùng theo khóa này và xác thực sự kiện gốc của hãng trước khi gửi về VPay. Đặt `VPAY_CARRIER_WEBHOOK_SECRET` riêng, dài tối thiểu 32 ký tự, và cấu hình callback tới `POST /api/v1/logistics/carrier`.
+
+Callback gửi các trường `eventId,deal,leg,tracking,binding,sender,recipient,kind,at` cùng header `x-vpay-time` là Unix giây và `x-vpay-signature` là HMAC-SHA256 dạng hex của chuỗi `timestamp + "." + JSON.stringify(values)`. `values` là mảng giá trị theo đúng thứ tự trường trên. Ánh xạ trạng thái gốc sang `Accepted`, `InTransit`, `Delivered`, `Failed`, `Lost`, `NoHandover` hoặc `Conflict`. VPay đối chiếu mã kiện, chiều vận chuyển và các bên trước khi worker cập nhật hợp đồng. Đơn đã khai vận đơn mô phỏng tiếp tục nhận callback từ adapter mô phỏng.
 
 ## Demo một giao dịch
 

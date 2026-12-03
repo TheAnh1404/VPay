@@ -94,7 +94,9 @@ export function AdminDashboardView() {
             <Cpu className="h-3.5 w-3.5" />
             Mạng {overview.network}
           </Badge>
-          <Badge variant="outline">Logistics: {overview.logistics}</Badge>
+          <Badge variant="outline">
+            {overview.logistics === "relay" ? "Giao nhận qua cầu nối hãng" : "Giao nhận mô phỏng"}
+          </Badge>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -188,6 +190,33 @@ export function AdminDashboardView() {
       </div>
 
       {/* Live Charts */}
+      {overview.pilotFunnel && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Hành trình ký quỹ trong 30 ngày</CardTitle>
+            <CardDescription>Số đơn tính từ lần đầu mở lời mời. Mỗi đơn được tính một lần ở mỗi bước.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              {[
+                ["Mở lời mời", overview.pilotFunnel.opened],
+                ["Giữ chỗ", overview.pilotFunnel.reserved],
+                ["Đã ký lệnh", overview.pilotFunnel.signed],
+                ["Stellar xác nhận", overview.pilotFunnel.confirmed],
+              ].map(([label, count]) => (
+                <div key={label}>
+                  <dt className="text-xs text-vpay-muted">{label}</dt>
+                  <dd className="text-xl font-semibold tabular-nums">{count}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-3 text-xs text-vpay-muted">
+              {overview.pilotFunnel.interrupted} đơn chưa ký quỹ có lệnh thất bại hoặc hết hạn.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
       <AdminOpsCharts
         totals={overview.totals}
         alertsCount={overview.alerts}

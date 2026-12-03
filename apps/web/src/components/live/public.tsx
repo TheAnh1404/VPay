@@ -184,8 +184,8 @@ const HOME_STEPS = [
   {
     Icon: LockKeyhole,
     step: "01",
-    title: "Thống nhất điều khoản & Khóa XLM",
-    text: "Người bán tạo điều khoản có băm SHA-256. Người mua kết nối ví Varial (SEP-53), giữ chỗ và ký lệnh fund khóa XLM trên Soroban.",
+    title: "Thống nhất điều khoản và ký quỹ",
+    text: "Người bán gửi điều khoản qua link mời. Người mua xem, giữ chỗ và dùng ví Varial để ký quỹ trên Stellar Testnet.",
   },
   {
     Icon: PackageCheck,
@@ -197,7 +197,7 @@ const HOME_STEPS = [
     Icon: ScanLine,
     step: "03",
     title: "Giải ngân hoặc Khiếu nại on-chain",
-    text: "Người mua hài lòng ký release để tất toán 100% XLM, hoặc mở khiếu nại dispute kèm chứng cứ SHA-256 trong thời hạn hậu kiểm.",
+    text: "Người mua có thể xác nhận giải ngân sớm hoặc mở khiếu nại kèm chứng cứ trong thời hạn hậu kiểm.",
   },
 ];
 
@@ -222,11 +222,11 @@ export function Home() {
               </div>
 
               <h1 className="text-3xl font-bold leading-tight tracking-tight text-vpay-ink sm:text-5xl">
-                Ký quỹ XLM an toàn cho mọi giao dịch hàng hóa.
+                Ký quỹ cho giao dịch hàng hóa giữa hai bên.
               </h1>
 
               <p className="max-w-xl text-base leading-relaxed text-vpay-muted">
-                Hai bên chốt điều khoản minh bạch, khóa XLM thử nghiệm trên hợp
+                Hai bên chốt điều khoản, khóa tài sản thử nghiệm trên hợp
                 đồng Soroban trước khi gửi hàng và kiểm tra hàng đủ{" "}
                 <strong className="text-vpay-ink">
                   {formatDurationVi(policy.inspection)}
@@ -256,7 +256,7 @@ export function Home() {
               <div className="grid grid-cols-3 gap-3 border-t border-border pt-5">
                 <div>
                   <p className="font-mono-tabular text-lg font-bold text-vpay-ink sm:text-xl">
-                    {policy.fee ?? "0"} XLM
+                    0%
                   </p>
                   <p className="text-xs text-vpay-muted">Phí nền tảng VPay</p>
                 </div>
@@ -295,7 +295,7 @@ export function Home() {
                   Cơ chế bảo vệ 2 chiều
                 </span>
                 <h2 className="mt-1 text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
-                  Một giao dịch ký quỹ XLM diễn ra thế nào?
+                  Một giao dịch ký quỹ diễn ra thế nào?
                 </h2>
               </div>
               <Button variant="outline" size="sm" asChild>
@@ -401,11 +401,11 @@ export function Info({
             <div className="space-y-2 border-b border-border pb-6">
               <Badge variant="emerald">Stellar Testnet × Soroban</Badge>
               <h1 className="text-3xl font-bold tracking-tight text-vpay-ink">
-                Cơ chế hoạt động ký quỹ XLM
+                Cơ chế hoạt động ký quỹ
               </h1>
               <p className="max-w-2xl text-sm text-vpay-muted">
                 Tìm hiểu toàn bộ vòng đời giao dịch từ lúc người bán tạo thỏa
-                thuận, người mua ký nạp XLM bằng Varial đến hậu kiểm và trọng tài.
+                thuận, người mua ký quỹ bằng Varial đến hậu kiểm và trọng tài.
               </p>
             </div>
             <HowItWorksInteractive />
@@ -417,11 +417,13 @@ export function Info({
             <div className="space-y-2 border-b border-border pb-6">
               <Badge variant="emerald">Biểu phí minh bạch</Badge>
               <h1 className="text-3xl font-bold tracking-tight text-vpay-ink">
-                Phí nền tảng 0% &amp; Tài sản XLM Testnet
+                Tài sản ký quỹ và phí trên Testnet
               </h1>
               <p className="max-w-2xl text-sm text-vpay-muted">
                 VPay không thu phí phần trăm giao dịch. Người ký chỉ trả phí
-                mạng Stellar Testnet hiển thị trực tiếp trong ví Varial.
+                mạng Stellar Testnet trả bằng XLM và hiển thị trong ví Varial.
+                Khi USDC được bật, người bán có thể niêm yết VND và người mua
+                xem số USDC, tỷ giá và hạn báo giá trước khi ký.
               </p>
             </div>
             <PricingCalculator />
@@ -437,7 +439,7 @@ export function Info({
               </h1>
               <p className="max-w-2xl text-sm text-vpay-muted">
                 Tra cứu hướng dẫn kết nối Varial SEP-53, tham gia lời mời, ký
-                nạp XLM, hậu kiểm và đối soát Stellar.
+                quỹ, hậu kiểm và đối soát Stellar.
               </p>
             </div>
             <InviteEntry />
@@ -450,7 +452,7 @@ export function Info({
             <div className="space-y-2 border-b border-border pb-6">
               <Badge variant="emerald">Chính sách giao thức</Badge>
               <h1 className="text-3xl font-bold tracking-tight text-vpay-ink">
-                Chính sách Ký quỹ XLM, Hậu kiểm &amp; Trọng tài
+                Chính sách Ký quỹ, Hậu kiểm &amp; Trọng tài
               </h1>
               <p className="max-w-2xl text-sm text-vpay-muted">
                 Tham số chính sách được đồng bộ trực tiếp từ API máy chủ VPay và

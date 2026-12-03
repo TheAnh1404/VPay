@@ -15,6 +15,7 @@ export const VPAY_ROUTES = {
   LOGIN: "/login",
   REGISTER: "/register",
   VERIFY_EMAIL: "/verify-email",
+  RESET_PASSWORD: "/reset-password",
   ONBOARDING: "/onboarding",
   RECOVERY: "/recovery",
 

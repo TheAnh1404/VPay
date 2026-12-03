@@ -3,6 +3,20 @@ import assert from "node:assert/strict";
 import { stellarService } from "../../web/src/services/stellar.service.ts";
 import { inviteToken, stroops, xlm } from "../../web/src/components/live/model.ts";
 import { authDestination, authHref } from "../../web/src/lib/routes.ts";
+import { fundingState } from "../../web/src/components/features/checkout/checkout-helpers.ts";
+
+test("checkout requires reconciled funding before showing a receipt", () => {
+  const reserved = { phase: "Reserved", revision: 0, reserved_until: 200, receipts: [] };
+  assert.equal(fundingState(reserved, 100), "unfunded");
+  assert.equal(fundingState(reserved, 201), "expired");
+  assert.equal(fundingState({ ...reserved, phase: "Cancelled" }, 100), "cancelled");
+  assert.equal(fundingState({ ...reserved, receipts: [{ action: "fund", status: "Failed" }] }, 100), "failed");
+  assert.equal(fundingState({ ...reserved, phase: "Processing", receipts: [{ action: "fund", status: "Prepared" }] }, 100), "prepared");
+  assert.equal(fundingState({ ...reserved, phase: "Processing", receipts: [{ action: "fund", status: "Submitted" }] }, 100), "pending");
+  assert.equal(fundingState({ ...reserved, phase: "Funded" }, 100), "unfunded");
+  assert.equal(fundingState({ ...reserved, phase: "Funded", revision: 1 }, 100), "confirmed");
+  assert.equal(fundingState({ ...reserved, phase: "Refunded", revision: 4 }, 100), "confirmed");
+});
 
 test("login returns to an internal invitation and discards external destinations", () => {
   const invite = `/join/${"ab".repeat(32)}/agreement?view=full`;

@@ -296,8 +296,7 @@ export function SellerCreateWizard() {
         saveInviteToken(payoutWallet, result.id, result.invitation);
       }
 
-      const inviteUrl = `${VPAY_ROUTES.APP_TX_INVITE(result.id)}?token=${encodeURIComponent(result.invitation)}`;
-      router.push(inviteUrl);
+      router.push(VPAY_ROUTES.APP_TX_INVITE(result.id));
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Không thể khởi tạo giao dịch."

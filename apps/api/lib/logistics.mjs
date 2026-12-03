@@ -11,56 +11,116 @@ import {
 import { access, deal } from "./deals.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 
+export const logisticsMode = () => process.env.VPAY_CARRIER_RELAY_URL?.trim() ? "relay" : "simulated";
+
+function carrierRelay() {
+  const token = process.env.VPAY_CARRIER_RELAY_TOKEN?.trim();
+  const webhookSecret = process.env.VPAY_CARRIER_WEBHOOK_SECRET?.trim();
+  if (!token || token.length < 32 || !webhookSecret || webhookSecret.length < 32) return null;
+  try {
+    const url = new URL(process.env.VPAY_CARRIER_RELAY_URL?.trim());
+    return url.protocol === "https:" && !url.username && !url.password ? { url, token } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function label(user, id, b) {
-  const d = await deal(id);
-  access(user, d);
   const leg = string(b.leg, 10),
     tracking = string(b.tracking, 80).toUpperCase();
   insist(/^[A-Z0-9-]{5,80}$/.test(tracking), 400, "Mã vận đơn không hợp lệ");
   const forward = leg === "outbound";
   insist(forward || leg === "return", 400, "Chiều giao hàng không hợp lệ");
-  insist(
-    user.address === (forward ? d.seller : d.buyer),
-    403,
-    "Cần người gửi kiện",
-  );
-  insist(
-    d.phase === (forward ? "Funded" : "ReturnRequired"),
-    409,
-    "Chưa thể khai báo vận đơn",
-  );
   return atomic(async () => {
+    const d = await deal(id);
+    access(user, d);
+    insist(user.address === (forward ? d.seller : d.buyer), 403, "Cần người gửi kiện");
+    insist(d.phase === (forward ? "Funded" : "ReturnRequired"), 409, "Chưa thể khai báo vận đơn");
     const old = await one(
       "SELECT * FROM shipments WHERE deal=? AND leg=?",
       id,
       leg,
     );
-    if (old?.tracking === tracking) return { ...old, provider: "simulated" };
+    if (old?.tracking === tracking) return {
+      leg, tracking, binding: old.binding, status: old.status, provider: old.provider,
+    };
     insist(
       !old && !(await one("SELECT deal FROM shipments WHERE tracking=?", tracking)),
       409,
       "Mã vận đơn đã liên kết",
     );
+    const provider = logisticsMode();
+    insist(provider !== "relay" || carrierRelay(), 503, "Kết nối hãng vận chuyển chưa được cấu hình đủ");
     const binding = secret();
     await run(
-      "INSERT INTO shipments(deal,leg,tracking,binding,status) VALUES(?,?,?,?,?)",
+      "INSERT INTO shipments(deal,leg,tracking,binding,status,provider) VALUES(?,?,?,?,?,?)",
       id,
       leg,
       tracking,
       binding,
       "Declared",
+      provider,
     );
     await log(id, user.address, "LabelDeclared", {
       leg,
       tracking,
-      provider: "simulated",
+      provider,
     });
-    return { leg, tracking, binding, provider: "simulated" };
+    return { leg, tracking, binding, provider };
   });
 }
-export async function carrier(b, headers) {
-  const key = process.env.VPAY_LOGISTICS_SECRET;
-  insist(key?.length >= 32, 503, "Chưa cấu hình adapter vận chuyển mô phỏng");
+
+export async function registerCarrierShipments() {
+  const settings = carrierRelay();
+  if (!settings) return;
+  const time = now();
+  const jobs = await all(
+    `SELECT s.deal,s.leg,s.tracking,s.binding,d.seller,d.buyer FROM shipments s
+     JOIN deals d ON d.id=s.deal WHERE s.provider='relay'
+       AND s.carrier_registered_at IS NULL AND s.carrier_next_attempt<=?
+       AND ((s.leg='outbound' AND d.phase IN ('Funded','CancelPending','Shipped'))
+         OR (s.leg='return' AND d.phase='ReturnRequired'))
+     ORDER BY s.carrier_next_attempt,s.deal LIMIT 5`,
+    time,
+  );
+  await Promise.all(jobs.map(async (job) => {
+    const claimed = await one(
+      `UPDATE shipments SET carrier_next_attempt=?,carrier_attempts=carrier_attempts+1
+       WHERE deal=? AND leg=? AND carrier_registered_at IS NULL AND carrier_next_attempt<=?
+       RETURNING carrier_attempts`,
+      time + 60, job.deal, job.leg, time,
+    );
+    if (!claimed) return;
+    const forward = job.leg === "outbound";
+    try {
+      const response = await fetch(settings.url, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          "Authorization": `Bearer ${settings.token}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": job.binding,
+        },
+        body: JSON.stringify({
+          deal: job.deal, leg: job.leg, tracking: job.tracking, binding: job.binding,
+          sender: forward ? job.seller : job.buyer,
+          recipient: forward ? job.buyer : job.seller,
+        }),
+      });
+      if (!response.ok) throw new Error("Carrier relay rejected the request");
+      await run("UPDATE shipments SET carrier_registered_at=? WHERE deal=? AND leg=?", now(), job.deal, job.leg);
+    } catch {
+      await run("UPDATE shipments SET carrier_next_attempt=? WHERE deal=? AND leg=?",
+        now() + Math.min(900, 30 * 2 ** Math.min(claimed.carrier_attempts, 5)), job.deal, job.leg);
+      if (claimed.carrier_attempts >= 3) await alert(await deal(job.deal), "CarrierRegistrationRequired");
+    }
+  }));
+}
+
+export async function carrier(b, headers, provider = "simulated") {
+  const key = provider === "relay" ? process.env.VPAY_CARRIER_WEBHOOK_SECRET?.trim() : process.env.VPAY_LOGISTICS_SECRET;
+  insist(key?.length >= 32, 503, "Chưa cấu hình webhook vận chuyển");
   const timestamp = headers.get("x-vpay-time"),
     signature = headers.get("x-vpay-signature");
   insist(
@@ -95,11 +155,11 @@ export async function carrier(b, headers) {
     "Chữ ký hãng không hợp lệ",
   );
   const repeated = await one(
-    "SELECT body_hash,state FROM carrier_events WHERE id=?",
+    "SELECT body_hash,state,provider FROM carrier_events WHERE id=?",
     string(b.eventId, 100),
   );
   if (repeated) {
-    insist(repeated.body_hash === hash, 409, "Trùng mã sự kiện khác nội dung");
+    insist(repeated.body_hash === hash && repeated.provider === provider, 409, "Trùng mã sự kiện khác nội dung");
     return { status: repeated.state };
   }
   const eventId = string(b.eventId, 100),
@@ -134,6 +194,7 @@ export async function carrier(b, headers) {
     d.id,
     leg,
   );
+  insist(provider === (shipment?.provider ?? logisticsMode()), 409, "Sai nguồn dữ liệu giao nhận");
   insist(
     d.revision > 0 &&
       at >= d.created &&
@@ -152,24 +213,25 @@ export async function carrier(b, headers) {
   return atomic(async () => {
     const prev = await one("SELECT * FROM carrier_events WHERE id=?", eventId);
     if (prev) {
-      insist(prev.body_hash === hash, 409, "Trùng mã sự kiện khác nội dung");
+      insist(prev.body_hash === hash && prev.provider === provider, 409, "Trùng mã sự kiện khác nội dung");
       return { status: prev.state };
     }
     await run(
-      "INSERT INTO carrier_events(id,deal,leg,kind,at,body_hash) VALUES(?,?,?,?,?,?)",
+      "INSERT INTO carrier_events(id,deal,leg,kind,at,body_hash,provider) VALUES(?,?,?,?,?,?,?)",
       eventId,
       d.id,
       leg,
       kind,
       at,
       hash,
+      provider,
     );
     await run("UPDATE deals SET next_check=0 WHERE id=?", d.id);
     await log(d.id, "carrier", "CarrierEvent", {
       leg,
       kind,
       at,
-      provider: "simulated",
+      provider,
     });
     return { status: "Queued" };
   });

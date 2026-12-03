@@ -139,6 +139,8 @@ export interface LiveUser {
   wallets?: string[];
   name: string;
   email?: string;
+  emailVerified?: boolean;
+  emailDeliveryEnabled?: boolean;
   admin: boolean;
   resolver: number;
   disabled: number;
@@ -229,6 +231,7 @@ export interface LiveShipment {
   tracking: string;
   status: ShipmentLegStatus | string;
   last_at: number; // Unix seconds
+  provider?: "simulated" | "relay";
 }
 
 export interface LiveEvidence {
@@ -392,6 +395,13 @@ export interface AdminDashboardOverview {
   logistics: string;
   totals: Array<{ phase: string; n: number }>;
   alerts: number;
+  pilotFunnel?: {
+    opened: number;
+    reserved: number;
+    signed: number;
+    confirmed: number;
+    interrupted: number;
+  };
 }
 
 export interface CreateLiveDealInput {
