@@ -1,6 +1,6 @@
 # Backend VPay Testnet
 
-Next.js phục vụ API tại `/api/v1`. API và worker chạy với Node.js 24 và dùng chung file SQLite. Bảng điều khoản, lần chấp nhận, chứng cứ và lịch sử sự kiện lưu theo kiểu thêm bản ghi. Các khung NestJS/Prisma cũ trong `src` và `prisma` là bản thiết kế ban đầu, nằm ngoài entry point chạy/build hiện tại.
+Next.js phục vụ API tại `/api/v1`. API và worker chạy với Node.js 24 và dùng chung file SQLite. Bảng điều khoản, lần chấp nhận, chứng cứ và lịch sử sự kiện lưu theo kiểu thêm bản ghi.
 
 ## Xác thực và phân quyền
 
