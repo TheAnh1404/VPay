@@ -22,26 +22,43 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useAccount } from "@/components/live/session";
 import { truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
+import { api } from "@/services/stellar.service";
 
 export function SecurityClient() {
   const session = useAccount();
   const { user } = session;
 
   const [busy, setBusy] = useState(false);
+  const [password, setPassword] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  const handleReauth = async () => {
-    setBusy(true);
+  const handleReauth = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setError("");
     setNotice("");
+    if (user.email && !password) {
+      setError("Vui lòng nhập mật khẩu để xác thực lại.");
+      return;
+    }
+    setBusy(true);
     try {
       if (user.email) {
-        await session.disconnect();
+        await api<{ ok: boolean }>("auth/login", {
+          email: user.email,
+          password,
+        });
+        setPassword("");
+        await session.load();
+        setNotice(
+          "Đã xác thực lại tài khoản email thành công. Cửa sổ xác thực đặc quyền 10 phút mới đã được làm mới."
+        );
         return;
       }
       await session.connect();
@@ -138,26 +155,58 @@ export function SecurityClient() {
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <KeyRound className="h-4 w-4 text-vpay-emerald" />
-              {user.email ? "Đăng nhập lại" : "Xác thực lại bằng ví"}
+              {user.email ? "Xác thực lại mật khẩu" : "Xác thực lại bằng ví"}
             </CardTitle>
             <CardDescription>
-              {user.email ? "Dùng email và mật khẩu để mở một phiên mới." : "Ký thông điệp mới bằng ví Varial để làm mới thời hạn 10 phút."}
+              {user.email
+                ? "Nhập mật khẩu tài khoản email để làm mới cửa sổ xác thực 10 phút mà không cần đăng xuất."
+                : "Ký thông điệp mới bằng ví Varial để làm mới thời hạn 10 phút."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 pt-5 text-xs">
-            {!user.email && <p className="leading-relaxed text-vpay-muted">
-              Không tốn phí gas trên Stellar. Chỉ ký xác nhận quyền sở hữu khóa
-              cá nhân ngoài chuỗi (off-chain SEP-53).
-            </p>}
-            <Button
-              type="button"
-              variant="accent"
-              disabled={busy}
-              onClick={() => void handleReauth()}
-            >
-              <ShieldCheck className="h-4 w-4" />
-              {busy ? "Đang xử lý…" : user.email ? "Đăng nhập lại" : "Xác thực lại bằng Varial"}
-            </Button>
+            {user.email ? (
+              <form onSubmit={(e) => void handleReauth(e)} className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="security-reauth-password">
+                    Mật khẩu cho {user.email}
+                  </Label>
+                  <Input
+                    id="security-reauth-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu hiện tại..."
+                    disabled={busy}
+                    required
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  variant="accent"
+                  disabled={busy || !password}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {busy ? "Đang xác thực…" : "Xác thực lại phiên (10 phút)"}
+                </Button>
+              </form>
+            ) : (
+              <>
+                <p className="leading-relaxed text-vpay-muted">
+                  Không tốn phí gas trên Stellar. Chỉ ký xác nhận quyền sở hữu khóa
+                  cá nhân ngoài chuỗi (off-chain SEP-53).
+                </p>
+                <Button
+                  type="button"
+                  variant="accent"
+                  disabled={busy}
+                  onClick={() => void handleReauth()}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {busy ? "Đang xử lý…" : "Xác thực lại bằng Varial"}
+                </Button>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -191,7 +240,7 @@ export function SecurityClient() {
               onClick={() => void handleLogoutAll()}
             >
               <ShieldAlert className="h-4 w-4" />
-              Đăng xuất tất cả thiết bị (`logout-all`)
+              Đăng xuất tất cả thiết bị
             </Button>
           </CardContent>
         </Card>

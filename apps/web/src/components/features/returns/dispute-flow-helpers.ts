@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { getDealPrincipalMinor } from "@/components/features/transactions/transaction-helpers";
 import { ApiFailure, stellarService } from "@/services/stellar.service";
 import { escrowService } from "@/services/escrow.service";
 import type {
@@ -241,7 +242,7 @@ export interface ParsedDecisionInfo {
 }
 
 export function extractDecisionSummary(order: LiveOrder): ParsedDecisionInfo {
-  const total = BigInt(order.terms.amount || "0");
+  const total = BigInt(getDealPrincipalMinor(order) || "0");
 
   // Look for DraftDecision or EscrowConfirmed / IntentCreated(decide) in history
   const draftEvent = [...order.history]
@@ -290,10 +291,12 @@ export function extractDecisionSummary(order: LiveOrder): ParsedDecisionInfo {
       typeof confirmedBody.buyerShare === "string"
         ? confirmedBody.buyerShare
         : impliedBuyer.toString();
-    sellerShareStroops = (total - BigInt(buyerShareStroops)).toString();
+    const buyer = BigInt(buyerShareStroops || "0");
+    sellerShareStroops = (total > buyer ? total - buyer : 0n).toString();
   } else if (typeof confirmedBody.buyerShare === "string") {
     buyerShareStroops = confirmedBody.buyerShare;
-    sellerShareStroops = (total - BigInt(buyerShareStroops)).toString();
+    const buyer = BigInt(buyerShareStroops || "0");
+    sellerShareStroops = (total > buyer ? total - buyer : 0n).toString();
   }
 
   const hasDecision =

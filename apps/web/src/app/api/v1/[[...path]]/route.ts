@@ -29,6 +29,64 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   "content-length",
 ]);
 
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1";
+}
+
+/**
+ * In local non-production development only, normalize a genuine same-origin
+ * loopback alias (e.g., browser opened at http://127.0.0.1:3000 while backend
+ * VPAY_ORIGIN expects http://localhost:3000 on the exact same protocol & port).
+ *
+ * Security invariant: NEVER rewrite Origin in production, NEVER rewrite when
+ * targeting a non-loopback API, and NEVER rewrite cross-origin requests
+ * (incoming Origin must strictly match this Next.js server's Host origin and
+ * Sec-Fetch-Site, if present, must be "same-origin").
+ */
+function normalizeDevLoopbackOrigin(
+  req: NextRequest,
+  reqUrl: URL,
+  apiOrigin: string
+): string | null {
+  if (process.env.NODE_ENV === "production") return null;
+
+  const incomingOrigin = req.headers.get("origin");
+  if (!incomingOrigin) return null;
+
+  const secFetchSite = req.headers.get("sec-fetch-site");
+  if (secFetchSite && secFetchSite !== "same-origin") return null;
+
+  try {
+    const targetUrl = new URL(apiOrigin);
+    if (!isLoopbackHost(targetUrl.hostname)) return null;
+
+    const hostHeader = req.headers.get("host");
+    const serverOrigin = hostHeader
+      ? new URL(`${reqUrl.protocol}//${hostHeader}`).origin
+      : reqUrl.origin;
+    if (incomingOrigin !== serverOrigin) return null;
+
+    const incomingUrl = new URL(incomingOrigin);
+    const expectedUrl = new URL(
+      process.env.VPAY_ORIGIN?.trim() || "http://localhost:3000"
+    );
+
+    if (
+      isLoopbackHost(incomingUrl.hostname) &&
+      isLoopbackHost(expectedUrl.hostname) &&
+      incomingUrl.protocol === expectedUrl.protocol &&
+      incomingUrl.port === expectedUrl.port &&
+      incomingUrl.origin !== expectedUrl.origin
+    ) {
+      return expectedUrl.origin;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
 function getCandidateOrigins(incomingOrigin: string): string[] {
   const configured = process.env.VPAY_API_ORIGIN?.trim().replace(/\/+$/, "");
   const candidates: string[] = [];
@@ -91,9 +149,19 @@ async function proxy(
 
   for (const apiOrigin of origins) {
     try {
+      const forwardHeaders = new Headers(headers);
+      const normalizedOrigin = normalizeDevLoopbackOrigin(
+        req,
+        reqUrl,
+        apiOrigin
+      );
+      if (normalizedOrigin) {
+        forwardHeaders.set("origin", normalizedOrigin);
+      }
+
       upstream = await fetch(`${apiOrigin}${targetPath}${reqUrl.search}`, {
         method: req.method,
-        headers,
+        headers: forwardHeaders,
         body: hasBody && body && body.byteLength > 0 ? body : undefined,
         redirect: "manual",
         cache: "no-store",

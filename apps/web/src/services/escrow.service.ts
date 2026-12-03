@@ -393,11 +393,21 @@ export const escrowService = {
 
   getWalletHistory: () => api<LiveReceipt[]>("wallet/history"),
 
-  prepareTrustline: (body?: { assetCode?: "USDC"; assetIssuer?: string }) =>
-    api<TrustlinePrepareResult>("wallet/trustline/prepare", body ?? { assetCode: "USDC" }),
+  prepareTrustline: (body?: {
+    walletAddress?: string;
+    assetCode?: "USDC";
+    assetIssuer?: string;
+  }) =>
+    api<TrustlinePrepareResult>(
+      "wallet/trustline/prepare",
+      body ?? { assetCode: "USDC" }
+    ),
 
-  submitTrustline: (body: { hash: string; signedXdr: string }) =>
-    api<TrustlineSubmitResult>("wallet/trustline/submit", body),
+  submitTrustline: (body: {
+    walletAddress?: string;
+    hash: string;
+    signedXdr: string;
+  }) => api<TrustlineSubmitResult>("wallet/trustline/submit", body),
 
   enableUsdcTrustline: (address: string, assetIssuer?: string) =>
     stellarService.enableUsdcTrustline(address, assetIssuer),
@@ -613,6 +623,8 @@ export const escrowService = {
       ? (await stellarService.connectWallet("FREIGHTER", true, { verifiedWallets: me.wallets })).address
       : me.address;
     if (!walletAddress) throw new Error("Hãy chọn ví nhận tiền trong Varial.");
+    const isXlm = input.paymentMethod === "STELLAR_XLM";
+    const positiveAmount = String(Math.max(1, Math.round(input.amountVnd)));
     const res = await escrowService.createDeal({
       walletAddress,
       requestId: crypto.randomUUID(),
@@ -622,9 +634,9 @@ export const escrowService = {
       condition: input.conditionNotes || "Mới / Đúng mô tả",
       commitments: input.conditionNotes || input.description,
       returnTerms: "Theo chính sách VPay",
-      pricingMode: "VND_QUOTED",
-      escrowAsset: input.paymentMethod === "STELLAR_XLM" ? "XLM" : "USDC",
-      amountVnd: String(Math.max(1, Math.round(input.amountVnd))),
+      pricingMode: isXlm ? "XLM_FIXED" : "VND_QUOTED",
+      escrowAsset: isXlm ? "XLM" : "USDC",
+      ...(isXlm ? { amount: positiveAmount } : { amountVnd: positiveAmount }),
       inspection: input.inspectionHours * 3600,
     });
     const order = await escrowService.getDeal(res.id);

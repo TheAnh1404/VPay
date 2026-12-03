@@ -433,7 +433,7 @@ export function DashboardView() {
                   variant="empty"
                   compact
                   title="Bạn chưa có giao dịch ký quỹ nào"
-                  description="Tạo giao dịch bán hàng mới hoặc dán liên kết mời từ người bán để bắt đầu ký quỹ XLM trên Stellar Testnet."
+                  description="Tạo giao dịch bán hàng mới hoặc dán liên kết mời từ người bán để bắt đầu ký quỹ USDC / XLM trên Stellar Testnet."
                   actionLabel="Tạo giao dịch mới"
                   actionHref={VPAY_ROUTES.APP_TX_NEW}
                 />
@@ -526,7 +526,11 @@ export function DashboardView() {
                 Tham gia bằng mã mời
               </CardTitle>
               <CardDescription>
-                Dán mã mời 64 ký tự hoặc liên kết `/join/...` do người bán gửi
+                Dán mã mời 64 ký tự hoặc liên kết{" "}
+                <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                  /join/...
+                </code>{" "}
+                do người bán gửi
               </CardDescription>
             </CardHeader>
             <CardContent>

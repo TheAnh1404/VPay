@@ -10,7 +10,6 @@ import {
   ExternalLink,
   Lock,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";

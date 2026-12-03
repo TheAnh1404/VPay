@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
-import { XlmAmount } from "@/components/shared/XlmAmount";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { formatDurationVi } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 
@@ -63,7 +63,7 @@ export function HeroEscrowPreview({
         <div className="z-20 hidden items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-primary-foreground shadow-elevated sm:absolute sm:-bottom-4 sm:-right-3 sm:inline-flex">
           <ShieldCheck className="h-4 w-4 text-vpay-lime" />
           <span className="text-xs font-semibold">
-            Soroban XLM • Phí nền tảng 0%
+            Circle USDC • Phí nền tảng 0%
           </span>
         </div>
       </div>
@@ -93,7 +93,7 @@ export function HeroEscrowPreview({
                 MacBook Pro 14 M3 Pro (Fullbox)
               </p>
               <p className="mt-0.5 truncate font-mono-tabular text-xs text-vpay-muted">
-                Varial SEP-53 • Điều khoản v1 • Stellar Testnet
+                Email / Varial • Định giá VND → USDC • Stellar Testnet
               </p>
             </div>
           </div>
@@ -101,9 +101,16 @@ export function HeroEscrowPreview({
           <div className="flex items-center justify-between gap-3 py-1">
             <div>
               <span className="block text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
-                Giá trị XLM khóa trên Soroban
+                Giá trị USDC khóa trên Soroban
               </span>
-              <XlmAmount amount="2500000000" showNetwork size="lg" />
+              <EscrowAmount
+                amount="9800000000"
+                asset="USDC"
+                vndAmount="25000000"
+                vndLabelMode="locked"
+                showNetwork
+                size="lg"
+              />
             </div>
             <Badge variant={previewConfirmed ? "emerald" : "accent"}>
               {previewConfirmed ? (
@@ -162,12 +169,12 @@ export function HeroEscrowPreview({
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-vpay-ink">
                   {previewConfirmed
-                    ? "Người mua đã ký release XLM"
+                    ? "Người mua đã ký giải ngân USDC"
                     : `Đang trong cửa sổ hậu kiểm (${inspectionLabel})`}
                 </p>
                 <p className="mt-0.5 text-xs text-vpay-muted">
                   {previewConfirmed
-                    ? "Hợp đồng Soroban đã quyết toán 100% XLM về ví người bán."
+                    ? "Hợp đồng Soroban đã quyết toán 100% Circle USDC về ví người bán."
                     : "Người mua kiểm tra hàng trước khi xác nhận giải ngân. Còn lại:"}
                 </p>
                 {!previewConfirmed && (
@@ -176,7 +183,7 @@ export function HeroEscrowPreview({
                       {formatTimer(secondsLeft)}
                     </span>
                     <span className="text-[11px] text-vpay-muted">
-                      Phí nền tảng: 0 XLM
+                      Phí nền tảng: 0 USDC
                     </span>
                   </div>
                 )}
@@ -199,7 +206,7 @@ export function HeroEscrowPreview({
               onClick={() => setPreviewConfirmed((prev) => !prev)}
             >
               <CheckCircle2 className="h-3.5 w-3.5 text-vpay-lime" />
-              {previewConfirmed ? "Đặt lại mô phỏng" : "Mô phỏng giải ngân XLM"}
+              {previewConfirmed ? "Đặt lại mô phỏng" : "Mô phỏng giải ngân USDC"}
             </Button>
           </div>
         </CardContent>

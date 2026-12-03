@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -79,6 +79,7 @@ export function AdminTransactionDetailView({
 
   const [resolvers, setResolvers] = useState<LiveAdminUser[]>([]);
   const [resolverAddr, setResolverAddr] = useState("");
+  const initializedAssignedRef = useRef<string | null>(null);
   const [assignBusy, setAssignBusy] = useState(false);
   const [assignError, setAssignError] = useState<string | null>(null);
   const [needsReauth, setNeedsReauth] = useState(false);
@@ -102,10 +103,13 @@ export function AdminTransactionDetailView({
   }, []);
 
   useEffect(() => {
-    if (order?.assigned && !resolverAddr) {
+    if (!order?.assigned) return;
+    const assignedKey = `${order.id}:${order.assigned}`;
+    if (initializedAssignedRef.current !== assignedKey) {
+      initializedAssignedRef.current = assignedKey;
       setResolverAddr(order.assigned);
     }
-  }, [order?.assigned, resolverAddr]);
+  }, [order?.id, order?.assigned]);
 
   if (loading) return <StateDisplay variant="loading" />;
 

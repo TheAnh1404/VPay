@@ -659,10 +659,7 @@ export function shortenAddress(addr?: string | null): string {
 const QR_CAPACITY_BYTES_L = [
   0, 17, 32, 53, 78, 106, 134, 154, 192, 230, 271,
 ];
-const QR_TOTAL_CODEWORDS = [
-  0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346,
-];
-// [totalBlocks, ecPerBlock, data1, count1, data2, count2] for ECC Level L
+// [ecPerBlock, data1, count1, data2, count2] for ECC Level L
 const QR_RS_L: Record<number, [number, number, number, number, number]> = {
   1: [7, 19, 1, 0, 0],
   2: [10, 34, 1, 0, 0],

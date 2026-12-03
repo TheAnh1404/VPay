@@ -50,6 +50,8 @@ interface OpenDisputeViewProps {
   txId: string;
 }
 
+const MAX_DISPUTE_TEXT_LENGTH = 4000;
+
 const REASON_PRESETS = [
   {
     code: "NOT_AS_DESCRIBED",
@@ -128,6 +130,14 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
 
   const wallet = walletForDeal(user, order);
   const eligibility = checkDisputeEligibility(order, wallet ?? "");
+  const dealAsset = getDealAsset(order);
+  const maxReasonDetailLength = Math.max(
+    100,
+    MAX_DISPUTE_TEXT_LENGTH - selectedPreset.length - 2
+  );
+  const combinedReasonPreview = reasonDetail.trim()
+    ? `${selectedPreset}: ${reasonDetail.trim()}`
+    : selectedPreset;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,8 +152,20 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
       setSubmitError("Vui lòng nhập rõ lý do mở khiếu nại.");
       return;
     }
+    if (combinedReason.length > MAX_DISPUTE_TEXT_LENGTH) {
+      setSubmitError(
+        `Mô tả lý do không được vượt quá ${MAX_DISPUTE_TEXT_LENGTH.toLocaleString("vi-VN")} ký tự.`
+      );
+      return;
+    }
     if (!trimmedRequest) {
       setSubmitError("Vui lòng nhập yêu cầu xử lý mong muốn.");
+      return;
+    }
+    if (trimmedRequest.length > MAX_DISPUTE_TEXT_LENGTH) {
+      setSubmitError(
+        `Yêu cầu xử lý không được vượt quá ${MAX_DISPUTE_TEXT_LENGTH.toLocaleString("vi-VN")} ký tự.`
+      );
       return;
     }
 
@@ -152,8 +174,8 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
       if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
       await escrowService.invokeAction(txId, wallet, {
         action: "dispute",
-        reason: combinedReason.slice(0, 500),
-        request: trimmedRequest.slice(0, 500),
+        reason: combinedReason.slice(0, MAX_DISPUTE_TEXT_LENGTH),
+        request: trimmedRequest.slice(0, MAX_DISPUTE_TEXT_LENGTH),
       });
       router.push(VPAY_ROUTES.APP_DISPUTE_DETAIL(txId));
     } catch (err) {
@@ -302,10 +324,17 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="dispute-reason">Mô tả chi tiết lý do</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="dispute-reason">Mô tả chi tiết lý do</Label>
+                  <span className="font-mono-tabular text-[11px] text-vpay-muted">
+                    {combinedReasonPreview.length.toLocaleString("vi-VN")} /{" "}
+                    {MAX_DISPUTE_TEXT_LENGTH.toLocaleString("vi-VN")} ký tự
+                  </span>
+                </div>
                 <Textarea
                   id="dispute-reason"
                   rows={4}
+                  maxLength={maxReasonDetailLength}
                   value={reasonDetail}
                   onChange={(e) => setReasonDetail(e.target.value)}
                   placeholder="Mô tả rõ tình trạng sản phẩm, sai lệch so với cam kết hoặc sự cố giao nhận..."
@@ -314,13 +343,20 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="dispute-request">Đề xuất / Yêu cầu xử lý</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="dispute-request">Đề xuất / Yêu cầu xử lý</Label>
+                  <span className="font-mono-tabular text-[11px] text-vpay-muted">
+                    {requestText.length.toLocaleString("vi-VN")} /{" "}
+                    {MAX_DISPUTE_TEXT_LENGTH.toLocaleString("vi-VN")} ký tự
+                  </span>
+                </div>
                 <Textarea
                   id="dispute-request"
                   rows={3}
+                  maxLength={MAX_DISPUTE_TEXT_LENGTH}
                   value={requestText}
                   onChange={(e) => setRequestText(e.target.value)}
-                  placeholder="Ví dụ: Hoàn 100% XLM sau khi trả hàng, hoặc khấu trừ 15 XLM chi phí khắc phục..."
+                  placeholder={`Ví dụ: Hoàn 100% ${dealAsset} sau khi trả hàng, hoặc khấu trừ một phần chi phí khắc phục...`}
                   required
                 />
               </div>
@@ -338,8 +374,9 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
                   <span>
                     Ví Varial sẽ yêu cầu ký giao dịch Soroban{" "}
-                    <strong className="text-vpay-ink">dispute</strong>. Quỹ XLM vẫn
-                    được giữ nguyên trong smart contract cho tới khi có phán quyết.
+                    <strong className="text-vpay-ink">dispute</strong>. Quỹ{" "}
+                    {dealAsset} vẫn được giữ nguyên trong smart contract cho tới
+                    khi có phán quyết.
                   </span>
                 </div>
                 <Button

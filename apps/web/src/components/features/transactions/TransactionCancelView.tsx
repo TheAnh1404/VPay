@@ -160,7 +160,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     if (!order || !wallet) return;
     if (
       !window.confirm(
-        "Ký lệnh yêu cầu hủy trên Stellar Soroban? Nếu người bán chưa bàn giao hàng cho đơn vị vận chuyển, XLM sẽ được hoàn 100%."
+        `Ký lệnh yêu cầu hủy trên Stellar Soroban? Nếu người bán chưa bàn giao hàng cho đơn vị vận chuyển, ${getDealAsset(order)} sẽ được hoàn 100%.`
       )
     ) {
       return;
@@ -364,8 +364,8 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
             <CardContent className="space-y-4 pt-4 text-xs">
               <p className="leading-relaxed text-vpay-muted">
                 Giao dịch đang ở pha <strong>{getLiveLabel(order.phase)}</strong>{" "}
-                và chưa khóa XLM trên Stellar. Người bán có thể hủy ngay giao
-                dịch này.
+                và chưa khóa {getDealAsset(order)} trên Stellar. Người bán có
+                thể hủy ngay giao dịch này.
               </p>
               <Button
                 type="button"
@@ -388,9 +388,9 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
             </CardHeader>
             <CardContent className="space-y-4 pt-4 text-xs">
               <p className="leading-relaxed text-vpay-muted">
-                Nếu cần điều chỉnh giá XLM, mô tả hoặc thời hạn, bạn có thể tạo
-                phiên bản điều khoản mới (v{order.version + 1}) và xóa lượt giữ
-                chỗ hiện tại.
+                Nếu cần điều chỉnh giá trị ký quỹ, mô tả hoặc thời hạn, bạn có
+                thể tạo phiên bản điều khoản mới (v{order.version + 1}) và xóa
+                lượt giữ chỗ hiện tại.
               </p>
               <Button
                 type="button"
@@ -549,8 +549,9 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           </CardHeader>
           <CardContent className="space-y-4 pt-4 text-xs">
             <p className="leading-relaxed text-vpay-muted">
-              Bạn chưa ký nạp XLM lên Stellar. Nếu không tiếp tục giao dịch, hãy
-              rời lượt giữ chỗ để giao dịch quay lại trạng thái Chờ người mua.
+              Bạn chưa ký nạp {getDealAsset(order)} lên Stellar. Nếu không tiếp
+              tục giao dịch, hãy rời lượt giữ chỗ để giao dịch quay lại trạng
+              thái Chờ người mua.
             </p>
             <Button
               type="button"
@@ -576,12 +577,21 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           <CardContent className="space-y-4 pt-4 text-xs">
             <Alert variant="info">
               <Truck className="h-4 w-4" />
-              <AlertTitle>Cơ chế đối soát trước khi hoàn XLM</AlertTitle>
+              <AlertTitle>
+                Cơ chế đối soát trước khi hoàn {getDealAsset(order)}
+              </AlertTitle>
               <AlertDescription className="text-xs">
-                Sau khi bạn ký lệnh `request_cancel` bằng ví Varial, trạng thái
-                chuyển sang <strong>CancelPending</strong>. Nếu người bán chưa
-                bàn giao hàng cho đơn vị vận chuyển (`NoHandover`), hợp đồng sẽ
-                hoàn 100% XLM về ví của bạn.
+                Sau khi bạn ký lệnh{" "}
+                <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                  request_cancel
+                </code>{" "}
+                bằng ví Varial, trạng thái chuyển sang{" "}
+                <strong>CancelPending</strong>. Nếu người bán chưa bàn giao hàng
+                cho đơn vị vận chuyển (
+                <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                  NoHandover
+                </code>
+                ), hợp đồng sẽ hoàn 100% {getDealAsset(order)} về ví của bạn.
               </AlertDescription>
             </Alert>
             <Button

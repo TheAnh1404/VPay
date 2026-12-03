@@ -16,7 +16,6 @@ import {
   Upload,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -261,7 +260,7 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
               </div>
               <div className="space-y-1">
                 <div className="text-xs font-bold uppercase tracking-wider text-vpay-lime">
-                  XLM đã khóa trên hợp đồng Soroban
+                  {getDealAsset(order)} đã khóa trên hợp đồng Soroban
                 </div>
                 <p className="text-sm text-white/90">
                   {outbound
@@ -343,9 +342,8 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
                     required
                   />
                   <p className="text-[11px] text-vpay-muted">
-                    Mã này sẽ được gửi tới `POST /transactions/:id/shipment` với
-                    `leg: &quot;outbound&quot;` để đối soát webhook hãng vận
-                    chuyển.
+                    Mã vận đơn chiều giao đi sẽ được lưu vào hệ thống để đối
+                    soát tự động các cập nhật từ hãng vận chuyển.
                   </p>
                 </div>
 

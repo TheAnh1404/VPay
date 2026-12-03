@@ -58,7 +58,7 @@ export function FinanceOverviewView() {
   const session = useOptionalAccount();
   const user = session?.user;
   const [selectedWallet, setSelectedWallet] = useState<string>();
-  const address = selectedWallet ?? user?.address ?? undefined;
+  const address = selectedWallet ?? user?.address ?? user?.wallets?.[0] ?? undefined;
   const [wallet, setWallet] = useState<LiveWalletOverview | null>(null);
   const [history, setHistory] = useState<LiveReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -163,7 +163,7 @@ export function FinanceOverviewView() {
       </Alert>
 
       {Boolean(user?.wallets?.length) && (
-        <Select value={selectedWallet} onValueChange={setSelectedWallet}>
+        <Select value={address ?? ""} onValueChange={setSelectedWallet}>
           <SelectTrigger aria-label="Ví để xem số dư" className="w-full max-w-md">
             <SelectValue placeholder="Chọn ví để xem số dư" />
           </SelectTrigger>

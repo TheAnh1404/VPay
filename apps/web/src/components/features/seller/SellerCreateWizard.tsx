@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -98,7 +98,7 @@ export function SellerCreateWizard() {
   // Idempotent requestId cache for exact payload
   const idempotencyRef = useRef<{ body: string; id: string } | null>(null);
 
-  const loadPolicy = async () => {
+  const loadPolicy = useCallback(async () => {
     setPolicyLoading(true);
     setPolicyError("");
     try {
@@ -126,11 +126,11 @@ export function SellerCreateWizard() {
     } finally {
       setPolicyLoading(false);
     }
-  };
+  }, [user?.address]);
 
   useEffect(() => {
     void loadPolicy();
-  }, []);
+  }, [loadPolicy]);
 
   const parsedMinor = useMemo(() => {
     if (pricingMode === "VND_QUOTED") return null;
@@ -823,10 +823,13 @@ export function SellerCreateWizard() {
                   <ShieldCheck className="h-4 w-4" />
                   <AlertTitle>Cơ chế khóa điều khoản bất biến</AlertTitle>
                   <AlertDescription className="text-xs">
-                    Sau khi tạo, hệ thống sinh mã mời duy nhất (`/join/...`) để
-                    bạn gửi người mua xem điều khoản và nạp {escrowAsset} vào hợp đồng
-                    Soroban. Yêu cầu này sử dụng khóa idempotent để chống tạo
-                    trùng.
+                    Sau khi tạo, hệ thống sinh mã mời duy nhất (
+                    <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                      /join/...
+                    </code>
+                    ) để bạn gửi người mua xem điều khoản và nạp {escrowAsset}{" "}
+                    vào hợp đồng Soroban. Yêu cầu này sử dụng khóa idempotent để
+                    chống tạo trùng.
                   </AlertDescription>
                 </Alert>
               </CardContent>

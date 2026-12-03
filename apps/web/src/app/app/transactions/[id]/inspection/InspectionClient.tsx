@@ -418,9 +418,12 @@ export function InspectionClient({ txId }: InspectionClientProps) {
                       : `Hàng đúng cam kết — Giải ngân ${getDealAsset(order)}`}
                   </Button>
                   <p className="text-[11px] leading-relaxed text-vpay-muted">
-                    Lệnh `release` sẽ mở ví Varial để ký giao dịch trên Stellar
-                    Testnet. Giao dịch xác nhận trên sổ cái là không thể đảo
-                    ngược.
+                    Lệnh{" "}
+                    <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                      release
+                    </code>{" "}
+                    sẽ mở ví Varial để ký giao dịch trên Stellar Testnet. Giao
+                    dịch xác nhận trên sổ cái là không thể đảo ngược.
                   </p>
                 </div>
               ) : (

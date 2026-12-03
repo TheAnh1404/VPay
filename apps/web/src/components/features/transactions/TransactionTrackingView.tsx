@@ -178,10 +178,14 @@ export function TransactionTrackingView({
           Tách bạch dữ liệu vận chuyển &amp; giải ngân Soroban
         </AlertTitle>
         <AlertDescription className="text-xs leading-relaxed">
-          Mốc giao thành công (`Delivered`) từ hãng vận chuyển chỉ kích hoạt cửa
-          sổ hậu kiểm, không tự động giải ngân ngay lập tức. Tiền XLM được giữ
-          trên hợp đồng Soroban đến khi người mua xác nhận hoặc hết hạn hậu
-          kiểm không có khiếu nại.
+          Mốc giao thành công (
+          <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+            Delivered
+          </code>
+          ) từ hãng vận chuyển chỉ kích hoạt cửa sổ hậu kiểm, không tự động giải
+          ngân ngay lập tức. Tài sản {getDealAsset(order)} được giữ trên hợp
+          đồng Soroban đến khi người mua xác nhận hoặc hết hạn hậu kiểm không có
+          khiếu nại.
         </AlertDescription>
       </Alert>
 

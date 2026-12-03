@@ -247,7 +247,11 @@ export function SellerInviteShare({
                   htmlFor="invite-link-input"
                   className="text-xs font-semibold text-vpay-muted"
                 >
-                  Đường dẫn tham gia (`/join/&lt;token&gt;`)
+                  Đường dẫn tham gia (
+                  <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                    /join/&lt;token&gt;
+                  </code>
+                  )
                 </label>
                 <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-low p-1.5">
                   <Input
@@ -348,7 +352,10 @@ export function SellerInviteShare({
               </Badge>
               <span className="inline-flex items-center gap-1 text-xs text-vpay-muted">
                 <QrCode className="h-3.5 w-3.5" />
-                Quét mở `/join/...`
+                Quét mở{" "}
+                <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                  /join/...
+                </code>
               </span>
             </div>
 

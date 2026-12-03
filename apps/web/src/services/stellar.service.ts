@@ -241,10 +241,13 @@ async function ensureActiveWalletAddress(
   }
 }
 
-function state(address: string | null): StellarWalletState {
+function state(
+  address: string | null,
+  provider: StellarWalletState["provider"] = "FREIGHTER"
+): StellarWalletState {
   return {
     connected: !!address,
-    provider: address ? "FREIGHTER" : null,
+    provider: address ? provider : null,
     address,
     network: cachedPolicy?.data.network ?? "TESTNET",
     xlmBalance: null,
@@ -296,7 +299,7 @@ export const stellarService = {
   },
 
   async connectWallet(
-    _provider: "FREIGHTER" = "FREIGHTER",
+    provider: "FREIGHTER" = "FREIGHTER",
     forEmailAccount = false,
     { expectedAddress, verifiedWallets = [] }: { expectedAddress?: string; verifiedWallets?: readonly string[] } = {}
   ): Promise<StellarWalletState> {
@@ -320,7 +323,7 @@ export const stellarService = {
     if (expectedAddress && a.address !== expectedAddress) {
       throw new WalletFailure("WALLET_ACCOUNT_MISMATCH", `Hãy chọn ví ${expectedAddress} trong Varial để tiếp tục giao dịch.`);
     }
-    if (forEmailAccount && verifiedWallets.includes(a.address)) return state(a.address);
+    if (forEmailAccount && verifiedWallets.includes(a.address)) return state(a.address, provider);
     const authPath = forEmailAccount ? "auth/wallet" : "auth";
     const c = await api<{ id: string; message: string }>(`${authPath}/challenge`, {
       address: a.address,
@@ -335,7 +338,7 @@ export const stellarService = {
       );
     }
     await api(`${authPath}/verify`, { id: c.id, signature: sig.signedMessage });
-    return state(a.address);
+    return state(a.address, provider);
   },
 
   async disconnectWallet(): Promise<StellarWalletState> {
