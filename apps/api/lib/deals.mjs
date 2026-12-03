@@ -341,6 +341,7 @@ export async function sellerInvitation(user, id) {
 }
 
 export async function restoreSellerInvitation(user, id, body) {
+  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const d = await deal(id);
   seller(user, d);
   const token = string(body.invitation, 128);
@@ -427,12 +428,28 @@ export async function preview(token) {
 
 export async function offeredTerms(user, token) {
   const d = await invitation(token);
+  const allWalletsDisabled =
+    Boolean(user.accountId) &&
+    Array.isArray(user.wallets) &&
+    user.wallets.length > 0 &&
+    Array.isArray(user.disabledWallets) &&
+    user.wallets.every((w) => user.disabledWallets.includes(w));
+  const reservedWalletDisabled =
+    Boolean(user.accountId) &&
+    Boolean(d.buyer) &&
+    d.reserved_until > now() &&
+    ownsWallet(user, d.buyer) &&
+    Boolean(user.disabledWallets?.includes(d.buyer));
   insist(
-    !user.disabled &&
-      (!d.buyer ||
-        ownsWallet(user, d.buyer) ||
-        ownsWallet(user, d.seller) ||
-        d.reserved_until <= now()),
+    !user.disabled && !allWalletsDisabled && !reservedWalletDisabled,
+    403,
+    "Tài khoản bị hạn chế",
+  );
+  insist(
+    !d.buyer ||
+      ownsWallet(user, d.buyer) ||
+      ownsWallet(user, d.seller) ||
+      d.reserved_until <= now(),
     409,
     "Đã có người giữ chỗ",
   );
@@ -643,6 +660,7 @@ export async function createQuote(user, id) {
 }
 
 export async function edit(user, id, action, b) {
+  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const policy = action === "terms" ? await currentPolicy() : null;
   const spec = action === "terms" ? await resolveTermsSpec(b, policy) : null;
   return atomic(async () => {
@@ -962,6 +980,7 @@ export async function details(user, id) {
 }
 
 export async function file(user, id, b) {
+  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const d = await deal(id);
   access(user, d);
   insist(
@@ -1033,6 +1052,7 @@ export async function readFile(user, id, eid) {
 }
 
 export async function note(user, id, b) {
+  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const d = await deal(id);
   access(user, d);
   const kind = string(b.kind, 40),

@@ -22,16 +22,28 @@ export function fxConfig() {
     spreadBps: Number(process.env.VPAY_FX_SPREAD_BPS || 50),
     maxSlippageBps: Number(process.env.VPAY_FX_MAX_SLIPPAGE_BPS || 200),
     maxStaleSeconds: Number(process.env.VPAY_FX_MAX_STALE_SECONDS || 30),
+    maxUpstreamAgeSeconds: Number(
+      process.env.VPAY_FX_MAX_UPSTREAM_AGE_SECONDS || 86400,
+    ),
     maxDeviationBps: Number(process.env.VPAY_FX_MAX_DEVIATION_BPS || 150),
   };
 }
 
 function quoteSecret() {
-  return (
-    process.env.VPAY_QUOTE_SECRET?.trim() ||
-    process.env.VPAY_WORKER_SECRET?.trim() ||
-    "vpay-testnet-dev-quote-secret-0123456789"
+  const quoteKey = process.env.VPAY_QUOTE_SECRET?.trim() || "";
+  const workerKey = process.env.VPAY_WORKER_SECRET?.trim() || "";
+  if (quoteKey.length >= 32) return quoteKey;
+  if (workerKey.length >= 32) return workerKey;
+  const isLiveOrProd =
+    process.env.VPAY_FX_MODE?.trim() === "live" ||
+    process.env.NODE_ENV?.trim() === "production";
+  insist(
+    !isLiveOrProd,
+    503,
+    "Chưa cấu hình khóa ký báo giá tỷ giá hợp lệ",
+    "FX_UNAVAILABLE",
   );
+  return quoteKey || workerKey || "vpay-testnet-dev-quote-secret-0123456789";
 }
 
 function parseRateToScaled(rateVal) {
@@ -68,10 +80,14 @@ async function fetchLiveSources() {
       const vnd = data?.rates?.VND;
       if (typeof vnd !== "number" && typeof vnd !== "string")
         throw new Error("er-api missing VND");
+      const updatedUnix = Number(data?.time_last_update_unix);
       return {
         name: "open-er-api",
         rate: String(vnd),
-        fetchedAt: data?.time_last_update_unix ? Math.min(t, Number(data.time_last_update_unix)) : t,
+        fetchedAt:
+          Number.isFinite(updatedUnix) && updatedUnix > 0
+            ? Math.min(t, updatedUnix)
+            : t,
         observedAt: t,
       };
     })(),
@@ -85,10 +101,16 @@ async function fetchLiveSources() {
       const vnd = data?.usd?.vnd;
       if (typeof vnd !== "number" && typeof vnd !== "string")
         throw new Error("currency-api missing VND");
+      const parsedDateEnd =
+        typeof data?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(data.date)
+          ? Math.floor(Date.parse(data.date + "T23:59:59Z") / 1000)
+          : NaN;
       return {
         name: "fawaz-currency-api",
         rate: String(vnd),
-        fetchedAt: t,
+        fetchedAt: Number.isFinite(parsedDateEnd)
+          ? Math.min(t, parsedDateEnd)
+          : t,
         observedAt: t,
       };
     })(),
@@ -124,8 +146,17 @@ export async function fetchFxSnapshot() {
   const valid = (Array.isArray(rawSources) ? rawSources : [])
     .filter((s) => s && typeof s.name === "string" && s.rate !== undefined)
     .filter((s) => {
-      const age = t - Number(s.observedAt ?? s.fetchedAt ?? 0);
-      return age >= -5 && age <= cfg.maxStaleSeconds;
+      const observedAge = t - Number(s.observedAt ?? s.fetchedAt ?? 0);
+      if (!(observedAge >= -5 && observedAge <= cfg.maxStaleSeconds)) {
+        return false;
+      }
+      if (s.fetchedAt !== undefined && s.fetchedAt !== null) {
+        const upstreamAge = t - Number(s.fetchedAt);
+        if (!(upstreamAge >= -5 && upstreamAge <= cfg.maxUpstreamAgeSeconds)) {
+          return false;
+        }
+      }
+      return true;
     })
     .map((s) => ({
       name: s.name,

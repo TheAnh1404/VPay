@@ -444,21 +444,55 @@ export async function stellar(requestedContractId = null) {
   const passphrase = networkPassphrase();
   const primaryRpc = rpcUrl();
   const fallbackRpc = rpcFallbackUrl();
+  const rpcEndpoints =
+    fallbackRpc && fallbackRpc !== primaryRpc
+      ? [primaryRpc, fallbackRpc]
+      : [primaryRpc];
   const coordinator = sdk.Keypair.fromSecret(key);
-  const cacheKey = `${passphrase}|${primaryRpc}|${contractId}|${adminAddr}|${coordinator.publicKey()}`;
+  const cacheKey = `${passphrase}|${rpcEndpoints.join(",")}|${contractId}|${adminAddr}|${coordinator.publicKey()}`;
   if (clients.has(cacheKey)) return clients.get(cacheKey);
 
-  const server = new sdk.rpc.Server(primaryRpc, { timeout: 15000 });
+  const isLoopbackHttp = (url) => {
+    try {
+      const parsed = new URL(url);
+      return (
+        parsed.protocol === "http:" &&
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+      );
+    } catch {
+      return false;
+    }
+  };
+  const servers = rpcEndpoints.map(
+    (url) =>
+      new sdk.rpc.Server(url, {
+        timeout: 15000,
+        allowHttp: isLoopbackHttp(url),
+      }),
+  );
+  async function withRpcServer(op) {
+    let lastErr;
+    for (const srv of servers) {
+      try {
+        return await op(srv);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr;
+  }
   const contract = new sdk.Contract(contractId);
-  const endpointNetwork = await server.getNetwork();
+  const endpointNetwork = await withRpcServer((s) => s.getNetwork());
   insist(
     endpointNetwork.passphrase === passphrase,
     503,
     "Stellar RPC sai mạng",
   );
-  const instance = await server.getContractData(
-    contractId,
-    sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+  const instance = await withRpcServer((s) =>
+    s.getContractData(
+      contractId,
+      sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+    ),
   );
   const item = instance.val
     .contractData()
@@ -535,10 +569,31 @@ export async function stellar(requestedContractId = null) {
     return args;
   }
 
+  function formatRpcError(errObj) {
+    if (!errObj || typeof errObj !== "object") {
+      return { detail: "", errorCode: "RPC_ERROR" };
+    }
+    const code =
+      typeof errObj.code === "number" || typeof errObj.code === "string"
+        ? String(errObj.code).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24)
+        : "";
+    const rawMsg = typeof errObj.message === "string" ? errObj.message : "";
+    const cleanMsg = rawMsg
+      .replace(/S[A-Z2-7]{55}/g, "[redacted]")
+      .replace(/https?:\/\/\S+/gi, "[url]")
+      .replace(/[\r\n\t]+/g, " ")
+      .trim()
+      .slice(0, 120);
+    const parts = [code ? `code ${code}` : "", cleanMsg].filter(Boolean);
+    return {
+      detail: parts.join(": "),
+      errorCode: code ? `RPC_ERROR_${code.replace(/^-/, "NEG_")}` : "RPC_ERROR",
+    };
+  }
+
   async function rpc(method, params) {
-    const urls = fallbackRpc ? [primaryRpc, fallbackRpc] : [primaryRpc];
     let lastErr;
-    for (const url of urls) {
+    for (const url of rpcEndpoints) {
       try {
         const res = await fetch(url, {
           method: "POST",
@@ -548,12 +603,31 @@ export async function stellar(requestedContractId = null) {
           signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) {
-          lastErr = new ApiError(503, "RPC chưa sẵn sàng");
+          lastErr = new ApiError(
+            503,
+            `RPC chưa sẵn sàng (HTTP ${res.status})`,
+            `RPC_HTTP_${res.status}`,
+          );
           continue;
         }
         const data = await res.json();
-        if (!data.result || data.error) {
-          lastErr = new ApiError(503, "RPC chưa xác minh được kết quả");
+        if (data.error) {
+          const { detail, errorCode } = formatRpcError(data.error);
+          lastErr = new ApiError(
+            503,
+            detail
+              ? `RPC chưa xác minh được kết quả (${detail})`
+              : "RPC chưa xác minh được kết quả",
+            errorCode,
+          );
+          continue;
+        }
+        if (!data.result) {
+          lastErr = new ApiError(
+            503,
+            "RPC chưa xác minh được kết quả",
+            "RPC_EMPTY_RESULT",
+          );
           continue;
         }
         return data.result;
@@ -563,7 +637,7 @@ export async function stellar(requestedContractId = null) {
     }
     throw lastErr instanceof ApiError
       ? lastErr
-      : new ApiError(503, "RPC chưa sẵn sàng");
+      : new ApiError(503, "RPC chưa sẵn sàng", "RPC_UNAVAILABLE");
   }
 
   const client = {
@@ -588,7 +662,7 @@ export async function stellar(requestedContractId = null) {
         txTimeout = Math.min(120, remaining);
         authLedgerWindow = Math.max(1, Math.min(30, Math.floor(remaining / 5)));
       }
-      const acct = await server.getAccount(source),
+      const acct = await withRpcServer((s) => s.getAccount(source)),
         args = argsFor(d, action, data);
       const raw = new sdk.TransactionBuilder(acct, {
         fee: sdk.BASE_FEE,
@@ -597,7 +671,7 @@ export async function stellar(requestedContractId = null) {
         .addOperation(contract.call(action, ...args))
         .setTimeout(txTimeout)
         .build();
-      const sim = await server.simulateTransaction(raw);
+      const sim = await withRpcServer((s) => s.simulateTransaction(raw));
       if (sdk.rpc.Api.isSimulationSuccess(sim) && sim.restorePreamble) {
         throw new ApiError(
           409,
@@ -722,7 +796,9 @@ export async function stellar(requestedContractId = null) {
     },
     async absentAfter(id, minLedger) {
       // A bare missing ledger entry may be archived. A contract read also exercises restoration.
-      const source = await server.getAccount(coordinator.publicKey());
+      const source = await withRpcServer((s) =>
+        s.getAccount(coordinator.publicKey()),
+      );
       const tx = new sdk.TransactionBuilder(source, {
         fee: sdk.BASE_FEE,
         networkPassphrase: passphrase,
@@ -730,7 +806,7 @@ export async function stellar(requestedContractId = null) {
         .addOperation(contract.call("exists", bytes(id)))
         .setTimeout(60)
         .build();
-      const sim = await server.simulateTransaction(tx);
+      const sim = await withRpcServer((s) => s.simulateTransaction(tx));
       return (
         sdk.rpc.Api.isSimulationSuccess(sim) &&
         !sim.restorePreamble &&
@@ -747,7 +823,7 @@ export async function stellar(requestedContractId = null) {
           durability: sdk.xdr.ContractDataDurability.persistent(),
         }),
       );
-      const res = await server.getLedgerEntries(ledgerKey);
+      const res = await withRpcServer((s) => s.getLedgerEntries(ledgerKey));
       return {
         ledger: res.latestLedger,
         modified: res.entries[0]?.lastModifiedLedgerSeq,

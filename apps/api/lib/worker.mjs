@@ -80,6 +80,7 @@ export async function tick(provider = stellar) {
       await atomic(() => finishCarrier(id));
       await run("UPDATE deals SET next_check=? WHERE id=?", now() + 15, id);
       if (final(d.phase) || !state.escrow) {
+        if (final(d.phase)) await atomic(() => nextCarrier(d));
         result.push({ id, state: d.phase });
         continue;
       }
@@ -156,14 +157,27 @@ export async function tick(provider = stellar) {
         await alert(d, "ReviewOverdue", d.assigned || "admin");
       result.push({ id, state: d.phase });
     } catch (err) {
-      const d = await deal(id);
       const msg = err instanceof Error ? err.message : String(err);
-      if (/insufficient.*balance|tx_insufficient_balance/i.test(msg)) {
-        await alert(d, "CoordinatorLowXlm");
-      } else {
-        await alert(d, "ReconciliationRequired");
+      const alertKind = /insufficient.*balance|tx_insufficient_balance/i.test(msg)
+        ? "CoordinatorLowXlm"
+        : "ReconciliationRequired";
+      try {
+        const d = await deal(id);
+        await alert(d, alertKind);
+      } catch {
+        await log(
+          id,
+          "system",
+          alertKind,
+          { error: msg.slice(0, 200) },
+          "staff",
+        ).catch(() => {});
       }
-      await run("UPDATE deals SET next_check=? WHERE id=?", now() + 300, id);
+      await run(
+        "UPDATE deals SET next_check=? WHERE id=?",
+        now() + 300,
+        id,
+      ).catch(() => {});
       result.push({ id, state: "RecoveryRequired" });
     }
   }
@@ -174,6 +188,7 @@ export async function tick(provider = stellar) {
   ]);
   const kinds = ["DeadlineReminderRetry", "AccountMailRetry", "CarrierRegistrationRetry"];
   for (const [index, outcome] of auxiliary.entries())
-    if (outcome.status === "rejected") await log(null, "system", kinds[index], {}, "staff");
+    if (outcome.status === "rejected")
+      await log(null, "system", kinds[index], {}, "staff").catch(() => {});
   return result;
 }

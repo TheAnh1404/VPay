@@ -8,7 +8,7 @@ import {
   secret,
   string,
 } from "./common.mjs";
-import { access, deal } from "./deals.mjs";
+import { access, deal, final } from "./deals.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 
 export const logisticsMode = () => process.env.VPAY_CARRIER_RELAY_URL?.trim() ? "relay" : "simulated";
@@ -26,6 +26,7 @@ function carrierRelay() {
 }
 
 export async function label(user, id, b) {
+  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const leg = string(b.leg, 10),
     tracking = string(b.tracking, 80).toUpperCase();
   insist(/^[A-Z0-9-]{5,80}$/.test(tracking), 400, "Mã vận đơn không hợp lệ");
@@ -250,6 +251,13 @@ export async function nextCarrier(d) {
     const forward = event.leg === "outbound";
     const mark = (status) =>
       run("UPDATE carrier_events SET state=? WHERE id=?", status, event.id);
+    if (final(d.phase)) {
+      await mark("Superseded");
+      continue;
+    }
+    const legPast = forward
+      ? !["Funded", "CancelPending", "Shipped"].includes(d.phase)
+      : d.phase !== "ReturnRequired";
     const track = () =>
       run(
         "UPDATE shipments SET status=?,last_at=? WHERE deal=? AND leg=? AND last_at<=?",
@@ -297,31 +305,52 @@ export async function nextCarrier(d) {
       return { action: "cancel", data: { event: event.id, at: event.at } };
     }
     if (event.kind === "Accepted") {
+      if (legPast) {
+        await mark("Superseded");
+        continue;
+      }
       if (forward && ["CancelPending", "Funded"].includes(d.phase))
         return { action: "shipped", data: { at: event.at, event: event.id } };
       if (!forward && d.phase === "ReturnRequired") {
-        await track();
-        await mark("Verified");
+        if (ship?.status === "Delivered") {
+          await mark("Superseded");
+        } else {
+          await track();
+          await mark("Verified");
+        }
         continue;
       }
-      if (forward && d.revision >= 2) {
-        await track();
-        await mark("Verified");
+      if (forward && d.phase === "Shipped" && d.revision >= 2) {
+        if (ship?.status === "Delivered") {
+          await mark("Superseded");
+        } else {
+          await track();
+          await mark("Verified");
+        }
         continue;
       }
+      await mark("Superseded");
+      continue;
     }
-    if (
-      event.kind === "InTransit" &&
-      ship &&
-      ["Accepted", "InTransit"].includes(ship.status)
-    ) {
-      await track();
-      await mark("Verified");
+    if (event.kind === "InTransit") {
+      if (legPast || !ship || ship.status === "Delivered") {
+        await mark("Superseded");
+        continue;
+      }
+      if (["Accepted", "InTransit"].includes(ship.status)) {
+        await track();
+        await mark("Verified");
+        continue;
+      }
       continue;
     }
     if (event.kind === "Delivered") {
-      if (!ship || !["Accepted", "InTransit"].includes(ship.status)) {
-        if (ship?.status === "Delivered") await mark("Superseded");
+      if (legPast || !ship) {
+        await mark("Superseded");
+        continue;
+      }
+      if (!["Accepted", "InTransit"].includes(ship.status)) {
+        if (ship.status === "Delivered") await mark("Superseded");
         continue;
       }
       if (event.at < ship.last_at || event.at < d.chain_since) {

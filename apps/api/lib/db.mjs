@@ -244,9 +244,9 @@ const PG_SCHEMA = `
 `;
 
 const SQLITE_SCHEMA = `
+  PRAGMA busy_timeout=5000;
   PRAGMA journal_mode=WAL;
   PRAGMA foreign_keys=ON;
-  PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS users(address TEXT PRIMARY KEY, name TEXT NOT NULL, disabled INTEGER DEFAULT 0,
     resolver INTEGER DEFAULT 0, joined INTEGER NOT NULL);
   ${ACCOUNT_SCHEMA}

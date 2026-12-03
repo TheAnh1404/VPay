@@ -21,6 +21,7 @@ import {
   ApiError,
   equal,
   insist,
+  integer,
   jsonBody,
   networkName,
   now,
@@ -376,14 +377,15 @@ export async function handle(req, rawPath = []) {
       if (post && key === "admin/alerts") {
         privileged(user, true);
         const d = await deal(string(b.deal, 64)),
-          reason = string(b.reason);
+          reason = string(b.reason),
+          revision = integer(b.revision, 0, 2147483647);
         const kind = string(b.kind, 80);
         const r = await run(
           "UPDATE alerts SET owner=?,due=?,state='Escalated' WHERE deal=? AND revision=? AND kind=? AND state!='Closed'",
           actor,
           now() + d.terms.review,
           d.id,
-          b.revision,
+          revision,
           kind,
         );
         insist(r.changes, 404, "Không tìm thấy ngoại lệ");
@@ -401,7 +403,18 @@ export async function handle(req, rawPath = []) {
       let participant = user;
       if (user.accountId) {
         const d = await deal(id);
-        const address = ownsWallet(user, d.seller) ? d.seller : d.buyer;
+        const ownsSeller = ownsWallet(user, d.seller);
+        const ownsBuyer = ownsWallet(user, d.buyer);
+        let address = ownsSeller ? d.seller : ownsBuyer ? d.buyer : null;
+        if (ownsSeller && ownsBuyer) {
+          const requested =
+            typeof b.walletAddress === "string"
+              ? b.walletAddress.trim()
+              : url.searchParams.get("walletAddress")?.trim() || "";
+          if (requested === d.buyer || requested === d.seller) {
+            address = requested;
+          }
+        }
         insist(ownsWallet(user, address), 403, "Không có quyền xem hồ sơ");
         participant = selectWallet(user, address);
       }

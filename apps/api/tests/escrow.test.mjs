@@ -21,6 +21,8 @@ import {
   details,
   edit,
   file,
+  note,
+  offeredTerms,
   preview,
   readFile,
 } from "../lib/deals.mjs";
@@ -879,4 +881,257 @@ test("an archived or indeterminate read cannot free a reserved payment", async (
   await reconcile(d.id, chain);
   assert.equal((await deal(d.id)).phase, "Processing");
   assert.equal((await deal(d.id)).buyer, buyer.address);
+});
+
+test("disabled user is blocked across all user deal operations and dual-party email accounts can select party wallet", async () => {
+  const s = await identity();
+  const b = await identity();
+  const created = await create(s, body());
+  const p = await preview(created.invitation);
+  await accept(b, created.invitation, p);
+  const d0 = await deal(created.id);
+
+  // Disable seller & buyer in DB and on local handles
+  await run("UPDATE users SET disabled=1 WHERE address IN (?,?)", s.address, b.address);
+  const disabledSeller = { ...s, disabled: 1 };
+  const disabledBuyer = { ...b, disabled: 1 };
+
+  // offeredTerms rejects disabled wallet with 403
+  await assert.rejects(() => offeredTerms(disabledBuyer, created.invitation), status(403));
+
+  // edit (terms, invite, cancel, leave) blocked for disabled users
+  await assert.rejects(
+    () => edit(disabledSeller, d0.id, "terms", { ...body(), version: 1 }),
+    status(403),
+  );
+  await assert.rejects(() => edit(disabledSeller, d0.id, "invite", {}), status(403));
+  await assert.rejects(() => edit(disabledSeller, d0.id, "cancel", {}), status(403));
+  await assert.rejects(() => edit(disabledBuyer, d0.id, "leave", {}), status(403));
+  assert.equal((await http(`transactions/${d0.id}/cancel`, s, {})).status, 403);
+
+  // Re-enable temporarily to prepare fund intent, then disable before submit
+  await run("UPDATE users SET disabled=0 WHERE address IN (?,?)", s.address, b.address);
+  const chain = chainDouble();
+  const provider = async () => chain;
+  const fundIntent = await prepare(
+    b,
+    d0.id,
+    { action: "fund", version: 1, hash: d0.hash },
+    provider,
+  );
+  await run("UPDATE users SET disabled=1 WHERE address=?", b.address);
+  await assert.rejects(
+    () => submit(disabledBuyer, d0.id, { hash: fundIntent.hash, signedXdr: "signed-" + fundIntent.hash }, provider),
+    status(403),
+  );
+  assert.equal(
+    (await http(`transactions/${d0.id}/submit`, b, { hash: fundIntent.hash, signedXdr: "signed-" + fundIntent.hash })).status,
+    403,
+  );
+
+  // Move deal to Funded
+  chain.record = escrow(d0, 1, 1);
+  chain.replies.set(fundIntent.hash, { status: "SUCCESS", ledger: 100 });
+  await reconcile(d0.id, chain);
+
+  // Disable both again and verify shipment, evidence, request_cancel, dispute
+  await run("UPDATE users SET disabled=1 WHERE address IN (?,?)", s.address, b.address);
+  await assert.rejects(
+    () => label(disabledSeller, d0.id, { leg: "outbound", tracking: "DIS-12345" }),
+    status(403),
+  );
+  assert.equal(
+    (await http(`transactions/${d0.id}/shipment`, s, { leg: "outbound", tracking: "DIS-12345" })).status,
+    403,
+  );
+  const pdf = Buffer.from("255044462d312e37", "hex").toString("base64");
+  await assert.rejects(
+    () => file(disabledSeller, d0.id, { base64: pdf, name: "a.pdf", type: "application/pdf" }),
+    status(403),
+  );
+  assert.equal(
+    (await http(`transactions/${d0.id}/evidence`, s, { base64: pdf, name: "a.pdf", type: "application/pdf" })).status,
+    403,
+  );
+  await assert.rejects(
+    () => prepare(disabledBuyer, d0.id, { action: "request_cancel" }, provider),
+    status(403),
+  );
+  await assert.rejects(
+    () => prepare(disabledBuyer, d0.id, { action: "dispute", reason: "r", request: "q" }, provider),
+    status(403),
+  );
+
+  // Move to Inspecting and verify release blocked for disabled buyer
+  chain.record = { ...escrow(d0, 3, 2), deadline: now() + 3600 };
+  await reconcile(d0.id, chain);
+  await assert.rejects(
+    () => prepare(disabledBuyer, d0.id, { action: "release", confirm: true }, provider),
+    status(403),
+  );
+
+  // Move to Disputed and verify note blocked for disabled buyer/seller
+  chain.record = { ...escrow(d0, 4, 3), deadline: 0 };
+  await reconcile(d0.id, chain);
+  await assert.rejects(
+    () => note(disabledBuyer, d0.id, { kind: "Response", content: "blocked" }),
+    status(403),
+  );
+  assert.equal(
+    (await http(`transactions/${d0.id}/notes`, b, { kind: "Response", content: "blocked" })).status,
+    403,
+  );
+
+  // Dual-party email account: owns both seller and buyer wallets (e.g. legacy migrated data)
+  await run("UPDATE users SET disabled=0 WHERE address IN (?,?)", s.address, b.address);
+  const regRes = await http("auth/register", null, {
+    email: `dual-${secret().slice(0, 8)}@example.test`,
+    name: "Dual Owner",
+    password: "a sufficiently long passphrase for dual test",
+  });
+  assert.equal(regRes.status, 201);
+  const dualSession = { token: /^vpay_session=([a-f0-9]{64})/.exec(regRes.headers.get("set-cookie"))[1] };
+  for (const w of [s, b]) {
+    const ch = await (await http("auth/wallet/challenge", dualSession, { address: w.address })).json();
+    const ver = await http("auth/wallet/verify", dualSession, {
+      id: ch.id,
+      signature: w.signChallenge(ch.message),
+    });
+    assert.equal(ver.status, 200);
+  }
+  // Passing buyer walletAddress selects buyer instead of forcing seller
+  const noteAsBuyer = await http(`transactions/${d0.id}/notes`, dualSession, {
+    kind: "Response",
+    content: "buyer response",
+    walletAddress: b.address,
+  });
+  assert.equal(noteAsBuyer.status, 201);
+  const lastResp = await one(
+    "SELECT actor FROM events WHERE deal=? AND kind='Response' ORDER BY id DESC LIMIT 1",
+    d0.id,
+  );
+  assert.equal(lastResp.actor, b.address);
+});
+
+test("POST /admin/alerts validates integer revision and returns 400 on invalid input", async () => {
+  const { d } = await funded();
+  await run(
+    "INSERT INTO alerts(deal,revision,kind,owner,due,state) VALUES(?,?,?,?,?,'Open')",
+    d.id,
+    1,
+    "ReconciliationRequired",
+    "admin",
+    now() + 3600,
+  );
+  for (const badRevision of ["1", null, undefined, -1, 1.5, 2147483648, "not-a-number"]) {
+    const res = await http("admin/alerts", administrator, {
+      deal: d.id,
+      revision: badRevision,
+      kind: "ReconciliationRequired",
+      reason: "escalating",
+    });
+    assert.equal(res.status, 400);
+  }
+  const okRes = await http("admin/alerts", administrator, {
+    deal: d.id,
+    revision: 1,
+    kind: "ReconciliationRequired",
+    reason: "escalating",
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(
+    (await one("SELECT state FROM alerts WHERE deal=? AND revision=1 AND kind='ReconciliationRequired'", d.id)).state,
+    "Escalated",
+  );
+});
+
+test("worker tick survives per-deal errors even when deal lookup fails and still runs subsequent tasks", async () => {
+  const { d: healthy, chain: healthyChain } = await funded();
+  const brokenId = secret();
+  // Insert a corrupted deal with NO terms row so deal(brokenId) itself throws 404 inside catch()
+  await run(
+    `INSERT INTO deals(id,seller,buyer,invite,invite_until,version,phase,revision,deadline,next_check,contract,created)
+     VALUES(?,?,?,?,?,1,'Funded',1,?,0,'broken-contract',?)`,
+    brokenId,
+    seller.address,
+    buyer.address,
+    null,
+    now() + 600,
+    now() + 600,
+    now(),
+  );
+  // Set healthy deal to Inspecting with upcoming deadline so remindDeadlines() should emit a reminder
+  const reminderDeadline = now() + 1800;
+  healthyChain.record = { ...escrow(healthy, 3, 2), deadline: reminderDeadline };
+  await reconcile(healthy.id, healthyChain);
+
+  await run("UPDATE deals SET next_check=?", now() + 999);
+  await run("UPDATE deals SET next_check=0 WHERE id IN (?,?)", brokenId, healthy.id);
+
+  const processed = await tick(async (contractId) => {
+    if (contractId === "broken-contract") throw new Error("simulated RPC outage");
+    return healthyChain;
+  });
+  const byId = Object.fromEntries(processed.map((entry) => [entry.id, entry.state]));
+  assert.equal(byId[brokenId], "RecoveryRequired");
+  assert.equal(byId[healthy.id], "Inspecting");
+  // Auxiliary task remindDeadlines() still ran despite broken deal crashing inside catch()
+  const reminder = await one(
+    "SELECT id FROM events WHERE deal=? AND kind='DeadlineReminder'",
+    healthy.id,
+  );
+  assert(reminder);
+});
+
+test("stale or out-of-phase carrier_events are marked Superseded instead of staying Queued", async () => {
+  const { d, chain } = await funded();
+  const outbound = await label(seller, d.id, {
+    leg: "outbound",
+    tracking: "STALE-OUT-" + secret().slice(0, 8),
+  });
+  const ts = now();
+  const queueEvent = async (id, leg, kind) => {
+    await run(
+      "INSERT INTO carrier_events(id,deal,leg,kind,at,body_hash,state,provider) VALUES(?,?,?,?,?,?,'Queued','simulated')",
+      id,
+      d.id,
+      leg,
+      kind,
+      ts,
+      digest(id),
+    );
+  };
+
+  // Move deal past outbound phase into Inspecting (phase 3)
+  chain.record = { ...escrow(d, 3, 3), deadline: ts + 3600 };
+  await reconcile(d.id, chain);
+  const inspecting = await deal(d.id);
+  const eAcc = "stale-acc-" + secret().slice(0, 6);
+  const eTr = "stale-tr-" + secret().slice(0, 6);
+  const eDel = "stale-del-" + secret().slice(0, 6);
+  await queueEvent(eAcc, "outbound", "Accepted");
+  await queueEvent(eTr, "outbound", "InTransit");
+  await queueEvent(eDel, "outbound", "Delivered");
+
+  assert.equal(await nextCarrier(inspecting), undefined);
+  for (const eid of [eAcc, eTr, eDel]) {
+    assert.equal(
+      (await one("SELECT state FROM carrier_events WHERE id=?", eid)).state,
+      "Superseded",
+    );
+  }
+
+  // Move deal to final phase (Released = 8) and ensure any remaining queued event is Superseded
+  chain.record = { ...escrow(d, 8, 4), deadline: 0 };
+  await reconcile(d.id, chain);
+  const released = await deal(d.id);
+  const eFinal = "stale-final-" + secret().slice(0, 6);
+  await queueEvent(eFinal, "outbound", "InTransit");
+  assert.equal(await nextCarrier(released), undefined);
+  assert.equal(
+    (await one("SELECT state FROM carrier_events WHERE id=?", eFinal)).state,
+    "Superseded",
+  );
+  // Keep reference to outbound tracking used
+  assert(outbound.tracking);
 });

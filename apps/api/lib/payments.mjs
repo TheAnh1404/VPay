@@ -242,10 +242,12 @@ async function checkCommand(user, d, action, b) {
     }
     case "request_cancel":
       phase("Funded");
+      insist(!user.disabled, 403, "Tài khoản bị hạn chế");
       insist(buyer, 403, "Cần người mua");
       return {};
     case "release":
       phase("Inspecting", "ReturnInspect");
+      insist(!user.disabled, 403, "Tài khoản bị hạn chế");
       insist(
         d.phase === "Inspecting" ? buyer : seller,
         403,
@@ -266,6 +268,7 @@ async function checkCommand(user, d, action, b) {
         "ReturnRequired",
         "ReturnInspect",
       );
+      insist(!user.disabled, 403, "Tài khoản bị hạn chế");
       insist(buyer || seller, 403, "Cần bên tham gia");
       if (d.phase === "ReturnInspect")
         insist(seller, 403, "Cần người bán kiểm tra hàng hoàn");
@@ -486,6 +489,7 @@ export async function automatic(d, action, data, chain) {
 }
 
 export async function submit(user, id, b, provider = stellar) {
+  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const row = await one(
     "SELECT * FROM intents WHERE hash=? AND deal=?",
     string(b.hash, 64),
