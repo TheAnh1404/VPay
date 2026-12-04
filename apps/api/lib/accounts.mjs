@@ -100,6 +100,7 @@ async function issueSession(address, accountId = null) {
 }
 
 export async function registerAccount(body) {
+  insist(body.acceptPolicy === true, 400, "Cần đồng ý điều khoản sử dụng VPay");
   const email = emailAddress(body.email);
   const name = string(body.name, 80);
   const password = passwordValue(body.password, true);
@@ -109,8 +110,9 @@ export async function registerAccount(body) {
   const hash = await passwordKey(password, salt);
   return atomic(async () => {
     const result = await run(
-      "INSERT INTO accounts(id,email,name,salt,password_hash) VALUES(?,?,?,?,?) ON CONFLICT(email) DO NOTHING",
-      id, email, name, salt, hash.toString("hex"),
+      `INSERT INTO accounts(id,email,name,salt,password_hash,policy_accepted_at,policy_version)
+       VALUES(?,?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING`,
+      id, email, name, salt, hash.toString("hex"), now(), "testnet-1",
     );
     insist(result.changes, 409, "Email này đã được đăng ký. Vui lòng đăng nhập.");
     if (accountMailEnabled()) await queueAccountMail(id, "verify");
@@ -148,6 +150,57 @@ export async function requestAccountVerification(user) {
   return { ok: true };
 }
 
+export async function changeAccountPassword(user, body) {
+  insist(user.accountId, 403, "Vui lòng đăng nhập bằng email");
+  const currentPassword = passwordValue(body.currentPassword);
+  const password = passwordValue(body.password, true);
+  insist(currentPassword !== password, 400, "Mật khẩu mới cần khác mật khẩu hiện tại");
+  const attempt = digest("password-change:" + user.accountId);
+  await recordPasswordAttempt(attempt, 5);
+  const row = await one("SELECT salt,password_hash FROM accounts WHERE id=?", user.accountId);
+  insist(row, 401, "Vui lòng đăng nhập lại");
+  const currentHash = await passwordKey(currentPassword, row.salt);
+  insist(timingSafeEqual(currentHash, Buffer.from(row.password_hash, "hex")), 401, "Mật khẩu hiện tại không đúng");
+  const salt = secret();
+  const hash = await passwordKey(password, salt);
+  return atomic(async () => {
+    const updated = await run(
+      "UPDATE accounts SET salt=?,password_hash=? WHERE id=? AND password_hash=?",
+      salt, hash.toString("hex"), user.accountId, row.password_hash,
+    );
+    insist(updated.changes, 409, "Mật khẩu đã thay đổi. Vui lòng đăng nhập lại");
+    await run("DELETE FROM sessions WHERE account_id=?", user.accountId);
+    await run("DELETE FROM account_mail WHERE account_id=? AND purpose IN ('reset','email_change')", user.accountId);
+    await run("DELETE FROM password_attempts WHERE identifier=?", attempt);
+    return issueSession(null, user.accountId);
+  });
+}
+
+export async function requestAccountEmailChange(user, body) {
+  insist(user.accountId, 403, "Vui lòng đăng nhập bằng email");
+  insist(accountMailEnabled(), 503, "Dịch vụ email VPay chưa được cấu hình");
+  const email = emailAddress(body.email);
+  const password = passwordValue(body.currentPassword);
+  insist(email !== user.email, 400, "Email mới cần khác email hiện tại");
+  await recordPasswordAttempt(digest("email-change:" + user.accountId), 5);
+  const row = await one("SELECT salt,password_hash,email FROM accounts WHERE id=?", user.accountId);
+  insist(row, 401, "Vui lòng đăng nhập lại");
+  const hash = await passwordKey(password, row.salt);
+  insist(timingSafeEqual(hash, Buffer.from(row.password_hash, "hex")), 401, "Mật khẩu hiện tại không đúng");
+  return atomic(async () => {
+    const current = await one(
+      "SELECT password_hash,email FROM accounts WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
+      user.accountId,
+    );
+    insist(current?.password_hash === row.password_hash && current.email === row.email,
+      409, "Thông tin tài khoản đã thay đổi. Vui lòng đăng nhập lại.");
+    insist(!(await one("SELECT id FROM accounts WHERE email=?", email)), 409, "Email đã được sử dụng");
+    await run("DELETE FROM account_mail WHERE account_id=? AND purpose='email_change'", user.accountId);
+    await queueAccountMail(user.accountId, "email_change", email);
+    return { ok: true };
+  });
+}
+
 export async function requestPasswordReset(body) {
   insist(accountMailEnabled(), 503, "Dịch vụ email VPay chưa được cấu hình");
   const email = emailAddress(body.email);
@@ -166,22 +219,35 @@ async function consumeAccountMail(id, purpose) {
     );
   }
   const entry = await one(
-    "DELETE FROM account_mail WHERE id=? AND purpose=? AND expires>? RETURNING account_id",
+    "DELETE FROM account_mail WHERE id=? AND purpose=? AND expires>? RETURNING account_id,destination",
     id, purpose, now(),
   );
   insist(entry, 400, "Liên kết đã dùng, hết hạn hoặc không hợp lệ");
-  return entry.account_id;
+  return entry;
 }
 
 export async function verifyAccountEmail(body) {
   const id = accountMailId(body.token, "verify");
   return atomic(async () => {
-    const accountId = await consumeAccountMail(id, "verify");
+    const { account_id: accountId } = await consumeAccountMail(id, "verify");
     await run(
       "UPDATE accounts SET email_verified_at=COALESCE(email_verified_at,?) WHERE id=?",
       now(), accountId,
     );
     await run("DELETE FROM account_mail WHERE account_id=? AND purpose='verify'", accountId);
+    return { ok: true };
+  });
+}
+
+export async function confirmAccountEmailChange(body) {
+  const id = accountMailId(body.token, "email_change");
+  return atomic(async () => {
+    const { account_id: accountId, destination } = await consumeAccountMail(id, "email_change");
+    insist(destination && !(await one("SELECT id FROM accounts WHERE email=?", destination)),
+      409, "Email đã được sử dụng");
+    await run("UPDATE accounts SET email=?,email_verified_at=? WHERE id=?", destination, now(), accountId);
+    await run("DELETE FROM sessions WHERE account_id=?", accountId);
+    await run("DELETE FROM account_mail WHERE account_id=?", accountId);
     return { ok: true };
   });
 }
@@ -194,7 +260,7 @@ export async function resetPassword(body) {
   const salt = secret();
   const hash = await passwordKey(password, salt);
   return atomic(async () => {
-    const accountId = await consumeAccountMail(id, "reset");
+    const { account_id: accountId } = await consumeAccountMail(id, "reset");
     await run(
       `UPDATE accounts SET salt=?,password_hash=?,email_verified_at=COALESCE(email_verified_at,?) WHERE id=?`,
       salt, hash.toString("hex"), now(), accountId,

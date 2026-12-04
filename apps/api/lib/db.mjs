@@ -353,8 +353,13 @@ const DEAL_MIGRATIONS = [
 const COLUMN_MIGRATIONS = {
   deals: DEAL_MIGRATIONS,
   sessions: [["account_id", "TEXT REFERENCES accounts(id)"]],
-  accounts: [["email_verified_at", "BIGINT"]],
+  accounts: [
+    ["email_verified_at", "BIGINT"],
+    ["policy_accepted_at", "BIGINT"],
+    ["policy_version", "TEXT"],
+  ],
   challenges: [["link_session", "TEXT"]],
+  account_mail: [["destination", "TEXT"]],
   shipments: [
     ["provider", "TEXT NOT NULL DEFAULT 'simulated'"],
     ["carrier_registered_at", "BIGINT"],

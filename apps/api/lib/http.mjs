@@ -10,6 +10,9 @@ import {
   privileged,
   session,
   registerAccount,
+  changeAccountPassword,
+  confirmAccountEmailChange,
+  requestAccountEmailChange,
   requestAccountVerification,
   requestPasswordReset,
   resetPassword,
@@ -161,6 +164,7 @@ export async function handle(req, rawPath = []) {
       return json({ ok: true }, registering ? 201 : 200, { "Set-Cookie": cookie(token) });
     }
     if (post && key === "auth/email/verify") return json(await verifyAccountEmail(b));
+    if (post && key === "auth/email/change/confirm") return json(await confirmAccountEmailChange(b));
     if (post && key === "auth/password/request") return json(await requestPasswordReset(b), 202);
     if (post && key === "auth/password/reset") return json(await resetPassword(b));
     if (post && path[0] === "invites" && path[2] === "opened" && path.length === 3) {
@@ -192,6 +196,11 @@ export async function handle(req, rawPath = []) {
       return json(await login(b, user));
     }
     if (post && key === "auth/email/request") return json(await requestAccountVerification(user), 202);
+    if (post && key === "auth/email/change") return json(await requestAccountEmailChange(user, b), 202);
+    if (post && key === "auth/password/change") {
+      const token = await changeAccountPassword(user, b);
+      return json({ ok: true }, 200, { "Set-Cookie": cookie(token) });
+    }
     if (key === "me") {
       let name = user.name;
       if (post) {

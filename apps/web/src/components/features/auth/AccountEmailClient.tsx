@@ -15,11 +15,14 @@ export function AccountEmailClient({ mode }: { mode: "verify" | "reset" }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [emailChange, setEmailChange] = useState(false);
   const verify = mode === "verify";
   const setPassword = !verify && Boolean(token);
 
   useEffect(() => {
-    setToken(new URLSearchParams(window.location.hash.slice(1)).get("token"));
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    setToken(params.get("token"));
+    setEmailChange(params.get("change") === "1");
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -29,8 +32,8 @@ export function AccountEmailClient({ mode }: { mode: "verify" | "reset" }) {
     setBusy(true);
     try {
       if (verify) {
-        await api("auth/email/verify", { token });
-        setNotice("Email VPay đã được xác minh.");
+        await api(emailChange ? "auth/email/change/confirm" : "auth/email/verify", { token });
+        setNotice(emailChange ? "Đã cập nhật email. Hãy đăng nhập lại bằng địa chỉ mới." : "Email VPay đã được xác minh.");
       } else if (setPassword) {
         const password = fields.get("password");
         if (password !== fields.get("confirmation")) {
@@ -51,8 +54,8 @@ export function AccountEmailClient({ mode }: { mode: "verify" | "reset" }) {
     }
   }
 
-  const title = verify ? "Xác minh email VPay" : setPassword ? "Tạo mật khẩu mới" : "Đặt lại mật khẩu";
-  const action = verify ? "Xác minh email" : setPassword ? "Lưu mật khẩu mới" : "Gửi liên kết đặt lại";
+  const title = verify ? (emailChange ? "Xác nhận đổi email đăng nhập" : "Xác minh email VPay") : setPassword ? "Tạo mật khẩu mới" : "Đặt lại mật khẩu";
+  const action = verify ? (emailChange ? "Xác nhận email mới" : "Xác minh email") : setPassword ? "Lưu mật khẩu mới" : "Gửi liên kết đặt lại";
   return (
     <Card className="rounded-2xl shadow-elevated">
       <CardHeader>
@@ -102,8 +105,8 @@ export function AccountEmailClient({ mode }: { mode: "verify" | "reset" }) {
             Yêu cầu liên kết mới
           </Link>
         )}
-        <Link className="block text-sm text-vpay-muted underline" href={verify ? VPAY_ROUTES.APP_SETTINGS : VPAY_ROUTES.LOGIN}>
-          {verify ? "Về cài đặt tài khoản" : "Về trang đăng nhập"}
+        <Link className="block text-sm text-vpay-muted underline" href={verify && !emailChange ? VPAY_ROUTES.APP_SETTINGS : VPAY_ROUTES.LOGIN}>
+          {verify && !emailChange ? "Về cài đặt tài khoản" : "Về trang đăng nhập"}
         </Link>
       </CardContent>
     </Card>

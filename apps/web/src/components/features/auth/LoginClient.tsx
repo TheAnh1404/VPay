@@ -49,7 +49,7 @@ export function LoginClient({ registering = false }: { registering?: boolean }) 
       await api(registering ? "auth/register" : "auth/login", {
         email: form.get("email"),
         password,
-        ...(registering ? { name: form.get("name") } : {}),
+        ...(registering ? { name: form.get("name"), acceptPolicy: form.get("policy") === "on" } : {}),
       });
       if (!(await load())) throw new Error("Chưa tải được phiên. Vui lòng thử lại.");
     });
@@ -115,6 +115,17 @@ export function LoginClient({ registering = false }: { registering?: boolean }) 
                 <div className="space-y-1.5">
                   <Label htmlFor="auth-confirmation">Nhập lại mật khẩu</Label>
                   <Input id="auth-confirmation" name="confirmation" type="password" autoComplete="new-password" maxLength={256} required />
+                </div>
+              )}
+              {registering && (
+                <div className="flex items-start gap-2 text-sm">
+                  <input id="auth-policy" name="policy" type="checkbox" required className="mt-1" />
+                  <Label htmlFor="auth-policy">
+                    Tôi đồng ý với{" "}
+                    <Link href={VPAY_ROUTES.POLICIES} target="_blank" className="underline">
+                      điều khoản sử dụng VPay Testnet
+                    </Link>.
+                  </Label>
                 </div>
               )}
               <Button type="submit" variant="accent" size="lg" className="w-full" disabled={busy}>

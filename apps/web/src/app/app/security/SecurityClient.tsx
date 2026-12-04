@@ -39,6 +39,32 @@ export function SecurityClient() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
+  async function handlePasswordChange(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setNotice("");
+    setError("");
+    if (data.get("password") !== data.get("confirmation")) {
+      setError("Mật khẩu nhập lại chưa khớp.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("auth/password/change", {
+        currentPassword: data.get("currentPassword"),
+        password: data.get("password"),
+      });
+      form.reset();
+      await session.load();
+      setNotice("Đã đổi mật khẩu và đăng xuất các phiên trước đó.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Chưa thể đổi mật khẩu.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const handleReauth = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setError("");
@@ -210,6 +236,31 @@ export function SecurityClient() {
           </CardContent>
         </Card>
 
+        {user.email && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Đổi mật khẩu</CardTitle>
+              <CardDescription>Mật khẩu mới cần từ 15 đến 128 ký tự.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form className="space-y-3" onSubmit={(event) => void handlePasswordChange(event)}>
+                <div className="space-y-1">
+                  <Label htmlFor="change-current">Mật khẩu hiện tại</Label>
+                  <Input id="change-current" name="currentPassword" type="password" autoComplete="current-password" maxLength={128} required />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="change-new">Mật khẩu mới</Label>
+                  <Input id="change-new" name="password" type="password" autoComplete="new-password" minLength={15} maxLength={128} required />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="change-confirm">Nhập lại mật khẩu mới</Label>
+                  <Input id="change-confirm" name="confirmation" type="password" autoComplete="new-password" minLength={15} maxLength={128} required />
+                </div>
+                <Button type="submit" disabled={busy}>Lưu mật khẩu mới</Button>
+              </form>
+            </CardContent>
+          </Card>
+        )}
         <Card>
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-base">

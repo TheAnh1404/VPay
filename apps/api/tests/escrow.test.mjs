@@ -216,7 +216,7 @@ test("email accounts browse without a wallet and keep transactions for several v
     return { token: /^vpay_session=([a-f0-9]{64})/.exec(cookie)[1] };
   };
   const register = async (email, name) => {
-    const result = await http("auth/register", null, { email, name, password });
+    const result = await http("auth/register", null, { email, name, password, acceptPolicy: true });
     assert.equal(result.status, 201);
     return tokenFrom(result);
   };
@@ -227,7 +227,7 @@ test("email accounts browse without a wallet and keep transactions for several v
   const buyerEmail = "buyer-account@example.test";
   const sellerAccount = await register(sellerEmail.toUpperCase(), "Cửa hàng VPay");
   const buyerAccount = await register(buyerEmail, "Người mua VPay");
-  assert.equal((await http("auth/register", null, { email: sellerEmail, name: "Tên khác", password })).status, 409);
+  assert.equal((await http("auth/register", null, { email: sellerEmail, name: "Tên khác", password, acceptPolicy: true })).status, 409);
   assert.equal((await http("auth/login", null, { email: sellerEmail, password: "wrong passphrase for VPay" })).status, 401);
   const previousSellerSession = tokenFrom(await http("auth/login", null, { email: sellerEmail, password }));
   const pending = await (await http("me", sellerAccount)).json();
@@ -429,7 +429,7 @@ test("email links have a single purpose and reset revokes previous sessions", as
   });
   const email = "recovery@example.test";
   const password = "original password for this test";
-  const register = await http("auth/register", null, { email, name: "Mail Test", password });
+  const register = await http("auth/register", null, { email, name: "Mail Test", password, acceptPolicy: true });
   assert.equal(register.status, 201);
   const session = { token: register.headers.get("set-cookie").split(";")[0].split("=")[1] };
   assert.equal((await (await http("me", session)).json()).emailVerified, false);
@@ -455,7 +455,22 @@ test("email links have a single purpose and reset revokes previous sessions", as
   assert.equal((await http("auth/password/reset", null, { token, password: newPassword })).status, 400);
   assert.equal((await http("me", session)).status, 401);
   assert.equal((await http("auth/login", null, { email, password })).status, 401);
-  assert.equal((await http("auth/login", null, { email, password: newPassword })).status, 200);
+  const loginWithReset = await http("auth/login", null, { email, password: newPassword });
+  assert.equal(loginWithReset.status, 200);
+  const current = { token: loginWithReset.headers.get("set-cookie").split(";")[0].split("=")[1] };
+  const nextEmail = "new-recovery@example.test";
+  assert.equal((await http("auth/email/change", current, { email: nextEmail, currentPassword: newPassword })).status, 202);
+  assert.equal((await (await http("me", current)).json()).email, email);
+  await open();
+  assert.equal(messages.length, 3);
+  assert.equal(messages[2].to, nextEmail);
+  const changeToken = tokenOf(messages[2]);
+  assert.equal((await http("auth/email/verify", null, { token: changeToken })).status, 400);
+  assert.equal((await http("auth/email/change/confirm", null, { token: changeToken })).status, 200);
+  assert.equal((await http("auth/email/change/confirm", null, { token: changeToken })).status, 400);
+  assert.equal((await http("me", current)).status, 401);
+  assert.equal((await http("auth/login", null, { email, password: newPassword })).status, 401);
+  assert.equal((await http("auth/login", null, { email: nextEmail, password: newPassword })).status, 200);
 });
 test("pending signature freezes terms, simulation racing an edit never returns funding permission", async () => {
   const { d } = await setup();
@@ -521,6 +536,27 @@ test("RPC timeout retains one signed envelope and deduplicates confirmed financi
     1,
   );
   assert.equal((await deal(d.id)).terms.amount, "9007199254740993");
+});
+
+test("registration records consent and password changes revoke all previous email sessions", async () => {
+  const input = { email: "password-change@example.test", name: "Password Test", password: "original password for change test" };
+  assert.equal((await http("auth/register", null, input)).status, 400);
+  const signedUp = await http("auth/register", null, { ...input, acceptPolicy: true });
+  assert.equal(signedUp.status, 201);
+  const token = (res) => ({ token: res.headers.get("set-cookie").split(";")[0].split("=")[1] });
+  const previous = token(signedUp);
+  const consent = await one("SELECT policy_version,policy_accepted_at FROM accounts WHERE email=?", input.email);
+  assert.equal(consent.policy_version, "testnet-1");
+  assert.ok(consent.policy_accepted_at > 0);
+  const password = "a different password for change test";
+  const invalid = await http("auth/password/change", previous, { currentPassword: password, password: input.password });
+  assert.equal(invalid.status, 401);
+  const changed = await http("auth/password/change", previous, { currentPassword: input.password, password });
+  assert.equal(changed.status, 200);
+  assert.equal((await http("me", previous)).status, 401);
+  assert.equal((await http("me", token(changed))).status, 200);
+  assert.equal((await http("auth/login", null, input)).status, 401);
+  assert.equal((await http("auth/login", null, { ...input, password })).status, 200);
 });
 test("ledger beyond reservation cutoff required before buyer can be replaced", async () => {
   const { d, t, p } = await setup(),
@@ -988,6 +1024,7 @@ test("disabled user is blocked across all user deal operations and dual-party em
     email: `dual-${secret().slice(0, 8)}@example.test`,
     name: "Dual Owner",
     password: "a sufficiently long passphrase for dual test",
+    acceptPolicy: true,
   });
   assert.equal(regRes.status, 201);
   const dualSession = { token: /^vpay_session=([a-f0-9]{64})/.exec(regRes.headers.get("set-cookie"))[1] };

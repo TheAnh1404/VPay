@@ -36,6 +36,28 @@ export function SettingsClient() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [sendingVerification, setSendingVerification] = useState(false);
+  const [changingEmail, setChangingEmail] = useState(false);
+
+  async function requestEmailChange(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    setChangingEmail(true);
+    setError("");
+    setNotice("");
+    try {
+      await api("auth/email/change", {
+        email: fields.get("email"),
+        currentPassword: fields.get("password"),
+      });
+      form.reset();
+      setNotice("Hãy kiểm tra hộp thư mới để xác nhận. Địa chỉ đăng nhập hiện tại vẫn dùng được cho đến lúc xác nhận.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Chưa thể đổi email đăng nhập.");
+    } finally {
+      setChangingEmail(false);
+    }
+  }
 
   async function requestVerification() {
     setSendingVerification(true);
@@ -94,6 +116,27 @@ export function SettingsClient() {
         </Alert>
       )}
 
+      {user.email && user.emailDeliveryEnabled && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Đổi email đăng nhập</CardTitle>
+            <CardDescription>VPay gửi liên kết xác nhận vào hộp thư mới.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form className="space-y-3" onSubmit={(event) => void requestEmailChange(event)}>
+              <div className="space-y-1">
+                <Label htmlFor="profile-new-email">Email mới</Label>
+                <Input id="profile-new-email" name="email" type="email" autoComplete="email" maxLength={254} required />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="profile-email-password">Mật khẩu hiện tại</Label>
+                <Input id="profile-email-password" name="password" type="password" autoComplete="current-password" maxLength={128} required />
+              </div>
+              <Button type="submit" variant="outline" disabled={changingEmail}>Gửi liên kết xác nhận</Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
       {/* Wallet & Role Identity */}
       <Card>
         <CardHeader className="border-b border-border pb-3">
