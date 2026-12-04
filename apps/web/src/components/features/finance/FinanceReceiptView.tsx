@@ -100,6 +100,8 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
     order.financial.paidSellerMinor || order.financial.paidSellerStroops;
   const paidBuyerMinor =
     order.financial.paidBuyerMinor || order.financial.paidBuyerStroops;
+  const settled = ["Released", "Refunded", "Split"].includes(order.phase);
+  const awaitingPayoutCheck = settled && order.financial.payoutCheckedLedger == null;
 
   return (
     <div className="space-y-5">
@@ -270,7 +272,7 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                     Đã giải ngân cho Người bán
                   </td>
                   <td className="px-4 py-3 text-right font-mono-tabular text-vpay-ink">
-                    {formatAssetFromBaseUnits(paidSellerMinor, assetCode, {
+                    {awaitingPayoutCheck ? "Đang đối soát" : formatAssetFromBaseUnits(paidSellerMinor, assetCode, {
                       showUnit: true,
                     })}
                   </td>
@@ -280,11 +282,27 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
                     Đã hoàn trả cho Người mua
                   </td>
                   <td className="px-4 py-3 text-right font-mono-tabular text-vpay-ink">
-                    {formatAssetFromBaseUnits(paidBuyerMinor, assetCode, {
+                    {awaitingPayoutCheck ? "Đang đối soát" : formatAssetFromBaseUnits(paidBuyerMinor, assetCode, {
                       showUnit: true,
                     })}
                   </td>
                 </tr>
+                {settled && !awaitingPayoutCheck && (
+                  <>
+                    <tr>
+                      <td className="px-4 py-3 text-vpay-muted">Người bán còn chờ nhận</td>
+                      <td className="px-4 py-3 text-right font-mono-tabular">
+                        {formatAssetFromBaseUnits(order.financial.sellerUnclaimedMinor ?? "0", assetCode, { showUnit: true })}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 text-vpay-muted">Người mua còn chờ nhận</td>
+                      <td className="px-4 py-3 text-right font-mono-tabular">
+                        {formatAssetFromBaseUnits(order.financial.buyerUnclaimedMinor ?? "0", assetCode, { showUnit: true })}
+                      </td>
+                    </tr>
+                  </>
+                )}
               </tbody>
             </table>
           </div>

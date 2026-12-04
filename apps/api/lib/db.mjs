@@ -348,6 +348,9 @@ const DEAL_MIGRATIONS = [
   ["quoted_vnd", "TEXT"],
   ["quote_id", "TEXT"],
   ["funded_amount_minor", "TEXT"],
+  ["buyer_unclaimed_minor", "TEXT"],
+  ["seller_unclaimed_minor", "TEXT"],
+  ["payout_checked_ledger", "BIGINT"],
 ];
 
 const COLUMN_MIGRATIONS = {

@@ -295,15 +295,15 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm text-vpay-muted">
-              Đã quyết toán Người mua / Người bán
+              Phân bổ đã quyết toán
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-1">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-vpay-muted">Người mua nhận:</span>
+              <span className="text-vpay-muted">Phần của người mua</span>
               <EscrowAmount
                 amount={
-                  order.financial.paidBuyerMinor ||
+                  order.financial.allocatedBuyerMinor ??
                   order.financial.paidBuyerStroops
                 }
                 asset={getDealAsset(order)}
@@ -311,10 +311,10 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
               />
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-vpay-muted">Người bán nhận:</span>
+              <span className="text-vpay-muted">Phần của người bán</span>
               <EscrowAmount
                 amount={
-                  order.financial.paidSellerMinor ||
+                  order.financial.allocatedSellerMinor ??
                   order.financial.paidSellerStroops
                 }
                 asset={getDealAsset(order)}

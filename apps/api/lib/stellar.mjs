@@ -546,6 +546,9 @@ export async function stellar(requestedContractId = null) {
       case "dispute":
         args.push(addr(data.who), bytes(data.digest));
         break;
+      case "claim":
+        args.push(addr(data.party));
+        break;
       case "incident":
         args.push(sdk.xdr.ScVal.scvU32(d.revision), bytes(data.digest));
         break;
@@ -814,6 +817,34 @@ export async function stellar(requestedContractId = null) {
         sim.result &&
         sdk.scValToNative(sim.result.retval) === false
       );
+    },
+    async unclaimed(id, buyer, seller, minLedger) {
+      const source = await withRpcServer((s) => s.getAccount(coordinator.publicKey()));
+      const reads = await Promise.all([buyer, seller].map(async (party) => {
+        const tx = new sdk.TransactionBuilder(source, {
+          fee: sdk.BASE_FEE,
+          networkPassphrase: passphrase,
+        })
+          .addOperation(contract.call("unclaimed", bytes(id), addr(party)))
+          .setTimeout(60)
+          .build();
+        const sim = await withRpcServer((s) => s.simulateTransaction(tx));
+        insist(
+          sdk.rpc.Api.isSimulationSuccess(sim) && sim.result && !sim.restorePreamble &&
+            sim.latestLedger >= minLedger,
+          503,
+          "Chưa xác minh được khoản tiền chờ nhận trên Stellar",
+          "PAYOUT_RECONCILIATION_REQUIRED",
+        );
+        const value = sdk.scValToNative(sim.result.retval);
+        insist(typeof value === "bigint" && value >= 0n, 503, "Số tiền chờ nhận không hợp lệ");
+        return [value.toString(), sim.latestLedger];
+      }));
+      return {
+        buyer: reads[0][0],
+        seller: reads[1][0],
+        ledger: Math.min(reads[0][1], reads[1][1]),
+      };
     },
     async state(id) {
       const ledgerKey = sdk.xdr.LedgerKey.contractData(

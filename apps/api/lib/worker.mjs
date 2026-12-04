@@ -64,7 +64,11 @@ export async function tick(provider = stellar) {
       );
     }
     const rows = await all(
-      "SELECT id,contract FROM deals WHERE contract IS NOT NULL AND next_check<=? AND (phase NOT IN ('Released','Refunded','Split') OR EXISTS(SELECT 1 FROM intents WHERE deal=deals.id AND status IN ('Prepared','Submitted','RecoveryRequired'))) ORDER BY next_check,id LIMIT 10",
+      `SELECT id,contract FROM deals WHERE contract IS NOT NULL AND next_check<=?
+       AND (phase NOT IN ('Released','Refunded','Split') OR payout_checked_ledger IS NULL
+         OR buyer_unclaimed_minor!='0' OR seller_unclaimed_minor!='0'
+         OR EXISTS(SELECT 1 FROM intents WHERE deal=deals.id AND status IN ('Prepared','Submitted','RecoveryRequired')))
+       ORDER BY next_check,id LIMIT 10`,
       now(),
     );
     for (const row of rows)
@@ -81,6 +85,21 @@ export async function tick(provider = stellar) {
       await run("UPDATE deals SET next_check=? WHERE id=?", now() + 15, id);
       if (final(d.phase) || !state.escrow) {
         if (final(d.phase)) await atomic(() => nextCarrier(d));
+        if (final(d.phase)) {
+          const hasUnclaimed = BigInt(d.buyer_unclaimed_minor ?? "0") > 0n ||
+            BigInt(d.seller_unclaimed_minor ?? "0") > 0n;
+          if (hasUnclaimed && state.liveUntil && state.liveUntil - state.ledger < 100000) {
+            const intent = await automatic(d, "maintain", {}, chain);
+            const row = await one("SELECT signed FROM intents WHERE hash=?", intent.hash);
+            if (row?.signed) await chain.send(row.signed);
+          }
+          const hasPending = await one(
+            "SELECT 1 FROM intents WHERE deal=? AND status IN ('Prepared','Submitted','RecoveryRequired')",
+            id,
+          );
+          if (!hasPending)
+            await run("UPDATE deals SET next_check=? WHERE id=?", now() + (d.payout_checked_ledger ? 300 : 3600), id);
+        }
         result.push({ id, state: d.phase });
         continue;
       }

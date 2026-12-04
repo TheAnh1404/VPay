@@ -728,26 +728,36 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-vpay-muted">Đã trả người mua</span>
-                        <EscrowAmount
+                        {["Released", "Refunded", "Split"].includes(order.phase) && order.financial.payoutCheckedLedger == null
+                          ? <span>Đang đối soát</span>
+                          : <EscrowAmount
                           amount={
                             order.financial.paidBuyerMinor ||
                             order.financial.paidBuyerStroops
                           }
                           asset={assetCode}
                           size="sm"
-                        />
+                        />}
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-vpay-muted">Đã trả người bán</span>
-                        <EscrowAmount
+                        {["Released", "Refunded", "Split"].includes(order.phase) && order.financial.payoutCheckedLedger == null
+                          ? <span>Đang đối soát</span>
+                          : <EscrowAmount
                           amount={
                             order.financial.paidSellerMinor ||
                             order.financial.paidSellerStroops
                           }
                           asset={assetCode}
                           size="sm"
-                        />
+                        />}
                       </div>
+                      {(BigInt(order.financial.buyerUnclaimedMinor ?? "0") > 0n ||
+                        BigInt(order.financial.sellerUnclaimedMinor ?? "0") > 0n) && (
+                        <Link href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)} className="font-medium underline">
+                          Xem khoản tiền đang chờ nhận
+                        </Link>
+                      )}
                     </div>
                   </>
                 );

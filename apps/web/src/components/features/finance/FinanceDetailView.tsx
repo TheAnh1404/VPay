@@ -23,6 +23,8 @@ import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { useOptionalAccount } from "@/components/live/session";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   getFinancialSettlementSummary,
   getReceiptActionLabel,
@@ -47,10 +49,14 @@ interface FinanceDetailViewProps {
 }
 
 export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
+  const user = useOptionalAccount()?.user;
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reconciling, setReconciling] = useState(false);
+  const [claiming, setClaiming] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [actionError, setActionError] = useState("");
 
   const loadDeal = useCallback(async () => {
     setError("");
@@ -76,11 +82,30 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
   const handleReconcile = async () => {
     if (!order) return;
     setReconciling(true);
+    setActionError("");
     try {
       const updated = await escrowService.reconcileDeal(order.id);
       setOrder(updated);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Chưa đối soát được với Stellar.");
     } finally {
       setReconciling(false);
+    }
+  };
+
+  const handleClaim = async (address: string) => {
+    if (!order) return;
+    setClaiming(true);
+    setActionError("");
+    setStatusMessage("");
+    try {
+      await escrowService.invokeAction(order.id, address, { action: "claim" });
+      setStatusMessage("Lệnh nhận tiền đang được đối soát với Stellar. Dùng nút Đối soát Stellar để kiểm tra lại.");
+      setOrder(await escrowService.reconcileDeal(order.id));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Chưa hoàn tất thao tác nhận tiền.");
+    } finally {
+      setClaiming(false);
     }
   };
 
@@ -105,6 +130,12 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
   const settlement = getFinancialSettlementSummary(order);
   const vndInfo = getDealVndInfo(order);
   const contractId = order.contract || stellarService.getContractAddress();
+  const needsPayoutCheck = ["Released", "Refunded", "Split"].includes(order.phase) &&
+    order.financial.payoutCheckedLedger == null;
+  const unclaimed = [
+    { label: "Người mua", address: order.buyer, amount: order.financial.buyerUnclaimedMinor },
+    { label: "Người bán", address: order.seller, amount: order.financial.sellerUnclaimedMinor },
+  ].filter((party) => BigInt(party.amount ?? "0") > 0n);
 
   return (
     <div className="space-y-6">
@@ -144,6 +175,45 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
           </Button>
         </div>
       </div>
+
+      {actionError && <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert>}
+      {statusMessage && <Alert><AlertDescription>{statusMessage}</AlertDescription></Alert>}
+      {needsPayoutCheck && (
+        <Alert>
+          <AlertDescription>
+            Stellar đã xác nhận phân bổ. VPay đang đối soát số tiền thực tế vào từng ví.
+          </AlertDescription>
+        </Alert>
+      )}
+      {unclaimed.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Tiền chờ nhận từ hợp đồng</CardTitle>
+            <CardDescription>
+              Dùng ví nhận tiền đã ghi trong giao dịch. Với USDC, ví cần trustline đang hoạt động và đủ hạn mức nhận.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {unclaimed.map(({ label, address, amount }) => (
+              <div key={label} className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-medium">{label} · {shortenAddress(address ?? "")}</div>
+                  <EscrowAmount amount={amount ?? "0"} asset={settlement.asset} />
+                </div>
+                {address && (address === user?.address || user?.wallets?.includes(address)) && (
+                  <Button
+                    type="button"
+                    disabled={claiming || reconciling}
+                    onClick={() => void handleClaim(address)}
+                  >
+                    {claiming ? "Đang xử lý…" : "Ký nhận tiền bằng Varial"}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Header Summary */}
       <Card>
@@ -217,10 +287,10 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
               </div>
               <div className="rounded-lg border border-border bg-surface-low/60 p-3.5">
                 <div className="text-xs font-medium text-vpay-muted">
-                  Đã trả Người bán
+                  {needsPayoutCheck ? "Phân bổ cho Người bán" : "Đã trả Người bán"}
                 </div>
                 <EscrowAmount
-                  amount={settlement.paidSellerStroops}
+                  amount={needsPayoutCheck ? order.financial.allocatedSellerMinor ?? "0" : settlement.paidSellerStroops}
                   asset={settlement.asset}
                   size="lg"
                   className="mt-1"
@@ -228,10 +298,10 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
               </div>
               <div className="rounded-lg border border-border bg-surface-low/60 p-3.5">
                 <div className="text-xs font-medium text-vpay-muted">
-                  Đã hoàn Người mua
+                  {needsPayoutCheck ? "Phân bổ cho Người mua" : "Đã hoàn Người mua"}
                 </div>
                 <EscrowAmount
-                  amount={settlement.paidBuyerStroops}
+                  amount={needsPayoutCheck ? order.financial.allocatedBuyerMinor ?? "0" : settlement.paidBuyerStroops}
                   asset={settlement.asset}
                   size="lg"
                   className="mt-1"
@@ -248,7 +318,7 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                     Người bán (Seller)
                   </span>
                   <Badge variant="emerald" className="font-mono-tabular">
-                    {settlement.sellerPercent}% đã nhận
+                    {needsPayoutCheck ? "Đang đối soát" : `${settlement.sellerPercent}% đã nhận`}
                   </Badge>
                 </div>
                 <div className="mt-2 font-mono-tabular text-xs text-vpay-muted">
@@ -270,7 +340,7 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                     Người mua (Buyer)
                   </span>
                   <Badge variant="info" className="font-mono-tabular">
-                    {settlement.buyerPercent}% đã hoàn
+                    {needsPayoutCheck ? "Đang đối soát" : `${settlement.buyerPercent}% đã hoàn`}
                   </Badge>
                 </div>
                 <div className="mt-2 font-mono-tabular text-xs text-vpay-muted">

@@ -240,7 +240,7 @@ export async function handle(req, rawPath = []) {
         key === "notifications"
           ? `SELECT e.* FROM events e JOIN deals d ON e.deal=d.id WHERE ${where}
              AND (e.scope='parties' OR (e.scope='recipient' AND ${recipient.where})) ORDER BY e.id DESC LIMIT 200`
-          : `SELECT i.deal,i.hash,i.action,i.status,i.created FROM intents i JOIN deals d ON d.id=i.deal WHERE ${where} AND i.action IN ('fund','release','cancel','decide') ORDER BY i.created DESC LIMIT 200`,
+          : `SELECT i.deal,i.hash,i.action,i.status,i.created FROM intents i JOIN deals d ON d.id=i.deal WHERE ${where} AND i.action IN ('fund','release','cancel','decide','claim') ORDER BY i.created DESC LIMIT 200`,
         ...args,
         ...(key === "notifications" ? recipient.args : []),
       ));

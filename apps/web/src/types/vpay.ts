@@ -252,6 +252,11 @@ export interface LiveOrder extends LiveDealSummary {
     expectedSellerMinor?: string;
     paidBuyerMinor?: string;
     paidSellerMinor?: string;
+    allocatedBuyerMinor?: string;
+    allocatedSellerMinor?: string;
+    buyerUnclaimedMinor?: string | null;
+    sellerUnclaimedMinor?: string | null;
+    payoutCheckedLedger?: number | null;
     lockedStroops: string;
     paidBuyerStroops: string;
     paidSellerStroops: string;
@@ -454,6 +459,7 @@ export type PrepareActionCommand =
   | { action: "fund"; version: number; hash: string; quoteId?: string }
   | { action: "request_cancel" }
   | { action: "release"; confirm: true }
+  | { action: "claim" }
   | { action: "dispute"; reason: string; request: string }
   | { action: "assign"; resolver: string }
   | {

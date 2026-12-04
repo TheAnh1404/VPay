@@ -259,6 +259,13 @@ async function checkCommand(user, d, action, b) {
         "Cần xác nhận quyết toán không thể đảo ngược",
       );
       return { early: true };
+    case "claim": {
+      phase("Released", "Refunded", "Split");
+      insist(buyer || seller, 403, "Chỉ bên nhận được ký nhận khoản tiền này");
+      const balance = buyer ? d.buyer_unclaimed_minor : d.seller_unclaimed_minor;
+      insist(balance != null && BigInt(balance) > 0n, 409, "Ví này chưa có khoản tiền đã xác minh đang chờ nhận");
+      return { party: actor };
+    }
     case "dispute": {
       phase(
         "Funded",
@@ -489,13 +496,13 @@ export async function automatic(d, action, data, chain) {
 }
 
 export async function submit(user, id, b, provider = stellar) {
-  insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   const row = await one(
     "SELECT * FROM intents WHERE hash=? AND deal=?",
     string(b.hash, 64),
     id,
   );
   insist(row && row.actor === user.address, 403, "Không có quyền gửi lệnh");
+  insist(!user.disabled || row.action === "claim", 403, "Tài khoản bị hạn chế");
   const d = await deal(id);
   const chain = await provider(d.contract);
   insist(d.contract === chain.contractId, 503, "Sai contract đang đối soát");
@@ -621,6 +628,7 @@ export async function applyState(d, state) {
   );
   await log(d.id, "stellar", "EscrowConfirmed", {
     phase,
+    previousPhase: d.phase,
     revision: s.revision,
     ledger: state.ledger,
     fundedAmountMinor: String(o.amount),
@@ -663,6 +671,19 @@ export async function reconcile(id, chain) {
       await chain.send(row.signed).catch(() => {});
   }
   const state = await chain.state(id);
+  let payout = null;
+  const settled = state.escrow && ["Released", "Refunded", "Split"].includes(phases[state.escrow.phase]);
+  const verifiedPaid = initial.buyer_unclaimed_minor === "0" && initial.seller_unclaimed_minor === "0";
+  if (settled && !verifiedPaid && chain.unclaimed) {
+    payout = await chain
+      .unclaimed(id, state.escrow.offer.buyer, state.escrow.offer.seller, state.ledger)
+      .catch(() => null);
+    if (payout) {
+      const buyerShare = BigInt(state.escrow.buyer_share);
+      const sellerShare = BigInt(state.escrow.offer.amount) - buyerShare;
+      if (BigInt(payout.buyer) > buyerShare || BigInt(payout.seller) > sellerShare) payout = null;
+    }
+  }
 
   let fundCutoff = initial.reserved_until;
   if (initial.pricingMode === "VND_QUOTED" && initial.quoteId) {
@@ -724,6 +745,22 @@ export async function reconcile(id, chain) {
       return;
     if (state.escrow) {
       await applyState(d, state);
+      if (payout && state.escrow.revision >= d.revision) {
+        const updated = await run(
+          `UPDATE deals SET buyer_unclaimed_minor=?,seller_unclaimed_minor=?,payout_checked_ledger=?
+           WHERE id=? AND revision=? AND (payout_checked_ledger IS NULL OR payout_checked_ledger<?)`,
+          payout.buyer,
+          payout.seller,
+          payout.ledger,
+          id,
+          state.escrow.revision,
+          payout.ledger,
+        );
+        if (updated.changes)
+          await run("UPDATE alerts SET state='Closed' WHERE deal=? AND kind='PayoutReconciliationRequired'", id);
+      } else if (settled && !payout && !verifiedPaid && chain.unclaimed) {
+        await alert(await deal(id), "PayoutReconciliationRequired");
+      }
       for (const r of receipts) {
         if (phases[r.phase] && r.revision <= state.escrow.revision)
           await run(

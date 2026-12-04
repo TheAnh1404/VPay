@@ -90,7 +90,7 @@ test("Varial requests the Testnet account, verifies a signed challenge, then sig
         status: "Prepared",
       });
     assert(path.endsWith("/submit"));
-    assert.deepEqual(b, { hash: "tx-hash", signedXdr: "wallet-signed-xdr" });
+    assert.deepEqual(b, { hash: "tx-hash", signedXdr: "wallet-signed-xdr", walletAddress: address });
     return Response.json({ hash: "tx-hash", status: "Submitted" });
   });
   await assert.rejects(stellarService.connectWallet(), /Testnet/);

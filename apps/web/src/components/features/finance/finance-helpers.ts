@@ -16,6 +16,8 @@ export function getReceiptActionLabel(action: string): string {
       return "Nạp ký quỹ";
     case "release":
       return "Giải ngân cho người bán";
+    case "claim":
+      return "Nhận khoản tiền chờ tại hợp đồng";
     case "cancel":
       return "Hoàn ký quỹ khi hủy đơn";
     case "decide":
@@ -123,6 +125,15 @@ export function buildTextReceiptContent(order: LiveOrder): string {
     `Dang khoa trong Escrow: ${formatAssetFromBaseUnits(lockedMinor, asset, { showUnit: true })}`,
     `Da giai ngan Nguoi ban: ${formatAssetFromBaseUnits(paidSellerMinor, asset, { showUnit: true })}`,
     `Da hoan tra Nguoi mua: ${formatAssetFromBaseUnits(paidBuyerMinor, asset, { showUnit: true })}`,
+    ...(["Released", "Refunded", "Split"].includes(order.phase)
+      ? order.financial.payoutCheckedLedger == null
+        ? ["Tien vao vi: Dang doi soat voi Stellar."]
+        : [
+            `Cho Nguoi mua nhan: ${formatAssetFromBaseUnits(order.financial.buyerUnclaimedMinor ?? "0", asset, { showUnit: true })}`,
+            `Cho Nguoi ban nhan: ${formatAssetFromBaseUnits(order.financial.sellerUnclaimedMinor ?? "0", asset, { showUnit: true })}`,
+            `Ledger doi soat tien vao vi: ${order.financial.payoutCheckedLedger}`,
+          ]
+      : []),
     `Hop dong Soroban: ${order.contract ?? "Chua trien khai"}`,
     `Hash dieu khoan v${order.version}: ${order.hash}`,
     "",

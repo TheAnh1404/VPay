@@ -538,6 +538,38 @@ test("RPC timeout retains one signed envelope and deduplicates confirmed financi
   assert.equal((await deal(d.id)).terms.amount, "9007199254740993");
 });
 
+test("settlement waits for payout balances and only the recipient can claim pending funds", async () => {
+  const { d, chain, provider } = await funded();
+  const buyerShare = 500n;
+  chain.record = { ...escrow(d, 10, 2), buyer_share: buyerShare, deadline: 0 };
+  await reconcile(d.id, chain);
+  let view = (await details(buyer, d.id)).financial;
+  assert.equal(view.allocatedBuyerMinor, "500");
+  assert.equal(view.paidBuyerMinor, "0");
+  assert.equal(view.payoutCheckedLedger, null);
+
+  let payout = { buyer: "500", seller: "0", ledger: 101 };
+  chain.unclaimed = async () => payout;
+  await reconcile(d.id, chain);
+  view = (await details(buyer, d.id)).financial;
+  assert.equal(view.buyerUnclaimedMinor, "500");
+  assert.equal(view.paidSellerMinor, (BigInt(d.terms.amount) - buyerShare).toString());
+  await assert.rejects(prepare(other, d.id, { action: "claim" }, provider), status(403));
+  await assert.rejects(prepare(seller, d.id, { action: "claim" }, provider), status(409));
+  const intent = await prepare(buyer, d.id, { action: "claim" }, provider);
+  assert.equal((await prepare(buyer, d.id, { action: "claim" }, provider)).hash, intent.hash);
+  await submit(buyer, d.id, { hash: intent.hash, signedXdr: "signed-" + intent.hash }, provider);
+  payout = { buyer: "0", seller: "0", ledger: 102 };
+  chain.replies.set(intent.hash, { status: "SUCCESS", ledger: 102 });
+  chain.state = async () => ({ ledger: 102, escrow: chain.record, liveUntil: 150000 });
+  await reconcile(d.id, chain);
+  view = (await details(buyer, d.id)).financial;
+  assert.equal(view.paidBuyerMinor, "500");
+  assert.equal(view.buyerUnclaimedMinor, "0");
+  assert.equal((await one("SELECT status FROM intents WHERE hash=?", intent.hash)).status, "Confirmed");
+  await assert.rejects(prepare(buyer, d.id, { action: "claim" }, provider), status(409));
+});
+
 test("registration records consent and password changes revoke all previous email sessions", async () => {
   const input = { email: "password-change@example.test", name: "Password Test", password: "original password for change test" };
   assert.equal((await http("auth/register", null, input)).status, 400);

@@ -141,7 +141,7 @@ export function ArbitrationHistoryView() {
                         {item.order ? (
                           <EscrowAmount
                             amount={
-                              item.order.financial.paidBuyerMinor ||
+                              item.order.financial.allocatedBuyerMinor ??
                               item.order.financial.paidBuyerStroops
                             }
                             asset={getDealAsset(item.order)}
@@ -155,7 +155,7 @@ export function ArbitrationHistoryView() {
                         {item.order ? (
                           <EscrowAmount
                             amount={
-                              item.order.financial.paidSellerMinor ||
+                              item.order.financial.allocatedSellerMinor ??
                               item.order.financial.paidSellerStroops
                             }
                             asset={getDealAsset(item.order)}

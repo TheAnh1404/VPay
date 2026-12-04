@@ -399,7 +399,7 @@ export const stellarService = {
     const networkPassphrase = await checkNetwork(w);
     const intent = await api<PreparedIntent>(
       "transactions/" + encodeURIComponent(id) + "/prepare",
-      command
+      { ...command, walletAddress: address }
     );
     if (!intent.xdr) return intent;
     const sig = await w.signTransaction(intent.xdr, {
@@ -416,7 +416,7 @@ export const stellarService = {
     }
     const submitted = await api<SubmitTxResult>(
       "transactions/" + encodeURIComponent(id) + "/submit",
-      { hash: intent.hash, signedXdr: sig.signedTxXdr }
+      { hash: intent.hash, signedXdr: sig.signedTxXdr, walletAddress: address }
     );
     if (submitted.status === "Failed") {
       throw new ApiFailure(

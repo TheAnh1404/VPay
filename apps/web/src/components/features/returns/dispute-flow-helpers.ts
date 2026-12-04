@@ -275,16 +275,16 @@ export function extractDecisionSummary(order: LiveOrder): ParsedDecisionInfo {
     ? parseActivityBody(confirmedWithDecision)
     : {};
 
-  const paidBuyer = BigInt(order.financial.paidBuyerStroops || "0");
-  const paidSeller = BigInt(order.financial.paidSellerStroops || "0");
+  const allocatedBuyer = order.financial.allocatedBuyerMinor ?? order.financial.paidBuyerStroops;
+  const allocatedSeller = order.financial.allocatedSellerMinor ?? order.financial.paidSellerStroops;
   const expectedSeller = BigInt(order.financial.expectedSellerStroops || "0");
 
   let buyerShareStroops = "0";
   let sellerShareStroops = total.toString();
 
   if (["Released", "Refunded", "Split"].includes(order.phase)) {
-    buyerShareStroops = paidBuyer.toString();
-    sellerShareStroops = paidSeller.toString();
+    buyerShareStroops = allocatedBuyer;
+    sellerShareStroops = allocatedSeller;
   } else if (["ReturnRequired", "ReturnInspect", "ReturnDisputed"].includes(order.phase)) {
     const impliedBuyer = total > expectedSeller ? total - expectedSeller : 0n;
     buyerShareStroops =

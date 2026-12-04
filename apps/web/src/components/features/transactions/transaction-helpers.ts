@@ -89,6 +89,7 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   fund: "Nạp ký quỹ",
   request_cancel: "Yêu cầu hủy đơn",
   release: "Giải ngân ký quỹ",
+  claim: "Nhận tiền chờ từ hợp đồng",
   dispute: "Mở khiếu nại",
   assign: "Phân công Trọng tài",
   decide: "Thực thi phán quyết",

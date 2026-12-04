@@ -800,8 +800,11 @@ export function financial(d) {
   const issuer = d.escrowIssuer ?? d.escrow_issuer ?? d.terms.escrowIssuer ?? null;
   const locked = funded && !settled ? total.toString() : "0";
   const expectedSeller = funded && !settled ? (total - share).toString() : "0";
-  const paidBuyer = settled ? share.toString() : "0";
-  const paidSeller = settled ? (total - share).toString() : "0";
+  const payoutVerified = settled && d.payout_checked_ledger != null;
+  const buyerUnclaimedMinor = payoutVerified ? d.buyer_unclaimed_minor : null;
+  const sellerUnclaimedMinor = payoutVerified ? d.seller_unclaimed_minor : null;
+  const paidBuyer = payoutVerified ? (share - BigInt(buyerUnclaimedMinor)).toString() : "0";
+  const paidSeller = payoutVerified ? (total - share - BigInt(sellerUnclaimedMinor)).toString() : "0";
   return {
     asset,
     issuer,
@@ -816,6 +819,11 @@ export function financial(d) {
     expectedSellerMinor: expectedSeller,
     paidBuyerMinor: paidBuyer,
     paidSellerMinor: paidSeller,
+    allocatedBuyerMinor: settled ? share.toString() : "0",
+    allocatedSellerMinor: settled ? (total - share).toString() : "0",
+    buyerUnclaimedMinor,
+    sellerUnclaimedMinor,
+    payoutCheckedLedger: d.payout_checked_ledger ?? null,
     lockedStroops: locked,
     expectedSellerStroops: expectedSeller,
     paidBuyerStroops: paidBuyer,

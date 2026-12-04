@@ -101,6 +101,7 @@ export const statuses: Record<string, string> = {
   fund: "Nạp ký quỹ",
   request_cancel: "Yêu cầu hủy",
   release: "Giải ngân",
+  claim: "Nhận tiền chờ từ hợp đồng",
   dispute: "Mở khiếu nại",
   assign: "Phân công",
   decide: "Thực thi kết luận",
