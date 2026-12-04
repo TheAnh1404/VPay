@@ -256,7 +256,7 @@ export function SellerCreateWizard() {
       setErrorMsg(`Số tiền ${escrowAsset} không hợp lệ.`);
       return;
     }
-    if (user?.disabled) {
+    if (user?.disabled || user?.tradingRestricted) {
       setErrorMsg("Tài khoản của bạn đang bị hạn chế tạo giao dịch mới.");
       return;
     }
@@ -321,12 +321,12 @@ export function SellerCreateWizard() {
     );
   }
 
-  if (user?.disabled) {
+  if (user?.disabled || user?.tradingRestricted) {
     return (
       <StateDisplay
         variant="forbidden"
         title="Tài khoản đang bị hạn chế"
-        description="Ví hiện tại không được phép tạo giao dịch mới. Liên hệ quản trị viên nếu cần hỗ trợ."
+        description="Tài khoản hoặc ví hiện tại đang bị hạn chế tạo giao dịch mới. Bạn có thể gửi yêu cầu hỗ trợ trong VPay."
         actionLabel="Về bảng điều khiển"
         actionHref={VPAY_ROUTES.APP_DASHBOARD}
       />

@@ -7,7 +7,7 @@ import {
   publicKey,
   string,
 } from "./common.mjs";
-import { privileged } from "./accounts.mjs";
+import { ensureTradingAllowed, privileged } from "./accounts.mjs";
 import { all, atomic, jsonText, log, one, run } from "./db.mjs";
 import { access, deal } from "./deals.mjs";
 import { verifyQuoteHmac } from "./fx.mjs";
@@ -201,6 +201,7 @@ async function checkCommand(user, d, action, b) {
     insist(values.includes(d.phase), 409, "Trạng thái giao dịch đã thay đổi");
   switch (action) {
     case "fund": {
+      await ensureTradingAllowed(user);
       phase("Reserved", "Processing");
       insist(!user.disabled && buyer, 403, "Cần người mua đang giữ chỗ");
       insist(

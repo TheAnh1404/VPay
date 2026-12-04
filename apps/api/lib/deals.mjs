@@ -9,7 +9,7 @@ import {
   secret,
   string,
 } from "./common.mjs";
-import { canAdmin, ownsWallet, privileged, walletScope } from "./accounts.mjs";
+import { canAdmin, ensureTradingAllowed, ownsWallet, privileged, walletScope } from "./accounts.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 import {
   computeIndicativeVnd,
@@ -272,6 +272,7 @@ export async function create(user, b) {
       );
       return JSON.parse(previous.result);
     }
+    await ensureTradingAllowed(user);
     const id = secret(),
       invitation = secret();
     await run(
@@ -464,6 +465,7 @@ export async function offeredTerms(user, token) {
 export async function accept(user, token, b) {
   insist(!user.disabled, 403, "Tài khoản bị hạn chế");
   return atomic(async () => {
+    await ensureTradingAllowed(user);
     const d = await invitation(token);
     insist(
       !ownsWallet(user, d.seller),

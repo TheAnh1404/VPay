@@ -56,6 +56,7 @@ import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
 import { api } from "@/services/stellar.service";
 import { identityStatusLabels } from "@/components/features/auth/IdentityVerificationCard";
+import { AccountTradingRestrictions } from "@/components/features/admin/AccountTradingRestrictions";
 import type { AdminIdentityVerification, LiveAdminUser } from "@/types/vpay";
 
 export function AdminUsersView() {
@@ -172,6 +173,7 @@ export function AdminUsersView() {
 
   return (
     <div className="space-y-6">
+      <AccountTradingRestrictions />
       <Card>
         <CardHeader className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>

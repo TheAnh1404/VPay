@@ -149,6 +149,7 @@ export interface AdminIdentityVerification {
 }
 
 export interface LiveUser {
+  tradingRestricted?: boolean;
   address: string | null;
   wallets?: string[];
   name: string;

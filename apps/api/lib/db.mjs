@@ -370,6 +370,7 @@ const COLUMN_MIGRATIONS = {
     ["email_verified_at", "BIGINT"],
     ["policy_accepted_at", "BIGINT"],
     ["policy_version", "TEXT"],
+    ["trading_restricted", "INTEGER NOT NULL DEFAULT 0"],
   ],
   challenges: [["link_session", "TEXT"]],
   account_mail: [["destination", "TEXT"]],

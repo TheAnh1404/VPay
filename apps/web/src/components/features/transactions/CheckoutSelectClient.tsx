@@ -431,6 +431,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
 
   const canFund =
     isBuyer &&
+    !session.user?.tradingRestricted &&
     deal.phase === "Reserved" &&
     !hasPendingFund &&
     !reservationCountdown.expired &&
@@ -920,6 +921,9 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                   </Alert>
                 )}
 
+                {session.user?.tradingRestricted && deal.phase === "Reserved" && (
+                  <Alert><AlertDescription>Tài khoản đang bị hạn chế chuẩn bị lệnh ký quỹ mới.</AlertDescription></Alert>
+                )}
                 <div className="flex flex-wrap gap-3 pt-1">
                   <Button
                     type="button"

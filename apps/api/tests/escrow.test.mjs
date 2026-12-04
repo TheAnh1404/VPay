@@ -825,6 +825,32 @@ test("worker sends deadline reminders to the responsible party without duplicate
   assert.equal((await reminders(seller)).length, 0);
 });
 
+test("account restriction covers multiple wallets and preserves actions on existing escrow", async () => {
+  const first = await identity();
+  const second = await identity();
+  const account = await linkedAccount("restricted-trading@example.test", [first, second]);
+  const { id, invitation } = await create(seller, body());
+  await accept(first, invitation, await preview(invitation));
+  const order = await deal(id);
+  const chain = chainDouble();
+  await prepare(first, id, { action: "fund", version: 1, hash: order.hash }, async () => chain);
+  chain.record = escrow(order);
+  await reconcile(id, chain);
+  const lock = { restricted: true, reason: "Rà soát giao dịch mới" };
+  assert.equal((await http(`admin/accounts/${account.id}`, other, lock)).status, 403);
+  assert.equal((await http(`admin/accounts/${account.id}`, administrator, lock)).status, 200);
+  const rows = await (await http("admin/accounts?q=restricted-trading", administrator)).json();
+  assert.equal(rows[0].wallet_count, 2);
+  assert.equal((await (await http("me", first)).json()).tradingRestricted, true);
+  assert.equal((await (await http("me", account)).json()).tradingRestricted, true);
+  assert.equal((await http("transactions", second, body())).status, 403);
+  assert.equal((await http("transactions", account, { ...body(), walletAddress: first.address })).status, 403);
+  const current = await prepare(first, id, { action: "dispute", reason: "Cần xác minh", request: "Xem hồ sơ" }, async () => chain);
+  assert.equal(current.status, "Prepared");
+  assert.equal((await http(`admin/accounts/${account.id}`, administrator, { ...lock, restricted: false })).status, 200);
+  assert.equal((await http("transactions", second, body())).status, 201);
+});
+
 test("worker escalates a missed shipping deadline, schedules timeout release only for inspection", async () => {
   const { d, chain } = await funded();
   chain.record = { ...escrow(d, 1, 2), deadline: now() - 1 };

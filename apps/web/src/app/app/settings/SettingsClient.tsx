@@ -101,6 +101,13 @@ export function SettingsClient() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
+      {user.tradingRestricted && (
+        <Alert>
+          <AlertDescription>
+            Tài khoản đang bị hạn chế tạo, tham gia và ký quỹ giao dịch mới. Bạn vẫn có thể xử lý giao dịch đã ký quỹ và gửi yêu cầu hỗ trợ.
+          </AlertDescription>
+        </Alert>
+      )}
       {notice && (
         <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
           <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />

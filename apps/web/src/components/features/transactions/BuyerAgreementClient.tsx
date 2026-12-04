@@ -440,12 +440,15 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                     </div>
                   </div>
 
+                  {session.user?.tradingRestricted && (
+                    <Alert><AlertDescription>Tài khoản đang bị hạn chế tham gia giao dịch mới.</AlertDescription></Alert>
+                  )}
                   <Button
                     type="button"
                     variant="accent"
                     size="lg"
                     className="w-full"
-                    disabled={submitting || !agreeTerms || !agreeInspection}
+                    disabled={submitting || !agreeTerms || !agreeInspection || session.user?.tradingRestricted}
                     onClick={handleAcceptAndContinue}
                   >
                     {submitting ? (

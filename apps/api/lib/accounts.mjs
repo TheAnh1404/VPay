@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import {
   digest,
   insist,
+  integer,
   now,
   publicKey,
   secret,
@@ -34,6 +35,56 @@ export function walletScope(user, ...columns) {
     where: `(${columns.map((column) => `${column} ${wallet}`).join(" OR ")})`,
     args: columns.map(() => user.accountId ?? user.address ?? null),
   };
+}
+
+async function tradingRestriction(user) {
+  if (user.accountId)
+    return one("SELECT trading_restricted FROM accounts WHERE id=?", user.accountId);
+  return one(
+    `SELECT a.trading_restricted FROM account_wallets w
+     JOIN accounts a ON a.id=w.account_id WHERE w.address=?`,
+    user.address,
+  );
+}
+
+export async function ensureTradingAllowed(user) {
+  const row = await tradingRestriction(user);
+  insist(!row?.trading_restricted, 403, "Tài khoản đang bị hạn chế tạo, tham gia và ký quỹ giao dịch mới", "ACCOUNT_TRADING_RESTRICTED");
+}
+
+export async function accountTradingRestricted(user) {
+  return Boolean((await tradingRestriction(user))?.trading_restricted);
+}
+
+export async function operatorAccounts(query) {
+  const search = "%" + (query.get("q") ?? "").trim().toLowerCase().slice(0, 254) + "%";
+  const limit = integer(Number(query.get("limit") ?? 30), 1, 100);
+  const offset = integer(Number(query.get("offset") ?? 0), 0, Number.MAX_SAFE_INTEGER);
+  return all(
+    `SELECT a.id,a.name,a.email,a.email_verified_at,a.trading_restricted,
+       (SELECT count(*) FROM account_wallets w WHERE w.account_id=a.id) AS wallet_count
+     FROM accounts a WHERE lower(a.name) LIKE ? OR a.email LIKE ? ORDER BY a.email LIMIT ? OFFSET ?`,
+    search, search, limit, offset,
+  );
+}
+
+export async function setAccountTradingRestriction(operator, accountId, body) {
+  privileged(operator, true);
+  insist(typeof body.restricted === "boolean", 400, "Trạng thái hạn chế không hợp lệ");
+  const reason = string(body.reason, 1000);
+  return atomic(async () => {
+    const row = await one(
+      "SELECT trading_restricted FROM accounts WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
+      string(accountId, 64),
+    );
+    insist(row, 404, "Không tìm thấy tài khoản");
+    if (Boolean(row.trading_restricted) === body.restricted) return { ok: true };
+    await run("UPDATE accounts SET trading_restricted=? WHERE id=?", Number(body.restricted), accountId);
+    await log(null, operator.address, "AccountTradingRestrictionChanged", {
+      accountId, restricted: body.restricted, reason,
+    }, "staff");
+    return { ok: true };
+  });
 }
 
 const SESSION_AGE = 86400;

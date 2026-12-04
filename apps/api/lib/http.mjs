@@ -1,6 +1,9 @@
 import {
   challenge,
+  accountTradingRestricted,
   canAdmin,
+  operatorAccounts,
+  setAccountTradingRestriction,
   cookie,
   login,
   loginAccount,
@@ -224,6 +227,7 @@ export async function handle(req, rawPath = []) {
         } : {}),
         ...(user.wallets ? { wallets: user.wallets } : {}),
         disabled: user.disabled ?? 0,
+        tradingRestricted: await accountTradingRestricted(user),
         resolver: user.resolver ?? 0,
         admin: canAdmin(user),
         network: networkName(),
@@ -361,6 +365,9 @@ export async function handle(req, rawPath = []) {
       if (post && key === "admin/policy")
         return json(await atomic(() => policyUpdate(user, b)));
       if (!post && key === "admin/identity") return json(await adminIdentityChecks());
+      if (!post && key === "admin/accounts") return json(await operatorAccounts(url.searchParams));
+      if (post && path.length === 3 && path[1] === "accounts")
+        return json(await setAccountTradingRestriction(user, path[2], b));
       if (!post && key === "admin/users")
         return json(
           await all(
