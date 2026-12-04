@@ -77,12 +77,14 @@ export const VPAY_ROUTES = {
   APP_NOTIFICATIONS: "/app/notifications",
   APP_SETTINGS: "/app/settings",
   APP_SECURITY: "/app/security",
+  APP_SUPPORT: "/app/support",
 
   // Seller Views (/app/seller/*)
   APP_CREATE_ESCROW: "/app/seller/transactions/new",
   APP_SHARE_INVITE: (txId: string) =>
     `/app/seller/transactions/${encodeURIComponent(txId)}/invite`,
   APP_SELLER_ORDERS: "/app/seller/transactions",
+  APP_SELLER_REPORT: "/app/seller/report",
   APP_SELLER_SHIPMENT: (txId: string) =>
     `/app/seller/transactions/${encodeURIComponent(txId)}/shipment`,
 
@@ -109,6 +111,8 @@ export const VPAY_ROUTES = {
   ADMIN_ARBITRATION: "/admin/arbitration",
   ADMIN_STELLAR: "/admin/stellar",
   ADMIN_LOGS: "/admin/logs",
+  ADMIN_SUPPORT: "/admin/support",
+  ADMIN_REPORTS: "/admin/reports",
   ADMIN_POLICY: "/admin/policy",
 } as const;
 

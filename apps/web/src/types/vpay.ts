@@ -424,6 +424,7 @@ export interface AdminDashboardOverview {
   network: StellarNetwork;
   logistics: string;
   totals: Array<{ phase: string; n: number }>;
+  lockedTotals?: Array<{ asset: EscrowAsset; issuer: string | null; amountMinor: string }>;
   alerts: number;
   pilotFunnel?: {
     opened: number;

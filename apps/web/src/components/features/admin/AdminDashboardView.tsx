@@ -24,6 +24,7 @@ import {
 import { AdminOpsCharts } from "@/components/features/admin/AdminOpsCharts";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   getErrorMessage,
   isDisputePhase,
@@ -117,6 +118,20 @@ export function AdminDashboardView() {
           </Button>
         </div>
       </div>
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">Tài sản đang khóa trong ký quỹ</CardTitle></CardHeader>
+        <CardContent className="flex flex-wrap gap-5">
+          {overview.lockedTotals?.length
+            ? overview.lockedTotals.map((total) => (
+                <div key={`${total.asset}:${total.issuer ?? ""}`}>
+                  <EscrowAmount amount={total.amountMinor} asset={total.asset} />
+                  {total.issuer && <p className="text-xs text-vpay-muted">Issuer {truncateMiddle(total.issuer)}</p>}
+                </div>
+              ))
+            : <p className="text-sm text-vpay-muted">Chưa có tài sản đang khóa.</p>}
+        </CardContent>
+      </Card>
 
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

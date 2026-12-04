@@ -35,10 +35,13 @@ import {
 } from "./common.mjs";
 import { all, atomic, isPostgres, log, one, run } from "./db.mjs";
 import { adminIdentityChecks, identityStatus, refreshIdentityCheck, startIdentityCheck } from "./identity.mjs";
+import { createSupport, listSupport, updateSupport } from "./support.mjs";
 import {
   accept,
   setReturnDelivery,
   requestTermsChange,
+  lockedEscrowTotals,
+  transactionReport,
   readInviteProductFile,
   access,
   create,
@@ -214,6 +217,9 @@ export async function handle(req, rawPath = []) {
     if (post && key === "identity/start") return json(await startIdentityCheck(user));
     if (post && key === "identity/refresh") return json(await refreshIdentityCheck(user));
     if (key === "notification-preferences") return json(await noticePreferences(user, post ? b : undefined));
+    if (key === "support") return post
+      ? json(await createSupport(user, b), 201)
+      : json(await listSupport(user));
     if (key === "me") {
       let name = user.name;
       if (post) {
@@ -251,6 +257,7 @@ export async function handle(req, rawPath = []) {
     if (!post && path.length === 4 && path[0] === "invites" && path[2] === "products")
       return await readInviteProductFile(user, path[1], path[3]);
     if (!post && key === "dashboard") return json(await dashboard(user));
+    if (!post && key === "seller/report") return json(await transactionReport(user, url.searchParams));
     if (!post && (key === "notifications" || key === "wallet/history")) {
       const { where, args } = walletScope(user, "d.seller", "d.buyer");
       const recipient = walletScope(user, "e.actor");
@@ -377,9 +384,13 @@ export async function handle(req, rawPath = []) {
       if (post && key === "admin/policy")
         return json(await atomic(() => policyUpdate(user, b)));
       if (!post && key === "admin/identity") return json(await adminIdentityChecks());
+      if (!post && key === "admin/support") return json(await listSupport(user, true));
+      if (!post && key === "admin/report") return json(await transactionReport(null, url.searchParams));
       if (!post && key === "admin/accounts") return json(await operatorAccounts(url.searchParams));
       if (post && path.length === 3 && path[1] === "accounts")
         return json(await setAccountTradingRestriction(user, path[2], b));
+      if (post && path.length === 3 && path[1] === "support")
+        return json(await updateSupport(user, path[2], b));
       if (!post && key === "admin/users")
         return json(
           await all(
@@ -403,6 +414,7 @@ export async function handle(req, rawPath = []) {
           totals: await all(
             "SELECT phase,count(*) AS n FROM deals GROUP BY phase",
           ),
+          lockedTotals: await lockedEscrowTotals(),
           alerts: (await one("SELECT count(*) AS n FROM alerts WHERE state='Open'"))
             .n,
           pilotFunnel: await pilotFunnel(),

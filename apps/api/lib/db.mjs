@@ -97,6 +97,30 @@ const INVITE_VIEWS_SCHEMA = `
   );
 `;
 
+const SUPPORT_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS support_requests(
+    id TEXT PRIMARY KEY,
+    requester TEXT NOT NULL,
+    deal TEXT REFERENCES deals(id),
+    category TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    description TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    assigned TEXT REFERENCES users(address),
+    created BIGINT NOT NULL,
+    updated BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS support_by_requester ON support_requests(requester, updated);
+  CREATE TABLE IF NOT EXISTS support_updates(
+    id TEXT PRIMARY KEY,
+    request TEXT NOT NULL REFERENCES support_requests(id),
+    status TEXT NOT NULL,
+    message TEXT NOT NULL,
+    at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS support_updates_by_request ON support_updates(request, at);
+`;
+
 const SETTLEMENT_PROPOSAL_SCHEMA = `
   CREATE TABLE IF NOT EXISTS settlement_proposals(
     id TEXT PRIMARY KEY,
@@ -196,6 +220,7 @@ const PG_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${SUPPORT_SCHEMA}
   ${SETTLEMENT_PROPOSAL_SCHEMA}
   ${CARRIER_BOOKING_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(
@@ -339,6 +364,7 @@ const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${SUPPORT_SCHEMA}
   ${SETTLEMENT_PROPOSAL_SCHEMA}
   ${CARRIER_BOOKING_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(deal TEXT REFERENCES deals,version INTEGER,hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(deal,version));

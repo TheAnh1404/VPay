@@ -148,6 +148,9 @@ export function SettingsClient() {
           </CardContent>
         </Card>
       )}
+      <Button asChild variant="outline">
+        <Link href={VPAY_ROUTES.APP_SUPPORT}>Gửi và theo dõi yêu cầu hỗ trợ</Link>
+      </Button>
       {/* Wallet & Role Identity */}
       <Card>
         <CardHeader className="border-b border-border pb-3">

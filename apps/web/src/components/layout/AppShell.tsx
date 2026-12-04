@@ -90,9 +90,9 @@ const SIDEBAR_NAV_ITEMS = [
   },
   {
     label: "Trợ giúp",
-    href: VPAY_ROUTES.HELP,
+    href: VPAY_ROUTES.APP_SUPPORT,
     icon: HelpCircle,
-    matchPrefixes: ["/help"],
+    matchPrefixes: ["/app/support"],
   },
 ];
 

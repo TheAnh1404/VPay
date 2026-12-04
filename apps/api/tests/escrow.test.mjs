@@ -715,6 +715,32 @@ test("targeted invitations require the chosen account's verified email", async (
   assert.equal((await http(path + "/terms", seller)).status, 200);
   assert.equal((await deal(d.id)).invite_email_hash, undefined);
 });
+
+test("support reports are private and only staff can publish progress", async (t) => {
+  const previousAdmin = process.env.VPAY_ADMIN_ADDRESS;
+  process.env.VPAY_ADMIN_ADDRESS = administrator.address;
+  t.after(() => {
+    if (previousAdmin === undefined) delete process.env.VPAY_ADMIN_ADDRESS;
+    else process.env.VPAY_ADMIN_ADDRESS = previousAdmin;
+  });
+  const { d } = await setup();
+  const requestId = "a011fc42-8fbc-4cae-894a-45fdec4fe7b2";
+  const body = { requestId, deal: d.id, category: "RISK", subject: "Kiểm tra giao nhận", description: "Cần xác minh vận đơn." };
+  assert.equal((await http("support", other, body)).status, 403);
+  assert.equal((await http("support", buyer, body)).status, 201);
+  assert.equal((await http("support", buyer, body)).status, 201);
+  const endpoint = `admin/support/${requestId}`;
+  const update = { status: "RESOLVED", message: "Đã ghi nhận kết quả tra soát." };
+  assert.equal((await http(endpoint, buyer, update)).status, 403);
+  assert.equal((await http(endpoint, administrator, update)).status, 200);
+  assert.equal((await http(endpoint, administrator, update)).status, 409);
+  const requests = await (await http("support", buyer)).json();
+  const ticket = requests.find((row) => row.id === requestId);
+  assert.equal(ticket.status, "RESOLVED");
+  assert.equal(ticket.updates[0].message, update.message);
+  assert.equal((await (await http("support", seller)).json()).some((row) => row.id === requestId), false);
+  assert.equal((await deal(d.id)).phase, "Reserved");
+});
 test("ledger beyond reservation cutoff required before buyer can be replaced", async () => {
   const { d, t, p } = await setup(),
     chain = chainDouble();
@@ -1007,6 +1033,29 @@ test("transaction email respects verified opt-in, recipient scope and a stable r
   assert.equal(sent.filter((mail) => mail.to === sellerEmail).length, 1);
   assert.match(sent.at(-1).text, /xác nhận phân bổ/);
   assert.ok(sent.every((mail) => mail.text.includes(`/app/transactions/${id}`)));
+});
+
+test("seller report is wallet-scoped and counts only verified proceeds as received", async () => {
+  const wallet = await identity();
+  const outsider = await identity();
+  const { id, invitation } = await create(wallet, body());
+  await accept(buyer, invitation, await preview(invitation));
+  const order = await deal(id);
+  await run(
+    "UPDATE deals SET phase='Split',revision=3,buyer_share=?,seller_unclaimed_minor=?,buyer_unclaimed_minor=?,payout_checked_ledger=? WHERE id=?",
+    "300", "500", "0", 2322, id,
+  );
+  const start = now() - 300;
+  for (const [revision, phase, at] of [[1, "Funded", start], [2, "Disputed", start + 20], [3, "Split", start + 250]])
+    await run("INSERT INTO chain_receipts(deal,revision,phase,hash,ledger,at) VALUES(?,?,?,?,?,?)", id, revision, phase, secret(), 200 + revision, at);
+  const report = await (await http("seller/report", wallet)).json();
+  assert.equal(report.completed, 1);
+  assert.equal(report.disputed, 1);
+  assert.equal(report.averageSettlementSeconds, 250);
+  assert.equal(report.assets[0].receivedMinor, (BigInt(order.terms.amount) - 800n).toString());
+  assert.equal(report.assets[0].unclaimedMinor, "500");
+  assert.equal((await (await http("seller/report", outsider)).json()).total, 0);
+  assert.equal((await http("admin/report", outsider)).status, 403);
 });
 
 test("account restriction covers multiple wallets and preserves actions on existing escrow", async () => {

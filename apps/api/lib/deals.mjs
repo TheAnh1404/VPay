@@ -959,6 +959,82 @@ export async function dashboard(identity) {
   };
 }
 
+export async function lockedEscrowTotals() {
+  const rows = await all(
+    `SELECT d.escrow_asset AS asset,d.escrow_issuer AS issuer,
+       COALESCE(d.funded_amount_minor,d.amount_minor,${jsonText("t.body", "amount")}) AS minor
+       FROM deals d JOIN terms t ON t.deal=d.id AND t.version=d.version
+       WHERE d.revision>0 AND d.phase NOT IN ('Released','Refunded','Split','Cancelled')`,
+  );
+  const totals = new Map();
+  for (const { asset, issuer, minor } of rows) {
+    const key = JSON.stringify([asset, issuer]);
+    const current = totals.get(key) ?? { asset, issuer, amount: 0n };
+    current.amount += BigInt(minor ?? "0");
+    totals.set(key, current);
+  }
+  return [...totals.values()].map(({ asset, issuer, amount }) => ({ asset, issuer, amountMinor: amount.toString() }));
+}
+
+export async function transactionReport(user, query) {
+  const to = integer(Number(query.get("to") ?? now()), 0, Number.MAX_SAFE_INTEGER);
+  const from = integer(Number(query.get("from") ?? Math.max(0, to - 30 * 86400)), 0, to);
+  const scope = user ? walletScope(user, "d.seller") : { where: "1=1", args: [] };
+  const cases = ["Disputed", "ReturnDisputed", "ReturnRequired", "ReturnInspect"];
+  const rows = await all(
+    `SELECT d.phase,d.revision,d.buyer_share,d.escrow_asset,d.escrow_issuer,d.amount_minor,
+       d.funded_amount_minor,d.payout_checked_ledger,d.buyer_unclaimed_minor,d.seller_unclaimed_minor,t.body,
+       (SELECT min(r.at) FROM chain_receipts r WHERE r.deal=d.id AND r.phase='Funded') AS funded_at,
+       (SELECT min(r.at) FROM chain_receipts r WHERE r.deal=d.id AND r.phase IN ('Released','Refunded','Split')) AS settled_at,
+       CASE WHEN d.phase IN (?,?,?,?) OR EXISTS (
+         SELECT 1 FROM chain_receipts r WHERE r.deal=d.id AND r.phase IN (?,?,?,?)
+       ) OR EXISTS (
+         SELECT 1 FROM events e WHERE e.deal=d.id AND e.kind='EscrowConfirmed'
+         AND ${jsonText("e.body", "phase")} IN (?,?,?,?)
+       ) THEN 1 ELSE 0 END AS had_case
+     FROM deals d JOIN terms t ON t.deal=d.id AND t.version=d.version
+     WHERE ${scope.where} AND d.created BETWEEN ? AND ?`,
+    ...cases, ...cases, ...cases, ...scope.args, from, to,
+  );
+  let funded = 0;
+  let completed = 0;
+  let cancelled = 0;
+  let disputed = 0;
+  let unverifiedPayouts = 0;
+  let durationSamples = 0;
+  let durationSum = 0;
+  const assets = new Map();
+  for (const row of rows) {
+    if (row.phase === "Cancelled") cancelled++;
+    if (row.revision === 0) continue;
+    funded++;
+    disputed += Number(row.had_case);
+    const financials = financial({ ...row, terms: JSON.parse(row.body) });
+    const { asset, issuer } = financials;
+    const key = JSON.stringify([asset, issuer]);
+    const amounts = assets.get(key) ?? { asset, issuer, locked: 0n, received: 0n, unclaimed: 0n };
+    amounts.locked += BigInt(financials.lockedMinor);
+    amounts.received += BigInt(financials.paidSellerMinor);
+    amounts.unclaimed += BigInt(financials.sellerUnclaimedMinor ?? "0");
+    assets.set(key, amounts);
+    if (!final(row.phase)) continue;
+    completed++;
+    if (financials.payoutCheckedLedger == null) unverifiedPayouts++;
+    if (row.funded_at != null && row.settled_at != null && row.settled_at >= row.funded_at) {
+      durationSum += Number(row.settled_at) - Number(row.funded_at);
+      durationSamples++;
+    }
+  }
+  return {
+    from, to, total: rows.length, funded, completed, cancelled, disputed, unverifiedPayouts,
+    averageSettlementSeconds: durationSamples ? Math.round(durationSum / durationSamples) : null,
+    durationSamples,
+    assets: [...assets.values()].map(({ asset, issuer, locked, received, unclaimed }) => ({
+      asset, issuer, lockedMinor: String(locked), receivedMinor: String(received), unclaimedMinor: String(unclaimed),
+    })),
+  };
+}
+
 export async function details(user, id) {
   const d = await deal(id);
   access(user, d);

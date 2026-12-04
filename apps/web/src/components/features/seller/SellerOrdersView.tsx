@@ -270,6 +270,9 @@ export function SellerOrdersView() {
               Tạo đơn ký quỹ mới
             </Link>
           </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href={VPAY_ROUTES.APP_SELLER_REPORT}>Báo cáo bán hàng</Link>
+          </Button>
         </div>
       </div>
 

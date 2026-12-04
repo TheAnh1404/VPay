@@ -18,8 +18,10 @@ import {
   Menu,
   X,
   Activity,
+  ChartColumn,
   WalletCards,
   LogOut,
+  HelpCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -96,6 +98,18 @@ const ADMIN_SIDEBAR_ITEMS = [
     href: VPAY_ROUTES.ADMIN_LOGS,
     icon: ScrollText,
     basePath: "/admin/logs",
+  },
+  {
+    label: "Báo cáo",
+    href: VPAY_ROUTES.ADMIN_REPORTS,
+    icon: ChartColumn,
+    basePath: "/admin/reports",
+  },
+  {
+    label: "Hỗ trợ khách hàng",
+    href: VPAY_ROUTES.ADMIN_SUPPORT,
+    icon: HelpCircle,
+    basePath: "/admin/support",
   },
 ];
 
