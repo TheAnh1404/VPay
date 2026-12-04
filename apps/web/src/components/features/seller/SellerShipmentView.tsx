@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOptionalAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
+import { CarrierBookingCard } from "@/components/features/seller/CarrierBookingCard";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
@@ -201,6 +202,7 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
         </Button>
       </div>
 
+      {isSeller && <CarrierBookingCard deal={order.id} wallet={order.seller} allowNew={canDeclare} onBooked={loadDeal} />}
       {/* Deal Header */}
       <Card>
         <CardContent className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">

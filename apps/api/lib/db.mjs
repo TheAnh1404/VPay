@@ -97,6 +97,33 @@ const INVITE_VIEWS_SCHEMA = `
   );
 `;
 
+const CARRIER_BOOKING_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS carrier_booking_offers(
+    id TEXT PRIMARY KEY,
+    deal TEXT NOT NULL REFERENCES deals(id),
+    reference TEXT NOT NULL,
+    carrier TEXT NOT NULL,
+    service TEXT NOT NULL,
+    price_vnd TEXT NOT NULL,
+    expires BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS carrier_offer_expiry ON carrier_booking_offers(expires);
+  CREATE TABLE IF NOT EXISTS carrier_booking_requests(
+    id TEXT PRIMARY KEY,
+    deal TEXT NOT NULL REFERENCES deals(id),
+    offer TEXT NOT NULL UNIQUE REFERENCES carrier_booking_offers(id),
+    binding TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL,
+    tracking TEXT,
+    updated BIGINT NOT NULL,
+    next_attempt BIGINT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS carrier_booking_due ON carrier_booking_requests(state,next_attempt);
+  CREATE UNIQUE INDEX IF NOT EXISTS carrier_booking_active ON carrier_booking_requests(deal)
+    WHERE state IN ('PENDING','BOOKED','NEEDS_REVIEW');
+`;
+
 const PG_SCHEMA = `
   CREATE TABLE IF NOT EXISTS users(
     address TEXT PRIMARY KEY,
@@ -150,6 +177,7 @@ const PG_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${CARRIER_BOOKING_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(
     deal TEXT REFERENCES deals(id),
     version INTEGER,
@@ -291,6 +319,7 @@ const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${CARRIER_BOOKING_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(deal TEXT REFERENCES deals,version INTEGER,hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(deal,version));
   CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY,deal TEXT NOT NULL REFERENCES deals(id),
     terms_version INTEGER NOT NULL,terms_hash TEXT NOT NULL,binding_hash TEXT NOT NULL,

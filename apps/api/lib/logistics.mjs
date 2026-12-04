@@ -50,6 +50,10 @@ export async function label(user, id, b) {
       409,
       "Mã vận đơn đã liên kết",
     );
+    if (forward)
+      insist(!(await one(
+        "SELECT 1 FROM carrier_booking_requests WHERE deal=? AND state IN ('PENDING','BOOKED','NEEDS_REVIEW')", id,
+      )), 409, "Đang chờ kết quả tạo vận đơn từ đối tác");
     const provider = logisticsMode();
     insist(provider !== "relay" || carrierRelay(), 503, "Kết nối hãng vận chuyển chưa được cấu hình đủ");
     const binding = secret();

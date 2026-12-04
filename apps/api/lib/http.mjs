@@ -63,6 +63,7 @@ import {
 import { fxConfig } from "./fx.mjs";
 import { carrier, label, logisticsMode } from "./logistics.mjs";
 import { accountMailEnabled, noticePreferences } from "./mail.mjs";
+import { bookCarrier, carrierBookingStatus, quoteCarrier } from "./carrier-booking.mjs";
 import {
   preflightDeal,
   prepare,
@@ -457,6 +458,7 @@ export async function handle(req, rawPath = []) {
       if (!post && op === "preflight" && !eid)
         return json(await preflightDeal(participant, id));
       if (!post && op === "evidence" && eid) return await readFile(participant, id, eid);
+      if (!post && op === "carrier-booking" && !eid) return json(await carrierBookingStatus(participant, id));
       insist(post && !eid, 404, "Không tìm thấy chức năng");
       if (op === "quotes") return json(await createQuote(participant, id), 201);
       if (["terms", "leave", "cancel", "invite"].includes(op))
@@ -470,6 +472,8 @@ export async function handle(req, rawPath = []) {
         return json(await details(participant, id));
       }
       if (op === "shipment") return json(await label(participant, id, b), 201);
+      if (op === "carrier-quote") return json(await quoteCarrier(participant, id, b));
+      if (op === "carrier-booking") return json(await bookCarrier(participant, id, b), 202);
       if (op === "return-delivery") return json(await setReturnDelivery(participant, id, b));
       if (op === "evidence") return json(await file(participant, id, b), 201);
       if (op === "notes") return json(await note(participant, id, b), 201);

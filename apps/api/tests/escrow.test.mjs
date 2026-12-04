@@ -28,6 +28,7 @@ import {
 } from "../lib/deals.mjs";
 import { applyState, prepare, reconcile, submit } from "../lib/payments.mjs";
 import { label, carrier, nextCarrier, registerCarrierShipments } from "../lib/logistics.mjs";
+import { processCarrierBookings } from "../lib/carrier-booking.mjs";
 import { deliverAccountMail, deliverTransactionMail } from "../lib/mail.mjs";
 import { handle } from "../lib/http.mjs";
 import { tick } from "../lib/worker.mjs";
@@ -830,6 +831,66 @@ test("carrier relay registers once and only its signed events can update the shi
   const accepted = await http("logistics/carrier", null, event, headers(process.env.VPAY_CARRIER_WEBHOOK_SECRET));
   assert.equal(accepted.status, 202);
   assert.equal((await nextCarrier(d)).action, "shipped");
+});
+
+test("carrier booking binds the selected quote and recovers an uncertain booking without duplicate charges", async (t) => {
+  const relay = "https://carrier-booking.example.test/outbound";
+  testEnv(t, {
+    VPAY_CARRIER_BOOKING_URL: relay,
+    VPAY_CARRIER_RELAY_TOKEN: secret(),
+    VPAY_CARRIER_WEBHOOK_SECRET: secret(),
+  });
+  const { d, chain } = await funded();
+  const path = `transactions/${d.id}`;
+  const delivery = {
+    sender: { name: "Sender", address: "Origin Address", phone: "0900000000" },
+    recipient: { name: "Recipient", address: "Destination Address", phone: "0988000000" },
+    weightGrams: 500,
+    shareContact: true,
+  };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(String(url), relay);
+    const input = JSON.parse(options.body);
+    calls.push({ ...input, key: options.headers["Idempotency-Key"] });
+    if (input.action === "quote") {
+      assert.deepEqual(input.recipient, delivery.recipient);
+      return Response.json({ offers: [
+        { reference: "carrier-locked-quote", carrier: "Carrier", service: "Standard", priceVnd: "26000", expires: now() + 600 },
+        { reference: "carrier-other-quote", carrier: "Carrier", service: "Express", priceVnd: "52000", expires: now() + 600 },
+      ] });
+    }
+    assert.equal(input.priceVnd, "26000");
+    assert.equal(input.quote, "carrier-locked-quote");
+    assert.equal(input.sender, seller.address);
+    assert.equal(input.recipient, buyer.address);
+    if (input.action === "book") throw Error("carrier timed out after accepting the request");
+    assert.equal(input.action, "lookup");
+    return Response.json({ quote: input.quote, state: "BOOKED", tracking: "BOOKED-LABEL-0001", priceVnd: "26000" });
+  });
+  assert.equal((await http(path + "/carrier-quote", buyer, delivery)).status, 403);
+  assert.equal((await http(path + "/carrier-quote", seller, { ...delivery, shareContact: false })).status, 400);
+  const { offers } = await (await http(path + "/carrier-quote", seller, delivery)).json();
+  assert.equal(offers[0].reference, undefined);
+  const input = { offerId: offers[0].id, confirm: true };
+  const first = await (await http(path + "/carrier-booking", seller, input)).json();
+  assert.equal(first.state, "PENDING");
+  assert.equal((await (await http(path + "/carrier-booking", seller, input)).json()).id, first.id);
+  assert.equal((await http(path + "/carrier-booking", seller, { ...input, offerId: offers[1].id })).status, 409);
+  assert.equal((await http(path + "/shipment", seller, { leg: "outbound", tracking: "CANNOT-SUPERSEDE" })).status, 409);
+  await processCarrierBookings();
+  assert.equal(calls.at(-1).action, "book");
+  const bookingKey = calls.at(-1).key;
+  chain.record = { ...chain.record, phase: 11, revision: 2 };
+  await reconcile(d.id, chain);
+  await run("UPDATE carrier_booking_requests SET next_attempt=? WHERE id=?", now(), first.id);
+  await processCarrierBookings();
+  assert.equal(calls.at(-1).key, bookingKey);
+  const shipment = (await details(seller, d.id)).shipments[0];
+  assert.equal(shipment.status, "Declared");
+  assert.equal(shipment.tracking, "BOOKED-LABEL-0001");
+  assert.equal((await deal(d.id)).phase, "CancelPending");
+  assert.ok(await one("SELECT 1 FROM alerts WHERE deal=? AND kind='CarrierBookingStateChanged'", d.id));
 });
 
 test("evidence is private, hashed and append-only; admin cannot approve a verdict", async () => {

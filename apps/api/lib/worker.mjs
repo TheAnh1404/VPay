@@ -6,6 +6,7 @@ import { automatic, reconcile } from "./payments.mjs";
 import { coordinatorXlmStatus, stellar } from "./stellar.mjs";
 import { origin } from "./accounts.mjs";
 import { deliverAccountMail, deliverTransactionMail } from "./mail.mjs";
+import { processCarrierBookings } from "./carrier-booking.mjs";
 
 async function remindDeadlines() {
   const time = now();
@@ -205,8 +206,9 @@ export async function tick(provider = stellar) {
     deliverAccountMail(origin()),
     registerCarrierShipments(),
     deliverTransactionMail(origin()),
+    processCarrierBookings(),
   ]);
-  const kinds = ["DeadlineReminderRetry", "AccountMailRetry", "CarrierRegistrationRetry", "TransactionMailRetry"];
+  const kinds = ["DeadlineReminderRetry", "AccountMailRetry", "CarrierRegistrationRetry", "TransactionMailRetry", "CarrierBookingRetry"];
   for (const [index, outcome] of auxiliary.entries())
     if (outcome.status === "rejected")
       await log(null, "system", kinds[index], {}, "staff").catch(() => {});
