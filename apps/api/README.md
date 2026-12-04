@@ -21,7 +21,36 @@ Các POST nghiệp vụ nhận JSON. Lỗi trả `{ "error": "…" }`; 401 yêu 
 
 Worker gửi thư xác minh sau đăng ký và thử gửi lại nếu relay lỗi. Người dùng có thể yêu cầu gửi lại qua `POST /auth/email/request`. `POST /auth/password/request` nhận email và phản hồi chung dù có tài khoản tương ứng hay không. Link chứa mã dùng một lần trong fragment của URL. Link xác minh có hạn 24 giờ và link đặt lại mật khẩu có hạn 30 phút. Đặt mật khẩu mới đóng các phiên email cũ của tài khoản. Xác minh email được ghi nhận trong hồ sơ và hoạt động độc lập với bước xác minh quyền sở hữu ví.
 
+`GET/POST /notification-preferences` đọc hoặc lưu hai tùy chọn `updates` và `deadlines`. Email nghiệp vụ cần địa chỉ đã xác minh và người dùng chủ động bật. Worker gửi qua cùng relay, dùng mã gửi cố định khi thử lại, bỏ các nhắc hạn đã lỗi thời và giữ thông báo trong ứng dụng cho cả người tắt email.
+
 ## Giao dịch
+
+Tài khoản email mới gửi thêm `acceptPolicy: true` trong yêu cầu đăng ký. API lưu phiên bản chính sách và thời điểm chấp nhận. `POST /auth/password/change` nhận `currentPassword` và `password`, cấp phiên mới và thu hồi các phiên email cũ. `POST /auth/email/change` gửi liên kết dùng một lần đến email mới. Sau khi xác nhận, hệ thống chuyển địa chỉ đăng nhập và thu hồi các phiên cũ.
+
+### Xác minh danh tính qua đối tác
+
+Đặt `VPAY_IDENTITY_RELAY_URL` thành endpoint HTTPS phía máy chủ, `VPAY_IDENTITY_RELAY_TOKEN` thành bí mật từ 32 ký tự và `VPAY_IDENTITY_HOSTED_ORIGIN` thành origin HTTPS của trang người dùng nộp giấy tờ. Đối tác nhận POST JSON với Bearer token và các trường `action`, `reference` và `subject`. Yêu cầu `start` có thêm `returnUrl`. Đối tác mở lại cùng hồ sơ khi nhận cùng `reference` và trả `{reference,url}`. Yêu cầu `status` trả `{reference,status}` với một trong các giá trị `PENDING`, `VERIFIED`, `REJECTED`. VPay lưu tham chiếu và kết quả, còn đối tác tiếp nhận giấy tờ trên trang của họ.
+
+Người dùng bắt đầu hoặc xem kết quả tại Cài đặt. Admin theo dõi kết quả tại Quản lý tài khoản. Tính năng cần đối tác thực tế để xác nhận danh tính.
+
+### Các thao tác bổ sung
+
+- `POST /transactions/{id}/return-delivery` nhận tên, địa chỉ và số điện thoại nhận hàng hoàn từ Seller. Order chỉ trả thông tin này cho các bên giao dịch. Seller sửa được đến khi Buyer khai báo vận đơn hoàn hoặc hết hạn trả hàng.
+- `POST /transactions/{id}/notes` với `kind: "CancelResponse"`, `content` và `handover` ghi phản hồi của Seller trong `CancelPending`. Việc xác minh bàn giao vẫn dựa trên dữ liệu hãng vận chuyển.
+- `POST /invites/{token}/terms-request` nhận `content` và `version`, thông báo Seller và giữ nguyên quyền tham gia.
+- Khi đổi link qua `POST /transactions/{id}/invite`, Seller có thể gửi thêm `targetEmail`. Lời mời giới hạn yêu cầu người mua đăng nhập bằng tài khoản đã xác minh email đó. Seller tự chia sẻ link.
+- Khi Seller tải tệp với `purpose: "product"` trước ký quỹ, chỉ người đã đăng nhập và có lời mời hợp lệ được tải qua `/invites/{token}/products/{fileId}`.
+- `GET/POST /support` cho phép gửi và xem yêu cầu hỗ trợ của tài khoản. Admin xem tại `GET /admin/support` và cập nhật tiến độ qua `POST /admin/support/{id}`.
+- `POST /admin/alerts` với `action: "close"` ghi kết quả xử lý sau khi Admin đã tiếp nhận một ngoại lệ vận chuyển hoặc quá hạn bổ sung chứng cứ. Cảnh báo tài chính tiếp tục đóng theo kết quả đối soát.
+- Lệnh ví `claim` dành cho bên nhận khoản chờ từ Soroban. Backend đối soát `unclaimed` theo ledger sau quyết toán và chỉ tính vào số đã trả khi tiền được xác nhận đã vào ví.
+- `GET /seller/report` và `GET /admin/report` nhận khoảng `from`, `to` theo ngày tạo đơn tính bằng giây Unix. Báo cáo Seller gộp các ví thuộc tài khoản. Hai báo cáo tách tài sản theo đơn vị và issuer, tính thời gian đến quyết toán trên những đơn có đủ mốc ledger, và phân biệt khoản đã vào ví với khoản chờ nhận hoặc chờ đối soát.
+- `GET /admin/accounts` liệt kê tài khoản email. `POST /admin/accounts/{id}` nhận `restricted` và `reason` để hạn chế tạo đơn, giữ chỗ và chuẩn bị lệnh ký quỹ mới. Hạn chế áp dụng cả khi đăng nhập trực tiếp bằng ví đã liên kết. Các thao tác tranh chấp, hậu kiểm và nhận tiền trên giao dịch hiện có vẫn theo quyền của các bên.
+
+### Thỏa thuận trong hồ sơ tranh chấp
+
+Bật `VPAY_MUTUAL_SETTLEMENT=1` sau khi thống nhất chính sách vận hành. `POST /transactions/{id}/settlement-proposals` tạo phương án với `revision`, `buyerShare`, `needsReturn`, `rationale` và tùy chọn `returnFeePayer` bằng `buyer` hoặc `seller`. Hai bên có thể xem lịch sử. Bên còn lại dùng `POST /transactions/{id}/settlement-proposals/{proposalId}` với `action: "accept"` hoặc `"decline"`. Bên đề xuất có thể gửi `"withdraw"` khi còn chờ phản hồi.
+
+Resolver được phân công có thể đưa `proposalId` vào lệnh `decide`. API kiểm tra phương án đã được chấp nhận trên đúng phiên bản hồ sơ, số tiền, điều kiện trả hàng và bên chịu phí. Trường `returnFeePayer` được ràng buộc vào mã băm kết luận khi có chỉ định. Phí gửi hàng hoàn do hai bên thực hiện theo kết luận ngoài khoản ký quỹ.
 
 | Endpoint | Dữ liệu / kết quả |
 | --- | --- |
@@ -80,6 +109,18 @@ Bảng quản trị đếm số đơn trong 30 ngày từ lúc mở lời mời,
 Đặt `VPAY_CARRIER_RELAY_URL` và `VPAY_CARRIER_RELAY_TOKEN` cho cầu nối HTTPS của hãng đã chọn. Worker đăng ký vận đơn bằng POST JSON `{deal,leg,tracking,binding,sender,recipient}`, dùng Bearer token và `Idempotency-Key`. Cầu nối cần loại trùng theo khóa này và xác thực sự kiện gốc của hãng trước khi gửi về VPay. Đặt `VPAY_CARRIER_WEBHOOK_SECRET` riêng, dài tối thiểu 32 ký tự, và cấu hình callback tới `POST /api/v1/logistics/carrier`.
 
 Callback gửi các trường `eventId,deal,leg,tracking,binding,sender,recipient,kind,at` cùng header `x-vpay-time` là Unix giây và `x-vpay-signature` là HMAC-SHA256 dạng hex của chuỗi `timestamp + "." + JSON.stringify(values)`. `values` là mảng giá trị theo đúng thứ tự trường trên. Ánh xạ trạng thái gốc sang `Accepted`, `InTransit`, `Delivered`, `Failed`, `Lost`, `NoHandover` hoặc `Conflict`. VPay đối chiếu mã kiện, chiều vận chuyển và các bên trước khi worker cập nhật hợp đồng. Đơn đã khai vận đơn mô phỏng tiếp tục nhận callback từ adapter mô phỏng.
+
+### Báo giá và tạo vận đơn giao đi
+
+Đặt `VPAY_CARRIER_BOOKING_URL` thành endpoint HTTPS của cầu nối, cùng `VPAY_CARRIER_RELAY_TOKEN` và `VPAY_CARRIER_WEBHOOK_SECRET`. Người bán dùng màn hình khai vận chuyển để gửi thông tin đã được phép chia sẻ. VPay gửi thông tin giao nhận để lấy báo giá và lưu mã báo giá, dịch vụ, giá VND và hạn dùng. Địa chỉ và số điện thoại được giữ phía đối tác theo tham chiếu báo giá.
+
+| Tác vụ relay | Đầu vào và kết quả |
+| --- | --- |
+| `quote` | Nhận `deal,sender,recipient,weightGrams`. Hai đối tượng liên hệ có `name,phone,address`. Trả `offers` gồm `reference,carrier,service,priceVnd,expires`. Relay chỉ báo giá ở bước này. |
+| `book` | Nhận `deal,leg,quote,priceVnd,binding,sender,recipient`. Hai trường bên giao dịch là địa chỉ ví để đối chiếu callback. Trả `{quote,state:"BOOKED",tracking,priceVnd}` hoặc `{quote,state:"REJECTED"}` khi chắc chắn yêu cầu kết thúc mà chưa cấp vận đơn. |
+| `lookup` | Dùng cùng `Idempotency-Key` của lần tạo để tra cứu sau khi giao dịch đổi pha hoặc báo giá hết hạn. Chỉ trả kết quả hiện có. Khi chưa có kết quả chắc chắn, trả lỗi tạm thời để worker tiếp tục đối soát. |
+
+Relay phải loại trùng thao tác tạo vận đơn và phí phát sinh bằng `Idempotency-Key`. VPay chỉ lưu vận đơn ở trạng thái `Declared`. Việc xác nhận đã bàn giao vẫn cần callback hãng có chữ ký. Phí vận chuyển do đối tác xử lý riêng.
 
 ## Demo một giao dịch
 
