@@ -402,9 +402,10 @@ export interface LivePolicy {
 export type LiveOpsDeal = Pick<
   LiveDealSummary,
   "id" | "phase" | "revision" | "deadline" | "assigned" | "checked"
->;
+> & { reviewDue?: number | null };
 
 export interface LiveAlert {
+  canClose?: boolean;
   deal: string;
   revision: number;
   kind: string;

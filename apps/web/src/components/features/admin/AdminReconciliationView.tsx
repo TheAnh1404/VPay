@@ -62,6 +62,7 @@ export function AdminReconciliationView() {
 
   // Escalate modal
   const [activeAlert, setActiveAlert] = useState<LiveAlert | null>(null);
+  const [alertAction, setAlertAction] = useState<"escalate" | "close">("escalate");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -94,8 +95,9 @@ export function AdminReconciliationView() {
     });
   }, [alerts, filterState]);
 
-  const handleOpenEscalate = (item: LiveAlert) => {
+  const openAlertAction = (item: LiveAlert, action: "escalate" | "close") => {
     setActiveAlert(item);
+    setAlertAction(action);
     setReason("");
     setSubmitError(null);
     setSubmitOk(false);
@@ -106,7 +108,7 @@ export function AdminReconciliationView() {
     e.preventDefault();
     if (!activeAlert) return;
     if (!reason.trim()) {
-      setSubmitError("Vui lòng nhập lý do tiếp nhận xử lý.");
+      setSubmitError(alertAction === "close" ? "Vui lòng nhập kết quả và căn cứ xử lý." : "Vui lòng nhập lý do tiếp nhận.");
       return;
     }
 
@@ -120,6 +122,7 @@ export function AdminReconciliationView() {
         revision: activeAlert.revision,
         kind: activeAlert.kind,
         reason: reason.trim(),
+        action: alertAction,
       });
       setSubmitOk(true);
       await loadAlerts();
@@ -252,9 +255,14 @@ export function AdminReconciliationView() {
                               type="button"
                               variant="accent"
                               size="sm"
-                              onClick={() => handleOpenEscalate(a)}
+                              onClick={() => openAlertAction(a, "escalate")}
                             >
                               Nhận xử lý
+                            </Button>
+                          )}
+                          {a.canClose && a.owner === session.user.address && (
+                            <Button type="button" size="sm" variant="outline" onClick={() => openAlertAction(a, "close")}>
+                              Ghi kết quả và đóng
                             </Button>
                           )}
                           <Button variant="outline" size="sm" asChild>
@@ -280,7 +288,7 @@ export function AdminReconciliationView() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Tiếp nhận xử lý ngoại lệ (Escalated)</DialogTitle>
+            <DialogTitle>{alertAction === "close" ? "Ghi kết quả xử lý ngoại lệ" : "Tiếp nhận xử lý ngoại lệ"}</DialogTitle>
             <DialogDescription>
               {activeAlert ? `${phaseLabel(activeAlert.kind)} • Deal ${activeAlert.deal} • Rev #${activeAlert.revision}` : ""}
             </DialogDescription>
@@ -288,7 +296,7 @@ export function AdminReconciliationView() {
 
           <form onSubmit={handleEscalate} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="escalate-reason">Lý do / Phương án tiếp nhận</Label>
+              <Label htmlFor="escalate-reason">{alertAction === "close" ? "Kết quả đối chiếu và căn cứ xử lý" : "Lý do / Phương án tiếp nhận"}</Label>
               <Textarea
                 id="escalate-reason"
                 rows={3}
@@ -302,7 +310,7 @@ export function AdminReconciliationView() {
             {submitError && (
               <Alert variant="destructive">
                 <AlertTriangle className="h-4 w-4" />
-                <AlertTitle>Không thể nhận xử lý</AlertTitle>
+                <AlertTitle>Chưa cập nhật được ngoại lệ</AlertTitle>
                 <AlertDescription className="space-y-2">
                   <p>{submitError}</p>
                   {needsReauth && (
@@ -325,7 +333,7 @@ export function AdminReconciliationView() {
             {submitOk && (
               <Alert variant="emerald">
                 <CheckCircle2 className="h-4 w-4" />
-                <AlertTitle>Đã chuyển trạng thái Escalated</AlertTitle>
+                <AlertTitle>{alertAction === "close" ? "Đã đóng ngoại lệ" : "Đã tiếp nhận ngoại lệ"}</AlertTitle>
               </Alert>
             )}
 
@@ -338,7 +346,7 @@ export function AdminReconciliationView() {
                 Đóng
               </Button>
               <Button type="submit" variant="accent" disabled={busy}>
-                {busy ? "Đang lưu..." : "Xác nhận tiếp nhận"}
+                {busy ? "Đang lưu…" : alertAction === "close" ? "Xác nhận đóng" : "Xác nhận tiếp nhận"}
               </Button>
             </DialogFooter>
           </form>

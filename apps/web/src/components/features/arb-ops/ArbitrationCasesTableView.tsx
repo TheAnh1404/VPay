@@ -178,7 +178,7 @@ export function ArbitrationCasesTableView() {
                         {item.order ? `${item.order.evidence.length} tệp` : "—"}
                       </TableCell>
                       <TableCell className="font-mono-tabular text-xs text-vpay-muted">
-                        {formatUnixTimestampVi(item.summary.deadline)}
+                        {formatUnixTimestampVi(item.summary.reviewDue ?? item.summary.deadline)}
                       </TableCell>
                       <TableCell className="text-right">
                         <Button variant="outline" size="sm" asChild>

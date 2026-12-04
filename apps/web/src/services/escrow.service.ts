@@ -532,6 +532,7 @@ export const escrowService = {
       revision: number;
       kind: string;
       reason: string;
+      action?: "escalate" | "close";
     }) => api<{ ok: boolean }>("admin/alerts", body),
     getAuditLog: () => api<LiveActivity[]>("admin/audit"),
   },

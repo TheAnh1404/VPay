@@ -35,6 +35,26 @@ const casePhases = [
   "ReturnDisputed",
 ];
 
+export function resolverReviewDue(phase, changedAt, reviewSeconds) {
+  return phase === "Disputed" || phase === "ReturnDisputed"
+    ? Number(changedAt) + reviewSeconds
+    : null;
+}
+
+export async function operationalDeals(address = null) {
+  const rows = await all(
+    `SELECT d.id,d.phase,d.deadline,d.revision,d.assigned,d.checked,d.created,t.body,
+      (SELECT max(e.at) FROM events e WHERE e.deal=d.id AND e.kind='EscrowConfirmed') AS changed
+     FROM deals d JOIN terms t ON t.deal=d.id AND t.version=d.version
+     ${address ? "WHERE d.assigned=?" : ""} ORDER BY d.created DESC`,
+    ...(address ? [address] : []),
+  );
+  return rows.map(({ body, changed, created, ...row }) => ({
+    ...row,
+    reviewDue: resolverReviewDue(row.phase, changed ?? created, JSON.parse(body).review),
+  }));
+}
+
 function formatQuoteRow(q) {
   if (!q) return null;
   const expired = q.status === "Active" && Number(q.expires_at) <= now();

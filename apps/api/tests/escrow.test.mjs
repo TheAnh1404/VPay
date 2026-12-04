@@ -741,6 +741,7 @@ test("support reports are private and only staff can publish progress", async (t
   assert.equal((await (await http("support", seller)).json()).some((row) => row.id === requestId), false);
   assert.equal((await deal(d.id)).phase, "Reserved");
 });
+
 test("ledger beyond reservation cutoff required before buyer can be replaced", async () => {
   const { d, t, p } = await setup(),
     chain = chainDouble();
@@ -1459,6 +1460,25 @@ test("POST /admin/alerts validates integer revision and returns 400 on invalid i
     (await one("SELECT state FROM alerts WHERE deal=? AND revision=1 AND kind='ReconciliationRequired'", d.id)).state,
     "Escalated",
   );
+});
+
+test("staff can close reviewed operational alerts while payout alerts require reconciliation", async (t) => {
+  const previous = process.env.VPAY_ADMIN_ADDRESS;
+  process.env.VPAY_ADMIN_ADDRESS = administrator.address;
+  t.after(() => {
+    if (previous === undefined) delete process.env.VPAY_ADMIN_ADDRESS;
+    else process.env.VPAY_ADMIN_ADDRESS = previous;
+  });
+  const { d } = await setup();
+  for (const kind of ["CarrierFailed", "PayoutReconciliationRequired"])
+    await run("INSERT INTO alerts(deal,revision,kind,owner,due) VALUES(?,?,?,?,?)", d.id, 0, kind, "admin", now());
+  const alert = { deal: d.id, revision: 0, kind: "CarrierFailed", reason: "Confirmed the delivery exception with the carrier" };
+  assert.equal((await http("admin/alerts", administrator, { ...alert, action: "close" })).status, 409);
+  assert.equal((await http("admin/alerts", administrator, alert)).status, 200);
+  assert.equal((await http("admin/alerts", administrator, { ...alert, action: "close" })).status, 200);
+  assert.equal((await http("admin/alerts", administrator, { ...alert, kind: "PayoutReconciliationRequired", action: "close" })).status, 409);
+  assert.equal((await deal(d.id)).phase, "Reserved");
+  assert.equal((await one("SELECT state FROM alerts WHERE deal=? AND kind='CarrierFailed'", d.id)).state, "Closed");
 });
 
 test("worker tick survives per-deal errors even when deal lookup fails and still runs subsequent tasks", async () => {

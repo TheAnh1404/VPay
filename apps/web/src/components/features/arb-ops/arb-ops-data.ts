@@ -126,7 +126,7 @@ export function useArbitrationCases(resolverAddress: string, pollMs = 15000) {
           summary,
           order,
           stage: classifyArbStage(summary, order, resolverAddress),
-          urgencySeconds: Math.max(0, summary.deadline - nowSec),
+          urgencySeconds: Math.max(0, (summary.reviewDue ?? summary.deadline) - nowSec),
         };
       });
       setRows(combined);

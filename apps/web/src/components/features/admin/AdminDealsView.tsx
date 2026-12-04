@@ -316,7 +316,7 @@ export function AdminDealsView({ mode }: AdminDealsViewProps) {
                         {d.assigned ? truncateMiddle(d.assigned, 6, 4) : "—"}
                       </TableCell>
                       <TableCell className="font-mono-tabular text-xs text-vpay-muted">
-                        {formatUnixTimestampVi(d.deadline)}
+                        {formatUnixTimestampVi(d.reviewDue ?? d.deadline)}
                       </TableCell>
                       <TableCell className="font-mono-tabular text-xs text-vpay-muted">
                         {formatUnixTimestampVi(d.checked)}

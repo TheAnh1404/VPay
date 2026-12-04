@@ -63,7 +63,7 @@ export function ArbitrationQueueView() {
           (r.order?.terms.title ?? "").toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => a.summary.deadline - b.summary.deadline);
+      .sort((a, b) => (a.summary.reviewDue ?? a.summary.deadline) - (b.summary.reviewDue ?? b.summary.deadline));
   }, [rows, search, phaseFilter]);
 
   if (loading) return <StateDisplay variant="loading" />;
@@ -143,7 +143,8 @@ export function ArbitrationQueueView() {
             <div className="space-y-3">
               {filtered.map((item) => {
                 const stageMeta = getArbStageMeta(item.stage);
-                const countdown = getUnixCountdownParts(item.summary.deadline);
+                const due = item.summary.reviewDue ?? item.summary.deadline;
+                const countdown = getUnixCountdownParts(due);
                 const canDecide = ["Disputed", "ReturnDisputed"].includes(
                   item.summary.phase
                 );
@@ -172,7 +173,7 @@ export function ArbitrationQueueView() {
                           {countdown.expired
                             ? "Quá hạn"
                             : `Còn ${countdown.label}`}{" "}
-                          • {formatUnixTimestampVi(item.summary.deadline)}
+                          • {formatUnixTimestampVi(due)}
                         </span>
                         {item.order && (
                           <span>

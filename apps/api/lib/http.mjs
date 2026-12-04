@@ -36,8 +36,12 @@ import {
 import { all, atomic, isPostgres, log, one, run } from "./db.mjs";
 import { adminIdentityChecks, identityStatus, refreshIdentityCheck, startIdentityCheck } from "./identity.mjs";
 import { createSupport, listSupport, updateSupport } from "./support.mjs";
+import { noticePreferences } from "./mail.mjs";
+import { proposeSettlement, respondToProposal, settlementProposals } from "./agreements.mjs";
+import { bookCarrier, carrierBookingStatus, quoteCarrier } from "./carrier-booking.mjs";
 import {
   accept,
+  operationalDeals,
   setReturnDelivery,
   requestTermsChange,
   lockedEscrowTotals,
@@ -65,9 +69,7 @@ import {
 } from "./deals.mjs";
 import { fxConfig } from "./fx.mjs";
 import { carrier, label, logisticsMode } from "./logistics.mjs";
-import { accountMailEnabled, noticePreferences } from "./mail.mjs";
-import { proposeSettlement, respondToProposal, settlementProposals } from "./agreements.mjs";
-import { bookCarrier, carrierBookingStatus, quoteCarrier } from "./carrier-booking.mjs";
+import { accountMailEnabled } from "./mail.mjs";
 import {
   preflightDeal,
   prepare,
@@ -90,6 +92,15 @@ const json = (obj, status = 200, headers = {}) =>
     status,
     headers: { "Cache-Control": "private, no-store", ...headers },
   });
+
+const operationalAlertKinds = new Set([
+  "CarrierFailed",
+  "CarrierConflict",
+  "CarrierTimestampConflict",
+  "CarrierRegistrationRequired",
+  "ConflictingHandover",
+  "EvidenceResponseOverdue",
+]);
 
 export async function handle(req, rawPath = []) {
   const path = (
@@ -370,12 +381,7 @@ export async function handle(req, rawPath = []) {
         403,
         "Cần người phân xử",
       );
-      return json(
-        await all(
-          "SELECT id,phase,deadline,revision FROM deals WHERE assigned=? ORDER BY created DESC",
-          actor,
-        ),
-      );
+      return json(await operationalDeals(actor));
     }
     if (path[0] === "admin") {
       insist(canAdmin(user) && !user.disabled, 403, "Cần quản trị viên");
@@ -397,14 +403,14 @@ export async function handle(req, rawPath = []) {
             "SELECT address,name,resolver,disabled FROM users ORDER BY joined DESC",
           ),
         );
-      if (!post && key === "admin/transactions")
-        return json(
-          await all(
-            "SELECT id,phase,revision,assigned,deadline,checked FROM deals ORDER BY created DESC",
-          ),
-        );
-      if (!post && key === "admin/alerts")
-        return json(await all("SELECT * FROM alerts ORDER BY due"));
+      if (!post && key === "admin/transactions") return json(await operationalDeals());
+      if (!post && key === "admin/alerts") {
+        const alerts = await all("SELECT * FROM alerts ORDER BY due");
+        return json(alerts.map((item) => ({
+          ...item,
+          canClose: item.state === "Escalated" && operationalAlertKinds.has(item.kind),
+        })));
+      }
       if (!post && key === "admin/audit")
         return json(await all("SELECT * FROM events ORDER BY id DESC LIMIT 500"));
       if (!post && key === "admin/dashboard")
@@ -415,7 +421,7 @@ export async function handle(req, rawPath = []) {
             "SELECT phase,count(*) AS n FROM deals GROUP BY phase",
           ),
           lockedTotals: await lockedEscrowTotals(),
-          alerts: (await one("SELECT count(*) AS n FROM alerts WHERE state='Open'"))
+          alerts: (await one("SELECT count(*) AS n FROM alerts WHERE state!='Closed'"))
             .n,
           pilotFunnel: await pilotFunnel(),
         });
@@ -425,16 +431,25 @@ export async function handle(req, rawPath = []) {
           reason = string(b.reason),
           revision = integer(b.revision, 0, 2147483647);
         const kind = string(b.kind, 80);
-        const r = await run(
-          "UPDATE alerts SET owner=?,due=?,state='Escalated' WHERE deal=? AND revision=? AND kind=? AND state!='Closed'",
-          actor,
-          now() + d.terms.review,
-          d.id,
-          revision,
-          kind,
-        );
-        insist(r.changes, 404, "Không tìm thấy ngoại lệ");
-        await log(d.id, actor, "Escalated", { kind, reason }, "staff");
+        const action = b.action ?? "escalate";
+        insist(action === "escalate" || action === "close", 400, "Thao tác ngoại lệ không hợp lệ");
+        await atomic(async () => {
+          if (action === "close") {
+            insist(operationalAlertKinds.has(kind), 409, "Cần đối soát trạng thái có thẩm quyền để đóng cảnh báo này");
+            const closed = await run(
+              "UPDATE alerts SET state='Closed' WHERE deal=? AND revision=? AND kind=? AND owner=? AND state='Escalated'",
+              d.id, revision, kind, actor,
+            );
+            insist(closed.changes, 409, "Cần tiếp nhận ngoại lệ trước khi ghi kết quả");
+          } else {
+            const received = await run(
+              "UPDATE alerts SET owner=?,due=?,state='Escalated' WHERE deal=? AND revision=? AND kind=? AND state!='Closed'",
+              actor, now() + d.terms.review, d.id, revision, kind,
+            );
+            insist(received.changes, 404, "Không tìm thấy ngoại lệ");
+          }
+          await log(d.id, actor, action === "close" ? "AlertClosed" : "Escalated", { kind, revision, reason }, "staff");
+        });
         return json({ ok: true });
       }
     }

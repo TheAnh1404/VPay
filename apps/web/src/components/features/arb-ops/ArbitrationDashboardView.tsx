@@ -69,7 +69,7 @@ export function ArbitrationDashboardView() {
   const activeQueue = useMemo(() => {
     return [...rows]
       .filter((r) => !isTerminalPhase(r.summary.phase))
-      .sort((a, b) => a.summary.deadline - b.summary.deadline);
+      .sort((a, b) => (a.summary.reviewDue ?? a.summary.deadline) - (b.summary.reviewDue ?? b.summary.deadline));
   }, [rows]);
 
   const totalFrozenByAsset = useMemo(() => {
@@ -212,7 +212,8 @@ export function ArbitrationDashboardView() {
             />
           ) : (
             activeQueue.slice(0, 6).map((item) => {
-              const countdown = getUnixCountdownParts(item.summary.deadline);
+              const due = item.summary.reviewDue ?? item.summary.deadline;
+              const countdown = getUnixCountdownParts(due);
               return (
                 <div
                   key={item.summary.id}
@@ -234,10 +235,10 @@ export function ArbitrationDashboardView() {
                     <div className="flex flex-wrap items-center gap-3 text-xs text-vpay-muted">
                       <span className="inline-flex items-center gap-1">
                         <AlarmClock className="h-3.5 w-3.5 text-amber-600" />
-                        {countdown.expired
+                        {due === 0 ? "Chưa có hạn xử lý" : countdown.expired
                           ? "Đã quá hạn"
                           : `Còn ${countdown.label}`}{" "}
-                        ({formatUnixTimestampVi(item.summary.deadline)})
+                        {due > 0 && `(${formatUnixTimestampVi(due)})`}
                       </span>
                       {item.order && (
                         <span>

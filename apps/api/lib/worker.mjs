@@ -1,6 +1,6 @@
 import { digest, now } from "./common.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
-import { deal, final } from "./deals.mjs";
+import { deal, final, resolverReviewDue } from "./deals.mjs";
 import { finishCarrier, nextCarrier, registerCarrierShipments } from "./logistics.mjs";
 import { automatic, reconcile } from "./payments.mjs";
 import { coordinatorXlmStatus, stellar } from "./stellar.mjs";
@@ -170,11 +170,20 @@ export async function tick(provider = stellar) {
             id,
           )
         ).at || d.created;
-      if (
-        (d.deadline && now() >= d.deadline) ||
-        now() >= changed + d.terms.review
-      )
+      const reviewDue = resolverReviewDue(d.phase, changed, d.terms.review);
+      if (now() >= (reviewDue ?? changed + d.terms.review) ||
+        (d.deadline && now() >= d.deadline))
         await alert(d, "ReviewOverdue", d.assigned || "admin");
+      if (reviewDue != null && await one(
+        `SELECT 1 FROM events e WHERE e.deal=? AND e.kind='EvidenceRequest'
+         AND ${jsonText("e.body", "revision")}=?
+         AND CAST(${jsonText("e.body", "due")} AS BIGINT)<=?
+         AND NOT EXISTS (SELECT 1 FROM events r WHERE r.deal=e.deal AND r.id>e.id
+           AND r.kind IN ('Response','EvidenceAdded') AND r.actor=CASE
+             WHEN ${jsonText("e.body", "target")}='buyer' THEN ? ELSE ? END)`,
+        id, String(d.revision), now(), d.buyer, d.seller,
+      ))
+        await alert(d, "EvidenceResponseOverdue", d.assigned || "admin");
       result.push({ id, state: d.phase });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
