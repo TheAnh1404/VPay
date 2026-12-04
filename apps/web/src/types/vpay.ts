@@ -493,6 +493,8 @@ export type PrepareActionCommand =
       rationale: string;
       buyerShare: string;
       needsReturn: boolean;
+      proposalId?: string;
+      returnFeePayer?: "buyer" | "seller";
     };
 
 export interface PreparedIntent {

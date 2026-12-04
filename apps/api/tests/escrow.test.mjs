@@ -1035,6 +1035,35 @@ test("account restriction covers multiple wallets and preserves actions on exist
   assert.equal((await http("transactions", second, body())).status, 201);
 });
 
+test("a mutual settlement needs independent confirmation and locks allocation to the case revision", async (t) => {
+  const previous = process.env.VPAY_MUTUAL_SETTLEMENT;
+  process.env.VPAY_MUTUAL_SETTLEMENT = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.VPAY_MUTUAL_SETTLEMENT;
+    else process.env.VPAY_MUTUAL_SETTLEMENT = previous;
+  });
+  const { d, chain, provider } = await funded();
+  chain.record = { ...escrow(d, 4, 2), resolver: resolver.address, deadline: 0 };
+  await reconcile(d.id, chain);
+  const path = `transactions/${d.id}/settlement-proposals`;
+  const input = { revision: 2, buyerShare: "300", needsReturn: true, returnFeePayer: "seller", rationale: "Hoàn một phần sau khi nhận hàng." };
+  assert.equal((await http(path, other, input)).status, 403);
+  const proposal = await http(path, buyer, input);
+  assert.equal(proposal.status, 201);
+  const id = (await proposal.json()).id;
+  assert.equal((await http(path, seller, input)).status, 409);
+  assert.equal((await http(`${path}/${id}`, buyer, { action: "accept" })).status, 403);
+  assert.equal((await http(`${path}/${id}`, seller, { action: "accept" })).status, 200);
+  const command = { ...input, action: "decide", proposalId: id };
+  await assert.rejects(prepare(resolver, d.id, { ...command, buyerShare: "301" }, provider), status(409));
+  await assert.rejects(prepare(resolver, d.id, { ...command, returnFeePayer: "buyer" }, provider), status(409));
+  assert.equal((await prepare(resolver, d.id, command, provider)).status, "Prepared");
+  assert.equal((await deal(d.id)).phase, "Disputed");
+  chain.record = { ...chain.record, revision: 3 };
+  await reconcile(d.id, chain);
+  await assert.rejects(prepare(resolver, d.id, { ...command, revision: 3 }, provider), status(409));
+});
+
 test("worker escalates a missed shipping deadline, schedules timeout release only for inspection", async () => {
   const { d, chain } = await funded();
   chain.record = { ...escrow(d, 1, 2), deadline: now() - 1 };

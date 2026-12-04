@@ -236,6 +236,7 @@ export interface ParsedDecisionInfo {
   buyerShareStroops: string;
   sellerShareStroops: string;
   needsReturn: boolean;
+  returnFeePayer?: "buyer" | "seller";
   decidedAt?: number;
   txHash?: string;
   draftNote?: string;
@@ -259,7 +260,17 @@ export function extractDecisionSummary(order: LiveOrder): ParsedDecisionInfo {
       ["ReturnRequired", "Released", "Refunded", "Split"].includes(r.phase)
     );
 
-  // Check if EscrowConfirmed or history contains rationale/buyerShare
+  const onChainDecision = [...order.history].reverse()
+    .filter((event) => event.kind === "EscrowConfirmed")
+    .map(parseActivityBody)
+    .find((body) => typeof body.decisionHash === "string");
+  const matchingPayload = [...order.history].reverse()
+    .filter((event) => event.kind === "IntentConfirmed")
+    .map(parseActivityBody)
+    .find((body) => body.action === "decide" && (
+      onChainDecision ? body.digest === onChainDecision.decisionHash : body.hash === decideIntent?.hash
+    ));
+
   const confirmedWithDecision = [...order.history]
     .reverse()
     .find((h) => {
@@ -271,9 +282,9 @@ export function extractDecisionSummary(order: LiveOrder): ParsedDecisionInfo {
       );
     });
 
-  const confirmedBody = confirmedWithDecision
+  const confirmedBody = matchingPayload ?? (confirmedWithDecision
     ? parseActivityBody(confirmedWithDecision)
-    : {};
+    : {});
 
   const allocatedBuyer = order.financial.allocatedBuyerMinor ?? order.financial.paidBuyerStroops;
   const allocatedSeller = order.financial.allocatedSellerMinor ?? order.financial.paidSellerStroops;
@@ -322,8 +333,12 @@ export function extractDecisionSummary(order: LiveOrder): ParsedDecisionInfo {
     buyerShareStroops,
     sellerShareStroops,
     needsReturn,
+    returnFeePayer: matchingPayload?.needsReturn &&
+      (matchingPayload.returnFeePayer === "buyer" || matchingPayload.returnFeePayer === "seller")
+      ? matchingPayload.returnFeePayer
+      : undefined,
     decidedAt: decideLedger?.at ?? decideIntent?.created,
-    txHash: decideLedger?.hash ?? decideIntent?.hash,
+    txHash: typeof matchingPayload?.hash === "string" ? matchingPayload.hash : decideLedger?.hash ?? decideIntent?.hash,
     draftNote:
       typeof draftBody.content === "string" ? draftBody.content : undefined,
   };

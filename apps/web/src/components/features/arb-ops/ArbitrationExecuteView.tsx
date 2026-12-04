@@ -37,12 +37,14 @@ import {
 } from "@/components/features/returns/dispute-flow-helpers";
 import {
   formatAssetFromBaseUnits,
+  formatBaseUnitsInput,
   parseAssetToBaseUnits,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useWalletAccount } from "@/components/live/session";
+import { useSettlementProposals } from "@/components/features/disputes/SettlementProposals";
 
 interface ArbitrationExecuteViewProps {
   caseId: string;
@@ -62,6 +64,7 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
   const [mode, setMode] = useState<VerdictMode>("REFUND_BUYER");
   const [customBuyerXlm, setCustomBuyerXlm] = useState("0");
   const [needsReturn, setNeedsReturn] = useState(false);
+  const [returnFeePayer, setReturnFeePayer] = useState<"" | "buyer" | "seller">("");
   const [rationale, setRationale] = useState("");
   const [confirmed, setConfirmed] = useState(false);
 
@@ -69,6 +72,8 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [needsReauth, setNeedsReauth] = useState(false);
   const [submittedHash, setSubmittedHash] = useState<string | null>(null);
+  const [proposalId, setProposalId] = useState<string>();
+  const { result: agreements, error: proposalError } = useSettlementProposals({ id: caseId, revision: order?.revision ?? -1 });
 
   const assetCode = (
     order?.escrowAsset ||
@@ -139,6 +144,19 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
   const inDecidePhase = ["Disputed", "ReturnDisputed"].includes(order.phase);
   const canReturn = order.phase === "Disputed";
   const canExecute = isAssigned && !declined && inDecidePhase;
+  const agreed = agreements?.enabled ? agreements.proposals.find(
+    (proposal) => proposal.revision === order.revision && proposal.state === "ACCEPTED",
+  ) : undefined;
+
+  function useAgreedProposal() {
+    if (!agreed) return;
+    setProposalId(agreed.id);
+    setMode(agreed.buyer_share === "0" ? "RELEASE_SELLER" : agreed.buyer_share === principalMinor ? "REFUND_BUYER" : "SPLIT");
+    setCustomBuyerXlm(formatBaseUnitsInput(agreed.buyer_share));
+    setNeedsReturn(Boolean(agreed.needs_return));
+    setReturnFeePayer(agreed.return_fee_payer ?? "");
+    setConfirmed(false);
+  }
 
   const handleExecute = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -151,6 +169,12 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
     }
 
     const effectiveNeedsReturn = canReturn && needsReturn;
+    if (proposalId && (!agreed || proposalId !== agreed.id ||
+      computedShares.buyerStroops !== agreed.buyer_share || effectiveNeedsReturn !== Boolean(agreed.needs_return) ||
+      (effectiveNeedsReturn ? returnFeePayer || null : null) !== agreed.return_fee_payer)) {
+      setSubmitError("Phân bổ cần khớp phương án đã được hai bên đồng ý. Hãy tải phương án hiện hành hoặc bỏ chọn.");
+      return;
+    }
     if (effectiveNeedsReturn && BigInt(computedShares.buyerStroops) <= 0n) {
       setSubmitError(
         `Phán quyết yêu cầu trả hàng bắt buộc phải có khoản hoàn Người mua > 0 ${assetCode}.`
@@ -176,6 +200,8 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
         rationale: rationale.trim(),
         buyerShare: computedShares.buyerStroops,
         needsReturn: effectiveNeedsReturn,
+        proposalId,
+        returnFeePayer: effectiveNeedsReturn ? returnFeePayer || undefined : undefined,
       });
       setSubmittedHash(res.hash);
       await refresh();
@@ -249,6 +275,19 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {proposalError && <Alert variant="destructive"><AlertDescription>{proposalError}</AlertDescription></Alert>}
+              {agreed && (
+                <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
+                  <p className="font-semibold">Hai bên đã đồng ý phương án</p>
+                  <p>Buyer nhận {formatAssetFromBaseUnits(agreed.buyer_share, assetCode, { showUnit: true })} · {agreed.needs_return ? "Có trả hàng" : "Quyết toán theo phân bổ"}</p>
+                  <p className="whitespace-pre-wrap break-words">{agreed.rationale}</p>
+                  <Button type="button" size="sm" variant="outline" onClick={
+                    proposalId === agreed.id ? () => { setProposalId(undefined); setConfirmed(false); } : useAgreedProposal
+                  }>
+                    {proposalId === agreed.id ? "Bỏ chọn phương án" : "Áp dụng phương án đã đồng ý"}
+                  </Button>
+                </div>
+              )}
               <div className="grid gap-3 sm:grid-cols-3">
                 {(
                   [
@@ -354,6 +393,20 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
                     <code className="font-mono-tabular">needsReturn = true</code> →
                     chuyển pha <code className="font-mono-tabular">ReturnRequired</code>).
                   </Label>
+                </div>
+              )}
+              {canReturn && needsReturn && (
+                <div className="space-y-1">
+                  <Label htmlFor="decision-return-fee">Bên chịu phí vận chuyển hàng hoàn</Label>
+                  <select id="decision-return-fee" className="block w-full rounded-lg border border-input bg-background p-2 text-sm"
+                    value={returnFeePayer} onChange={(event) => {
+                      const value = event.target.value;
+                      setReturnFeePayer(value === "buyer" || value === "seller" ? value : "");
+                    }}>
+                    <option value="">Theo điều khoản đã cam kết</option>
+                    <option value="buyer">Người mua</option>
+                    <option value="seller">Người bán</option>
+                  </select>
                 </div>
               )}
             </CardContent>

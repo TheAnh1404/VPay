@@ -11,6 +11,7 @@ import { ensureTradingAllowed, privileged } from "./accounts.mjs";
 import { all, atomic, jsonText, log, one, run } from "./db.mjs";
 import { access, deal } from "./deals.mjs";
 import { verifyQuoteHmac } from "./fx.mjs";
+import { checkAcceptedProposal } from "./agreements.mjs";
 import { fetchHorizonAccount, stellar, usdcIssuer } from "./stellar.mjs";
 
 const phases = [
@@ -336,6 +337,14 @@ async function checkCommand(user, d, action, b) {
         409,
         "Phân bổ hoặc phiên bản không hợp lệ",
       );
+      const feePayer = b.returnFeePayer ?? null;
+      insist(feePayer === null || (data.needsReturn && ["buyer", "seller"].includes(feePayer)),
+        400, "Bên chịu phí trả hàng không hợp lệ");
+      if (feePayer) data.returnFeePayer = feePayer;
+      if (b.proposalId != null) {
+        await checkAcceptedProposal(d, b.proposalId, data.buyerShare, data.needsReturn, feePayer);
+        data.proposalId = b.proposalId;
+      }
       return { ...data, digest: digest(JSON.stringify([d.id, data])) };
     }
     default:

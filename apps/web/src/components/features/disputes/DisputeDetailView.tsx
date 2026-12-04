@@ -40,6 +40,7 @@ import {
   getDealVndInfo,
 } from "@/components/features/transactions/transaction-helpers";
 import { EvidencePreviewDialog } from "@/components/features/disputes/EvidencePreviewDialog";
+import { SettlementProposals } from "@/components/features/disputes/SettlementProposals";
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import {
   extractDecisionSummary,
@@ -432,7 +433,8 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
             </CardContent>
           </Card>
 
-          {/* Timeline */}
+           <SettlementProposals order={order} wallet={wallet} />
+           {/* Timeline */}
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Nhật ký sự kiện giao dịch</CardTitle>

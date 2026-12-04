@@ -97,6 +97,25 @@ const INVITE_VIEWS_SCHEMA = `
   );
 `;
 
+const SETTLEMENT_PROPOSAL_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS settlement_proposals(
+    id TEXT PRIMARY KEY,
+    deal TEXT NOT NULL REFERENCES deals(id),
+    revision INTEGER NOT NULL,
+    proposer TEXT NOT NULL,
+    buyer_share TEXT NOT NULL,
+    needs_return INTEGER NOT NULL,
+    rationale TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'PENDING',
+    created BIGINT NOT NULL,
+    expires BIGINT NOT NULL,
+    responded BIGINT
+  );
+  CREATE INDEX IF NOT EXISTS settlement_proposal_history ON settlement_proposals(deal, created);
+  CREATE UNIQUE INDEX IF NOT EXISTS settlement_proposal_active ON settlement_proposals(deal, revision)
+    WHERE state IN ('PENDING','ACCEPTED');
+`;
+
 const CARRIER_BOOKING_SCHEMA = `
   CREATE TABLE IF NOT EXISTS carrier_booking_offers(
     id TEXT PRIMARY KEY,
@@ -177,6 +196,7 @@ const PG_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${SETTLEMENT_PROPOSAL_SCHEMA}
   ${CARRIER_BOOKING_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(
     deal TEXT REFERENCES deals(id),
@@ -319,6 +339,7 @@ const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${SETTLEMENT_PROPOSAL_SCHEMA}
   ${CARRIER_BOOKING_SCHEMA}
   CREATE TABLE IF NOT EXISTS terms(deal TEXT REFERENCES deals,version INTEGER,hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(deal,version));
   CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY,deal TEXT NOT NULL REFERENCES deals(id),
@@ -423,6 +444,7 @@ const COLUMN_MIGRATIONS = {
   ],
   challenges: [["link_session", "TEXT"]],
   account_mail: [["destination", "TEXT"]],
+  settlement_proposals: [["return_fee_payer", "TEXT"]],
   evidence: [["purpose", "TEXT NOT NULL DEFAULT 'evidence'"]],
   shipments: [
     ["provider", "TEXT NOT NULL DEFAULT 'simulated'"],

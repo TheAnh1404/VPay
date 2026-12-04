@@ -171,6 +171,11 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
               <p className="mt-1.5 whitespace-pre-wrap text-sm text-vpay-ink">
                 {order.terms.returnTerms || "Theo thỏa thuận hợp đồng VPay."}
               </p>
+              {decision.returnFeePayer && (
+                <p className="mt-2 text-sm font-medium">
+                  Bên chịu phí gửi hàng hoàn theo kết luận: {decision.returnFeePayer === "buyer" ? "Người mua" : "Người bán"}.
+                </p>
+              )}
             </div>
 
             {returnShipment ? (

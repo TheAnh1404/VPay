@@ -63,6 +63,7 @@ import {
 import { fxConfig } from "./fx.mjs";
 import { carrier, label, logisticsMode } from "./logistics.mjs";
 import { accountMailEnabled, noticePreferences } from "./mail.mjs";
+import { proposeSettlement, respondToProposal, settlementProposals } from "./agreements.mjs";
 import { bookCarrier, carrierBookingStatus, quoteCarrier } from "./carrier-booking.mjs";
 import {
   preflightDeal,
@@ -458,6 +459,11 @@ export async function handle(req, rawPath = []) {
       if (!post && op === "preflight" && !eid)
         return json(await preflightDeal(participant, id));
       if (!post && op === "evidence" && eid) return await readFile(participant, id, eid);
+      if (op === "settlement-proposals") {
+        if (!post && !eid) return json(await settlementProposals(participant, id));
+        if (post && eid) return json(await respondToProposal(participant, id, eid, b));
+        if (post) return json(await proposeSettlement(participant, id, b), 201);
+      }
       if (!post && op === "carrier-booking" && !eid) return json(await carrierBookingStatus(participant, id));
       insist(post && !eid, 404, "Không tìm thấy chức năng");
       if (op === "quotes") return json(await createQuote(participant, id), 201);
