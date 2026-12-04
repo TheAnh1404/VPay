@@ -31,6 +31,7 @@ import {
   string,
 } from "./common.mjs";
 import { all, atomic, isPostgres, log, one, run } from "./db.mjs";
+import { adminIdentityChecks, identityStatus, refreshIdentityCheck, startIdentityCheck } from "./identity.mjs";
 import {
   accept,
   access,
@@ -201,6 +202,9 @@ export async function handle(req, rawPath = []) {
       const token = await changeAccountPassword(user, b);
       return json({ ok: true }, 200, { "Set-Cookie": cookie(token) });
     }
+    if (!post && key === "identity") return json(await identityStatus(user));
+    if (post && key === "identity/start") return json(await startIdentityCheck(user));
+    if (post && key === "identity/refresh") return json(await refreshIdentityCheck(user));
     if (key === "me") {
       let name = user.name;
       if (post) {
@@ -356,6 +360,7 @@ export async function handle(req, rawPath = []) {
         return json(await atomic(() => manageUser(user, b)));
       if (post && key === "admin/policy")
         return json(await atomic(() => policyUpdate(user, b)));
+      if (!post && key === "admin/identity") return json(await adminIdentityChecks());
       if (!post && key === "admin/users")
         return json(
           await all(

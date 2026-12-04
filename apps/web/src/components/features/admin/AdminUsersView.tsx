@@ -51,16 +51,20 @@ import {
   getErrorMessage,
   isFreshAuthError,
 } from "@/components/features/returns/dispute-flow-helpers";
-import { truncateMiddle } from "@/lib/formatters";
+import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
-import type { LiveAdminUser } from "@/types/vpay";
+import { api } from "@/services/stellar.service";
+import { identityStatusLabels } from "@/components/features/auth/IdentityVerificationCard";
+import type { AdminIdentityVerification, LiveAdminUser } from "@/types/vpay";
 
 export function AdminUsersView() {
   const session = useAccount();
   const { user: currentAdmin } = session;
 
   const [users, setUsers] = useState<LiveAdminUser[]>([]);
+  const [identityChecks, setIdentityChecks] = useState<AdminIdentityVerification[]>([]);
+  const [identityError, setIdentityError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -81,6 +85,12 @@ export function AdminUsersView() {
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
   const loadUsers = useCallback(async () => {
+    void api<AdminIdentityVerification[]>("admin/identity").then((checks) => {
+      setIdentityChecks(checks);
+      setIdentityError("");
+    }).catch((cause: unknown) => {
+      setIdentityError(getErrorMessage(cause, "Không thể tải hồ sơ xác minh."));
+    });
     try {
       const list = await escrowService.admin.listUsers();
       setUsers(list);
@@ -290,6 +300,35 @@ export function AdminUsersView() {
               </Table>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Hồ sơ xác minh danh tính</CardTitle>
+          <CardDescription>100 hồ sơ cập nhật gần nhất. Kết quả nhận từ đối tác xác minh.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {identityError ? <Alert variant="destructive"><AlertDescription>{identityError}</AlertDescription></Alert>
+            : identityChecks.length === 0 ? <p className="text-sm text-vpay-muted">Chưa có hồ sơ xác minh.</p>
+              : (
+                <Table>
+                  <TableHeader><TableRow>
+                    <TableHead>Tài khoản</TableHead>
+                    <TableHead>Trạng thái</TableHead>
+                    <TableHead>Cập nhật</TableHead>
+                  </TableRow></TableHeader>
+                  <TableBody>
+                    {identityChecks.map((check) => (
+                      <TableRow key={check.id}>
+                        <TableCell>{check.name}</TableCell>
+                        <TableCell>{identityStatusLabels[check.status]}</TableCell>
+                        <TableCell>{formatUnixTimestampVi(check.updatedAt)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
         </CardContent>
       </Card>
 

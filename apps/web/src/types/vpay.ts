@@ -134,6 +134,20 @@ export interface HealthInfo {
   storage: number;
 }
 
+export interface IdentityVerification {
+  enabled: boolean;
+  status: "NOT_STARTED" | "PENDING" | "VERIFIED" | "REJECTED";
+  updatedAt: number | null;
+  url?: string;
+}
+
+export interface AdminIdentityVerification {
+  id: string;
+  name: string;
+  status: IdentityVerification["status"];
+  updatedAt: number;
+}
+
 export interface LiveUser {
   address: string | null;
   wallets?: string[];
@@ -624,7 +638,6 @@ export interface VPayParticipant {
   phoneMasked: string;
   email?: string;
   avatarInitials: string;
-  verifiedKyc: boolean;
   rating: number;
   completedDeals: number;
   stellarAddress: string;

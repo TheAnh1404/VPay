@@ -179,6 +179,20 @@ async function funded() {
   await reconcile(d.id, chain);
   return { d: await deal(d.id), chain, provider };
 }
+
+async function linkedAccount(email, wallets, verified = true) {
+  const response = await http("auth/register", null, {
+    email, name: "Linked test account", password: "passphrase for linked account tests", acceptPolicy: true,
+  });
+  assert.equal(response.status, 201);
+  const cookie = response.headers.get("set-cookie");
+  const account = await one("SELECT id FROM accounts WHERE email=?", email);
+  if (verified) await run("UPDATE accounts SET email_verified_at=? WHERE id=?", now(), account.id);
+  for (const wallet of wallets)
+    await run("INSERT INTO account_wallets(address,account_id) VALUES(?,?)", wallet.address, account.id);
+  return { id: account.id, token: /^vpay_session=([a-f0-9]{64})/.exec(cookie)[1] };
+}
+
 function status(n) {
   return (err) => err instanceof ApiError && err.status === n;
 }
@@ -589,6 +603,51 @@ test("registration records consent and password changes revoke all previous emai
   assert.equal((await http("me", token(changed))).status, 200);
   assert.equal((await http("auth/login", null, input)).status, 401);
   assert.equal((await http("auth/login", null, { ...input, password })).status, 200);
+});
+
+test("identity status comes only from the configured relay and stays scoped to the account", async (t) => {
+  const keys = ["VPAY_IDENTITY_RELAY_URL", "VPAY_IDENTITY_RELAY_TOKEN", "VPAY_IDENTITY_HOSTED_ORIGIN"];
+  const previous = keys.map((key) => process.env[key]);
+  t.after(() => keys.forEach((key, index) => {
+    if (previous[index] === undefined) delete process.env[key];
+    else process.env[key] = previous[index];
+  }));
+  const email = "identity-test@example.test";
+  const registered = await http("auth/register", null, {
+    email, name: "Identity Test", password: "long password for identity checks", acceptPolicy: true,
+  });
+  const user = { token: registered.headers.get("set-cookie").split(";")[0].split("=")[1] };
+  const relay = "https://identity-api.example.test/relay";
+  process.env.VPAY_IDENTITY_RELAY_URL = relay;
+  process.env.VPAY_IDENTITY_RELAY_TOKEN = secret();
+  process.env.VPAY_IDENTITY_HOSTED_ORIGIN = "https://identity.example.test";
+  assert.equal((await http("identity", buyer)).status, 403);
+  assert.equal((await http("identity/start", user, {})).status, 403);
+  await run("UPDATE accounts SET email_verified_at=? WHERE email=?", now(), email);
+  let providerStatus = "REJECTED";
+  let hostedURL = "https://different.example.test";
+  const references = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(String(url), relay);
+    assert.equal(options.headers.Authorization, "Bearer " + process.env.VPAY_IDENTITY_RELAY_TOKEN);
+    const request = JSON.parse(options.body);
+    assert.equal(request.email, undefined);
+    if (request.action === "start") {
+      references.push(request.reference);
+      return Response.json({ reference: request.reference, url: hostedURL });
+    }
+    return Response.json({ reference: request.reference, status: providerStatus });
+  });
+  assert.equal((await http("identity/start", user, {})).status, 503);
+  hostedURL = "https://identity.example.test/start";
+  assert.equal((await (await http("identity/start", user, {})).json()).url, hostedURL);
+  assert.equal(references[0], references[1]);
+  assert.equal((await (await http("identity/refresh", user, { status: "VERIFIED" })).json()).status, "REJECTED");
+  await http("identity/start", user, {});
+  assert.notEqual(references[1], references[2]);
+  providerStatus = "VERIFIED";
+  assert.equal((await (await http("identity/refresh", user, {})).json()).status, "VERIFIED");
+  assert.equal((await http("admin/identity", user)).status, 403);
 });
 test("ledger beyond reservation cutoff required before buyer can be replaced", async () => {
   const { d, t, p } = await setup(),

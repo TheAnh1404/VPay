@@ -62,6 +62,16 @@ const ACCOUNT_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS account_mail_due ON account_mail(next_attempt);
   CREATE INDEX IF NOT EXISTS account_mail_owner ON account_mail(account_id, purpose);
+  CREATE TABLE IF NOT EXISTS identity_checks(
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    attempt INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created BIGINT NOT NULL,
+    updated BIGINT NOT NULL,
+    UNIQUE(account_id, attempt)
+  );
+  CREATE INDEX IF NOT EXISTS identity_checks_updated ON identity_checks(updated);
 `;
 
 const INVITE_VIEWS_SCHEMA = `
