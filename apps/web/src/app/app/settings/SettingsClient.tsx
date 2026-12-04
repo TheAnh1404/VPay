@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAccount } from "@/components/live/session";
 import { IdentityVerificationCard } from "@/components/features/auth/IdentityVerificationCard";
+import { NotificationPreferencesCard } from "@/components/features/auth/NotificationPreferencesCard";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { api } from "@/services/stellar.service";
@@ -125,6 +126,7 @@ export function SettingsClient() {
       )}
 
       {user.email && <IdentityVerificationCard emailVerified={Boolean(user.emailVerified)} />}
+      {user.email && <NotificationPreferencesCard />}
       {user.email && user.emailDeliveryEnabled && (
         <Card>
           <CardHeader>

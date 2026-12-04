@@ -13,7 +13,7 @@ import {
   verifyMessage,
 } from "../lib/common.mjs";
 import { challenge, login } from "../lib/accounts.mjs";
-import { all, closeDb, one, run } from "../lib/db.mjs";
+import { all, closeDb, log, one, run } from "../lib/db.mjs";
 import {
   accept,
   create,
@@ -28,7 +28,7 @@ import {
 } from "../lib/deals.mjs";
 import { applyState, prepare, reconcile, submit } from "../lib/payments.mjs";
 import { label, carrier, nextCarrier, registerCarrierShipments } from "../lib/logistics.mjs";
-import { deliverAccountMail } from "../lib/mail.mjs";
+import { deliverAccountMail, deliverTransactionMail } from "../lib/mail.mjs";
 import { handle } from "../lib/http.mjs";
 import { tick } from "../lib/worker.mjs";
 
@@ -823,6 +823,64 @@ test("worker sends deadline reminders to the responsible party without duplicate
   assert.equal(received.length, 1);
   assert.equal(JSON.parse(received[0].body).deadline, deadline);
   assert.equal((await reminders(seller)).length, 0);
+});
+
+test("transaction email respects verified opt-in, recipient scope and a stable retry key", async (t) => {
+  const config = {
+    VPAY_MAIL_RELAY_URL: "https://transaction-mail.example.test",
+    VPAY_MAIL_RELAY_TOKEN: secret(),
+    VPAY_EMAIL_TOKEN_SECRET: secret(),
+  };
+  const previous = Object.fromEntries(Object.keys(config).map((key) => [key, process.env[key]]));
+  t.after(() => Object.entries(previous).forEach(([key, value]) => {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }));
+  Object.assign(process.env, config);
+  const buyerWallet = await identity();
+  const sellerWallet = await identity();
+  const buyerEmail = "buyer-notices@example.test";
+  const sellerEmail = "seller-notices@example.test";
+  const buying = await linkedAccount(buyerEmail, [buyerWallet]);
+  const selling = await linkedAccount(sellerEmail, [sellerWallet], false);
+  assert.equal((await http("notification-preferences", selling, { updates: true, deadlines: true })).status, 409);
+  await run("UPDATE accounts SET email_verified_at=? WHERE id=?", now(), selling.id);
+  for (const account of [buying, selling])
+    assert.equal((await http("notification-preferences", account, { updates: true, deadlines: true })).status, 200);
+  const { id, invitation } = await create(sellerWallet, body());
+  await accept(buyerWallet, invitation, await preview(invitation));
+  const deadline = now() + 1000;
+  await run("UPDATE deals SET phase='Inspecting',deadline=? WHERE id=?", deadline, id);
+  await log(id, "stellar", "EscrowConfirmed", { phase: "Inspecting", previousPhase: "Shipped" });
+  await log(id, "stellar", "EscrowConfirmed", { phase: "Inspecting", previousPhase: "Inspecting" });
+  await log(id, buyerWallet.address, "DeadlineReminder", { phase: "Inspecting", deadline }, "recipient");
+
+  const sent = [];
+  let rejectReminder = true;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(String(url), config.VPAY_MAIL_RELAY_URL + "/");
+    const message = JSON.parse(options.body);
+    sent.push({ ...message, key: options.headers["Idempotency-Key"] });
+    if (message.subject.includes("Nhắc") && rejectReminder) {
+      rejectReminder = false;
+      return new Response(null, { status: 503 });
+    }
+    return new Response(null, { status: 202 });
+  });
+  await deliverTransactionMail("https://vpay.example.test");
+  assert.equal(sent.length, 3);
+  assert.equal(sent.filter((mail) => mail.to === sellerEmail).length, 1);
+  const reminder = sent.find((mail) => mail.subject.includes("Nhắc"));
+  assert.equal(reminder.to, buyerEmail);
+  await run("UPDATE transaction_mail SET next_attempt=? WHERE id=?", now(), reminder.key);
+  await Promise.all([deliverTransactionMail("https://vpay.example.test"), deliverTransactionMail("https://vpay.example.test")]);
+  assert.equal(sent.filter((mail) => mail.key === reminder.key).length, 2);
+  await log(id, "stellar", "EscrowConfirmed", { phase: "Released", previousPhase: "Inspecting" });
+  assert.equal((await http("notification-preferences", selling, { updates: false, deadlines: false })).status, 200);
+  await deliverTransactionMail("https://vpay.example.test");
+  assert.equal(sent.filter((mail) => mail.to === sellerEmail).length, 1);
+  assert.match(sent.at(-1).text, /xác nhận phân bổ/);
+  assert.ok(sent.every((mail) => mail.text.includes(`/app/transactions/${id}`)));
 });
 
 test("account restriction covers multiple wallets and preserves actions on existing escrow", async () => {

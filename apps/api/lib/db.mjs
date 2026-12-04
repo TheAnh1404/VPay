@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
-import { now } from "./common.mjs";
+import { now, secret } from "./common.mjs";
 
 // Parse PostgreSQL int8 (OID 20) as JS Number when within safe integer bounds
 // so COUNT(*) and Unix second timestamps match SQLite numeric types.
@@ -62,6 +62,22 @@ const ACCOUNT_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS account_mail_due ON account_mail(next_attempt);
   CREATE INDEX IF NOT EXISTS account_mail_owner ON account_mail(account_id, purpose);
+  CREATE TABLE IF NOT EXISTS transaction_mail(
+    id TEXT PRIMARY KEY,
+    event_id BIGINT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    deal TEXT NOT NULL,
+    category TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    phase TEXT,
+    deadline BIGINT,
+    expires BIGINT NOT NULL,
+    next_attempt BIGINT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    sent_at BIGINT,
+    UNIQUE(event_id, account_id)
+  );
+  CREATE INDEX IF NOT EXISTS transaction_mail_due ON transaction_mail(next_attempt);
   CREATE TABLE IF NOT EXISTS identity_checks(
     id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL REFERENCES accounts(id),
@@ -370,6 +386,8 @@ const COLUMN_MIGRATIONS = {
     ["email_verified_at", "BIGINT"],
     ["policy_accepted_at", "BIGINT"],
     ["policy_version", "TEXT"],
+    ["notify_updates", "INTEGER NOT NULL DEFAULT 0"],
+    ["notify_deadlines", "INTEGER NOT NULL DEFAULT 0"],
     ["trading_restricted", "INTEGER NOT NULL DEFAULT 0"],
   ],
   challenges: [["link_session", "TEXT"]],
@@ -580,16 +598,44 @@ export async function atomic(fn) {
   }
 }
 
+const noticePhases = new Set([
+  "Funded", "Shipped", "Inspecting", "Disputed", "ReturnRequired", "ReturnInspect",
+  "ReturnDisputed", "Released", "Refunded", "Split", "CancelPending",
+]);
+
 export async function log(deal, actor, kind, body = {}, scope = "parties") {
-  await run(
-    "INSERT INTO events(deal,actor,kind,body,scope,at) VALUES(?,?,?,?,?,?)",
-    deal,
-    actor,
-    kind,
-    JSON.stringify(body),
-    scope,
-    now(),
-  );
+  const at = now();
+  const insert = "INSERT INTO events(deal,actor,kind,body,scope,at) VALUES(?,?,?,?,?,?)";
+  const args = [deal, actor, kind, JSON.stringify(body), scope, at];
+  const reminder = kind === "DeadlineReminder" && scope === "recipient";
+  const evidence = kind === "EvidenceRequest" && scope === "parties";
+  const update = kind === "EscrowConfirmed" && scope === "parties" &&
+    noticePhases.has(body.phase) && body.phase !== body.previousPhase;
+  if (!deal || !(reminder || evidence || update)) return run(insert, ...args);
+
+  return atomic(async () => {
+    const { id } = await one(insert + " RETURNING id", ...args);
+    const row = await one("SELECT seller,buyer FROM deals WHERE id=?", deal);
+    if (!row) return;
+    const [first, second] = reminder ? [actor, null] : evidence
+      ? [body.target === "buyer" ? row.buyer : row.seller, null]
+      : [row.buyer, row.seller];
+    const category = reminder || evidence ? "deadline" : "update";
+    const preference = category === "deadline" ? "notify_deadlines" : "notify_updates";
+    const recipients = await all(
+      `SELECT DISTINCT a.id FROM accounts a JOIN account_wallets w ON w.account_id=a.id
+       WHERE w.address IN (?,?) AND a.email_verified_at IS NOT NULL AND a.${preference}=1`,
+      first, second,
+    );
+    const deadline = reminder ? body.deadline : evidence ? body.due : null;
+    const expires = Math.min(at + 86400, deadline ?? Infinity);
+    for (const recipient of recipients)
+      await run(
+        `INSERT INTO transaction_mail(id,event_id,account_id,deal,category,kind,phase,deadline,expires,next_attempt)
+         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id,account_id) DO NOTHING`,
+        secret(), id, recipient.id, deal, category, kind, body.phase ?? null, deadline, expires, at,
+      );
+  });
 }
 
 export async function alert(deal, kind, owner = "admin") {

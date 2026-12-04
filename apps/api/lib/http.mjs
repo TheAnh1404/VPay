@@ -59,7 +59,7 @@ import {
 } from "./deals.mjs";
 import { fxConfig } from "./fx.mjs";
 import { carrier, label, logisticsMode } from "./logistics.mjs";
-import { accountMailEnabled } from "./mail.mjs";
+import { accountMailEnabled, noticePreferences } from "./mail.mjs";
 import {
   preflightDeal,
   prepare,
@@ -208,6 +208,7 @@ export async function handle(req, rawPath = []) {
     if (!post && key === "identity") return json(await identityStatus(user));
     if (post && key === "identity/start") return json(await startIdentityCheck(user));
     if (post && key === "identity/refresh") return json(await refreshIdentityCheck(user));
+    if (key === "notification-preferences") return json(await noticePreferences(user, post ? b : undefined));
     if (key === "me") {
       let name = user.name;
       if (post) {
