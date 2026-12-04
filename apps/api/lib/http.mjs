@@ -37,6 +37,9 @@ import { all, atomic, isPostgres, log, one, run } from "./db.mjs";
 import { adminIdentityChecks, identityStatus, refreshIdentityCheck, startIdentityCheck } from "./identity.mjs";
 import {
   accept,
+  setReturnDelivery,
+  requestTermsChange,
+  readInviteProductFile,
   access,
   create,
   createQuote,
@@ -241,17 +244,23 @@ export async function handle(req, rawPath = []) {
       path[2] === "terms"
     )
       return json(await offeredTerms(user, path[1]));
+    if (post && path.length === 3 && path[0] === "invites" && path[2] === "terms-request")
+      return json(await requestTermsChange(user, path[1], b), 201);
+    if (!post && path.length === 4 && path[0] === "invites" && path[2] === "products")
+      return await readInviteProductFile(user, path[1], path[3]);
     if (!post && key === "dashboard") return json(await dashboard(user));
     if (!post && (key === "notifications" || key === "wallet/history")) {
       const { where, args } = walletScope(user, "d.seller", "d.buyer");
       const recipient = walletScope(user, "e.actor");
+      const sellerScope = walletScope(user, "d.seller");
       return json(await all(
         key === "notifications"
           ? `SELECT e.* FROM events e JOIN deals d ON e.deal=d.id WHERE ${where}
-             AND (e.scope='parties' OR (e.scope='recipient' AND ${recipient.where})) ORDER BY e.id DESC LIMIT 200`
+             AND (e.scope='parties' OR (e.scope='recipient' AND ${recipient.where})
+                  OR (e.scope='seller' AND ${sellerScope.where})) ORDER BY e.id DESC LIMIT 200`
           : `SELECT i.deal,i.hash,i.action,i.status,i.created FROM intents i JOIN deals d ON d.id=i.deal WHERE ${where} AND i.action IN ('fund','release','cancel','decide','claim') ORDER BY i.created DESC LIMIT 200`,
         ...args,
-        ...(key === "notifications" ? recipient.args : []),
+        ...(key === "notifications" ? [...recipient.args, ...sellerScope.args] : []),
       ));
     }
     if (post && key === "wallet/trustline/prepare") {
@@ -461,6 +470,7 @@ export async function handle(req, rawPath = []) {
         return json(await details(participant, id));
       }
       if (op === "shipment") return json(await label(participant, id, b), 201);
+      if (op === "return-delivery") return json(await setReturnDelivery(participant, id, b));
       if (op === "evidence") return json(await file(participant, id, b), 201);
       if (op === "notes") return json(await note(participant, id, b), 201);
     }

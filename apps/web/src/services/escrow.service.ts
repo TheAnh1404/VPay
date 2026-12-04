@@ -459,8 +459,8 @@ export const escrowService = {
   restoreSellerInvite: (id: string, invitation: string) =>
     api<{ invitation: string }>(`transactions/${enc(id)}/invite/restore`, { invitation }),
 
-  rotateInvite: (id: string) =>
-    api<{ invitation: string }>(`transactions/${enc(id)}/invite`, {}),
+  rotateInvite: (id: string, targetEmail?: string) =>
+    api<{ invitation: string }>(`transactions/${enc(id)}/invite`, { targetEmail }),
 
   leaveDeal: (id: string) =>
     api<{ id: string; phase: EscrowPhase }>(`transactions/${enc(id)}/leave`, {}),
@@ -491,7 +491,7 @@ export const escrowService = {
 
   uploadEvidence: (
     id: string,
-    body: { name: string; type: string; base64: string }
+    body: { name: string; type: string; base64: string; purpose?: "product" }
   ) =>
     api<{ id: string; hash: string }>(`transactions/${enc(id)}/evidence`, body),
 
@@ -500,6 +500,18 @@ export const escrowService = {
 
   postNote: (id: string, body: PostNoteInput) =>
     api<{ ok: boolean }>(`transactions/${enc(id)}/notes`, body),
+
+  setReturnDelivery: (id: string, body: import("@/types/vpay").ReturnDelivery & { walletAddress: string }) =>
+    api<{ ok: boolean }>(`transactions/${enc(id)}/return-delivery`, body),
+
+  requestTermsChange: (token: string, body: { content: string; version: number }) =>
+    api<{ ok: boolean }>(`invites/${enc(token)}/terms-request`, body),
+
+  getInviteProductUrl: (token: string, id: string) =>
+    `/api/v1/invites/${enc(token)}/products/${enc(id)}`,
+
+  respondToCancellation: (id: string, body: { walletAddress: string; content: string; handover: boolean }) =>
+    api<{ ok: boolean }>(`transactions/${enc(id)}/notes`, { ...body, kind: "CancelResponse" }),
 
   listCases: () => api<LiveOpsDeal[]>("cases"),
 

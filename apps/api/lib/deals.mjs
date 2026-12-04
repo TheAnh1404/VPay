@@ -9,7 +9,7 @@ import {
   secret,
   string,
 } from "./common.mjs";
-import { canAdmin, ensureTradingAllowed, ownsWallet, privileged, walletScope } from "./accounts.mjs";
+import { canAdmin, emailAddress, ensureTradingAllowed, ownsWallet, privileged, walletScope } from "./accounts.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 import {
   computeIndicativeVnd,
@@ -65,7 +65,7 @@ export async function deal(id) {
     id,
   );
   insist(d, 404, "Không tìm thấy giao dịch");
-  const { body, invite, invite_token, ...safe } = d;
+  const { body, invite, invite_token, invite_email_hash, return_delivery, ...safe } = d;
   const parsedTerms = JSON.parse(body);
   const qRow = d.quote_id
     ? await one("SELECT * FROM quotes WHERE id=?", d.quote_id)
@@ -84,6 +84,7 @@ export async function deal(id) {
 
   return {
     ...safe,
+    inviteRestricted: Boolean(invite_email_hash),
     escrowAsset,
     escrowIssuer,
     tokenContract,
@@ -365,6 +366,13 @@ async function invitation(token) {
   return deal(row.id);
 }
 
+async function requireInviteRecipient(user, d, token) {
+  if (!d.inviteRestricted || ownsWallet(user, d.seller)) return;
+  const row = await one("SELECT invite_email_hash FROM deals WHERE id=? AND invite=?", d.id, digest(token));
+  insist(user.email_verified_at && user.email && row?.invite_email_hash === digest(user.email),
+    403, "Lời mời này cần tài khoản có email đã xác minh mà người bán đã chọn");
+}
+
 export async function recordInviteOpen(token, identity) {
   const d = await invitation(token);
   if (identity && ownsWallet(identity, d.seller)) return { ok: true };
@@ -429,6 +437,7 @@ export async function preview(token) {
 
 export async function offeredTerms(user, token) {
   const d = await invitation(token);
+  await requireInviteRecipient(user, d, token);
   const allWalletsDisabled =
     Boolean(user.accountId) &&
     Array.isArray(user.wallets) &&
@@ -457,6 +466,14 @@ export async function offeredTerms(user, token) {
   return {
     ...(await preview(token)),
     ...d.terms,
+    productFiles: await all(
+      "SELECT id,name,type,hash,at FROM evidence WHERE deal=? AND actor=? AND purpose='product' ORDER BY at,id",
+      d.id, d.seller,
+    ),
+    sellerCompletedDeals: Number((await one(
+      "SELECT count(*) AS n FROM deals WHERE seller=? AND phase IN ('Released','Split') AND revision>0",
+      d.seller,
+    )).n),
     ownOffer: ownsWallet(user, d.seller),
     buyerWallet: ownsWallet(user, d.buyer) && d.reserved_until > now() ? d.buyer : null,
   };
@@ -467,6 +484,7 @@ export async function accept(user, token, b) {
   return atomic(async () => {
     await ensureTradingAllowed(user);
     const d = await invitation(token);
+    await requireInviteRecipient(user, d, token);
     insist(
       !ownsWallet(user, d.seller),
       403,
@@ -509,6 +527,24 @@ export async function accept(user, token, b) {
       });
     }
     return deal(d.id);
+  });
+}
+
+export async function requestTermsChange(user, token, b) {
+  const content = string(b.content, 1500);
+  return atomic(async () => {
+    const terms = await offeredTerms(user, token);
+    insist(!terms.ownOffer, 403, "Người bán có thể sửa điều khoản trong giao dịch của mình");
+    insist(b.version === terms.version, 409, "Điều khoản đã thay đổi. Hãy tải lại lời mời.");
+    const actor = user.accountId ?? user.address;
+    const previous = await one(
+      `SELECT 1 FROM events WHERE deal=? AND actor=? AND kind='TermsChangeRequested'
+       AND ${jsonText("body", "version")}=?`,
+      terms.id, actor, String(terms.version),
+    );
+    insist(!previous, 409, "Bạn đã gửi yêu cầu cho phiên bản điều khoản này");
+    await log(terms.id, actor, "TermsChangeRequested", { content, version: terms.version }, "seller");
+    return { ok: true };
   });
 }
 
@@ -696,19 +732,21 @@ export async function edit(user, id, action, b) {
         );
       } else if (action === "invite") {
         const token = secret();
+        const target = b.targetEmail ? digest(emailAddress(b.targetEmail)) : null;
         await run(
           "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
           id,
         );
         await run(
-          "UPDATE deals SET invite=?,invite_token=?,invite_until=?,buyer=NULL,reserved_until=NULL,quote_id=NULL,amount_minor=?,phase='AwaitingBuyer' WHERE id=?",
+          "UPDATE deals SET invite=?,invite_token=?,invite_email_hash=?,invite_until=?,buyer=NULL,reserved_until=NULL,quote_id=NULL,amount_minor=?,phase='AwaitingBuyer' WHERE id=?",
           digest(token),
           token,
+          target,
           now() + d.terms.invite,
           d.pricingMode === "VND_QUOTED" ? null : d.terms.amount,
           id,
         );
-        await log(id, user.address, "InviteRotated");
+        await log(id, user.address, "InviteRotated", { restricted: Boolean(target) });
         return { invitation: token };
       } else {
         insist(b.version === d.version, 409, "Phiên bản cũ");
@@ -927,6 +965,7 @@ export async function details(user, id) {
   const staff =
     !user.disabled &&
     (canAdmin(user) || (user.resolver && d.assigned === user.address));
+  const participant = ownsWallet(user, d.buyer) || ownsWallet(user, d.seller);
   const [
     receipts,
     ledgerReceipts,
@@ -935,6 +974,7 @@ export async function details(user, id) {
     acceptances,
     shipments,
     evidence,
+    returnDelivery,
   ] = await Promise.all([
     all(
       "SELECT hash,action,status,created FROM intents WHERE deal=? ORDER BY created",
@@ -945,9 +985,10 @@ export async function details(user, id) {
       id,
     ),
     all(
-      "SELECT * FROM events WHERE deal=? AND (scope='parties' OR ?=1) ORDER BY id",
+      "SELECT * FROM events WHERE deal=? AND (scope='parties' OR ?=1 OR (scope='seller' AND ?=1)) ORDER BY id",
       id,
       Number(staff),
+      Number(ownsWallet(user, d.seller)),
     ),
     all("SELECT version,hash,body FROM terms WHERE deal=? ORDER BY version", id),
     all(
@@ -962,6 +1003,7 @@ export async function details(user, id) {
       "SELECT id,actor,name,type,hash,at FROM evidence WHERE deal=?",
       id,
     ),
+    participant ? one("SELECT return_delivery FROM deals WHERE id=?", id) : null,
   ]);
   let indicativeFx = null;
   if (d.escrowAsset === "USDC" && d.pricingMode !== "VND_QUOTED") {
@@ -986,7 +1028,30 @@ export async function details(user, id) {
     acceptances,
     shipments,
     evidence,
+    returnDelivery: returnDelivery?.return_delivery ? JSON.parse(returnDelivery.return_delivery) : null,
   };
+}
+
+export async function setReturnDelivery(user, id, b) {
+  return atomic(async () => {
+    const d = await deal(id);
+    seller(user, d);
+    insist(!user.disabled, 403, "Tài khoản bị hạn chế");
+    insist(d.phase === "ReturnRequired" && now() < d.deadline, 409, "Đã hết thời hạn cung cấp địa chỉ hoàn hàng");
+    insist(!(await one("SELECT 1 FROM shipments WHERE deal=? AND leg='return'", id)),
+      409, "Vận đơn hoàn đã được khai báo. Hãy liên hệ VPay để xử lý thay đổi.");
+    const delivery = {
+      recipient: string(b.recipient, 100),
+      address: string(b.address, 300),
+      phone: string(b.phone, 30),
+    };
+    const digits = delivery.phone.replace(/\D/g, "");
+    insist(/^\+?[\d .()-]+$/.test(delivery.phone) && digits.length >= 8 && digits.length <= 15,
+      400, "Số điện thoại nhận hàng không hợp lệ");
+    await run("UPDATE deals SET return_delivery=? WHERE id=?", JSON.stringify(delivery), id);
+    await log(id, user.address, "ReturnDeliveryUpdated");
+    return { ok: true };
+  });
 }
 
 export async function file(user, id, b) {
@@ -1002,6 +1067,8 @@ export async function file(user, id, b) {
   );
   const bytes = Buffer.from(string(b.base64, 7000000), "base64"),
     name = string(b.name, 120);
+  const purpose = b.purpose ?? "evidence";
+  insist(["evidence", "product"].includes(purpose), 400, "Mục đích của tệp không hợp lệ");
   const formats = {
     "image/png": "89504e470d0a1a0a",
     "image/jpeg": "ffd8ff",
@@ -1018,6 +1085,12 @@ export async function file(user, id, b) {
   const eid = randomUUID(),
     hash = digest(bytes);
   return atomic(async () => {
+    if (purpose === "product") {
+      const current = await deal(id);
+      seller(user, current);
+      insist(current.revision === 0 && ["AwaitingBuyer", "Reserved"].includes(current.phase),
+        409, "Chỉ thêm được tệp giới thiệu sản phẩm trước ký quỹ");
+    }
     insist(
       (
         await one(
@@ -1030,7 +1103,7 @@ export async function file(user, id, b) {
       "Đã đạt giới hạn tệp",
     );
     await run(
-      "INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?)",
+      "INSERT INTO evidence(id,deal,actor,name,type,hash,data,at,purpose) VALUES(?,?,?,?,?,?,?,?,?)",
       eid,
       id,
       user.address,
@@ -1039,6 +1112,7 @@ export async function file(user, id, b) {
       hash,
       bytes,
       now(),
+      purpose,
     );
     await log(id, user.address, "EvidenceAdded", { id: eid, hash });
     return { id: eid, hash };
@@ -1048,6 +1122,22 @@ export async function file(user, id, b) {
 export async function readFile(user, id, eid) {
   access(user, await deal(id));
   const f = await one("SELECT * FROM evidence WHERE id=? AND deal=?", eid, id);
+  return evidenceResponse(f);
+}
+
+export async function readInviteProductFile(user, token, eid) {
+  return atomic(async () => {
+    const { id } = await offeredTerms(user, token);
+    const f = await one(
+      `SELECT e.* FROM evidence e JOIN deals d ON d.id=e.deal
+       WHERE e.id=? AND e.deal=? AND e.actor=d.seller AND e.purpose='product'`,
+      eid, id,
+    );
+    return evidenceResponse(f);
+  });
+}
+
+function evidenceResponse(f) {
   insist(f, 404, "Không tìm thấy tệp");
   insist(digest(f.data) === f.hash, 500, "Tệp sai mã kiểm tra");
   return new Response(f.data, {
@@ -1067,6 +1157,16 @@ export async function note(user, id, b) {
   access(user, d);
   const kind = string(b.kind, 40),
     content = string(b.content);
+  if (kind === "CancelResponse") {
+    return atomic(async () => {
+      const current = await deal(id);
+      seller(user, current);
+      insist(current.phase === "CancelPending", 409, "Giao dịch đang không chờ xác minh hủy");
+      insist(typeof b.handover === "boolean", 400, "Cần chọn tình trạng bàn giao");
+      await log(id, user.address, kind, { content, handover: b.handover, revision: current.revision });
+      return { ok: true };
+    });
+  }
   insist(
     ["Disputed", "ReturnDisputed", "ReturnRequired", "ReturnInspect"].includes(
       d.phase,

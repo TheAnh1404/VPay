@@ -74,6 +74,29 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
   const [inspectionSec, setInspectionSec] = useState(259200);
   const [shipWindowSec, setShipWindowSec] = useState(172800);
 
+  async function handleCancellationResponse(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!wallet || !order) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    setBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      await escrowService.respondToCancellation(order.id, {
+        walletAddress: wallet,
+        content: String(fields.get("content") ?? ""),
+        handover: fields.get("handover") === "yes",
+      });
+      form.reset();
+      setNotice("Đã ghi nhận phản hồi. VPay đang chờ hãng vận chuyển xác minh.");
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : "Chưa thể gửi phản hồi.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const loadDeal = useCallback(async () => {
     setError("");
     try {
@@ -603,6 +626,29 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
               <Ban className="h-4 w-4" />
               {busy ? "Đang mở ví Varial..." : "Ký yêu cầu hủy trên Stellar"}
             </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {isSeller && order.phase === "CancelPending" && (
+        <Card>
+          <CardHeader><CardTitle className="text-base">Phản hồi yêu cầu hủy</CardTitle></CardHeader>
+          <CardContent>
+            <form className="space-y-3" onSubmit={(event) => void handleCancellationResponse(event)}>
+              <div className="space-y-1">
+                <Label htmlFor="cancel-handover">Tình trạng bàn giao</Label>
+                <select id="cancel-handover" name="handover" defaultValue="" required className="block w-full rounded-lg border border-input bg-background p-2 text-sm">
+                  <option value="" disabled>Chọn tình trạng</option>
+                  <option value="no">Chưa bàn giao và đã dừng gửi</option>
+                  <option value="yes">Đã bàn giao cho đơn vị vận chuyển</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="cancel-response">Thông tin bổ sung</Label>
+                <Textarea id="cancel-response" name="content" maxLength={4000} required />
+              </div>
+              <Button type="submit" disabled={busy}>Gửi phản hồi</Button>
+            </form>
           </CardContent>
         </Card>
       )}

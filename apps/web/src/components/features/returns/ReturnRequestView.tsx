@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -39,6 +39,9 @@ import {
 import { VPAY_ROUTES } from "@/lib/routes";
 import { useAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { escrowService } from "@/services/escrow.service";
 
 interface ReturnRequestViewProps {
   disputeId: string;
@@ -50,6 +53,9 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
     disputeId,
     12000
   );
+  const [savingDelivery, setSavingDelivery] = useState(false);
+  const [deliveryMessage, setDeliveryMessage] = useState("");
+  const [deliveryError, setDeliveryError] = useState("");
 
   if (loading) return <StateDisplay variant="loading" />;
 
@@ -75,10 +81,68 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
   const returnShipment = order.shipments.find((s) => s.leg === "return");
   const decision = extractDecisionSummary(order);
   const countdown = getUnixCountdownParts(order.deadline);
+  const delivery = order.returnDelivery;
+  const canEditDelivery = isSeller && order.phase === "ReturnRequired" && !returnShipment && !countdown.expired;
+
+  async function saveDelivery(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!wallet) return;
+    const fields = new FormData(event.currentTarget);
+    setSavingDelivery(true);
+    setDeliveryError("");
+    setDeliveryMessage("");
+    try {
+      await escrowService.setReturnDelivery(disputeId, {
+        walletAddress: wallet,
+        recipient: String(fields.get("recipient") ?? ""),
+        address: String(fields.get("address") ?? ""),
+        phone: String(fields.get("phone") ?? ""),
+      });
+      await refresh();
+      setDeliveryMessage("Đã chia sẻ địa chỉ hoàn hàng với bên mua.");
+    } catch (cause) {
+      setDeliveryError(cause instanceof Error ? cause.message : "Chưa thể lưu địa chỉ hoàn hàng.");
+    } finally {
+      setSavingDelivery(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
       <DisputeSubNav order={order} currentScreenLabel="Lộ trình hoàn hàng" />
+
+      {(delivery || canEditDelivery || (isBuyer && order.phase === "ReturnRequired")) && (
+        <Card>
+          <CardHeader><CardTitle className="text-base">Địa chỉ nhận hàng hoàn</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            {delivery && (
+              <p className="break-words text-sm">{delivery.recipient} · {delivery.phone}<br />{delivery.address}</p>
+            )}
+            {!delivery && !canEditDelivery && (
+              <p className="text-sm text-vpay-muted">Người bán chưa cập nhật địa chỉ hoàn hàng trong VPay.</p>
+            )}
+            {canEditDelivery && (
+              <form className="space-y-3" onSubmit={(event) => void saveDelivery(event)}>
+                <div className="space-y-1">
+                  <Label htmlFor="return-recipient">Tên người nhận</Label>
+                  <Input id="return-recipient" name="recipient" defaultValue={delivery?.recipient} maxLength={100} required />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="return-address">Địa chỉ nhận</Label>
+                  <Input id="return-address" name="address" defaultValue={delivery?.address} maxLength={300} required />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="return-phone">Số điện thoại nhận hàng</Label>
+                  <Input id="return-phone" name="phone" type="tel" defaultValue={delivery?.phone} maxLength={30} required />
+                </div>
+                <Button type="submit" disabled={savingDelivery}>Lưu địa chỉ nhận hàng</Button>
+              </form>
+            )}
+            {deliveryMessage && <p role="status" className="text-sm">{deliveryMessage}</p>}
+            {deliveryError && <Alert variant="destructive"><AlertDescription>{deliveryError}</AlertDescription></Alert>}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

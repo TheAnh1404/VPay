@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -58,6 +59,29 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
   const [agreeInspection, setAgreeInspection] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [requestMessage, setRequestMessage] = useState("");
+
+  async function handleTermsRequest(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!invite) return;
+    const form = event.currentTarget;
+    setRequesting(true);
+    setRequestMessage("");
+    setErrorMsg(null);
+    try {
+      await escrowService.requestTermsChange(token, {
+        content: String(new FormData(form).get("content") ?? ""),
+        version: invite.version,
+      });
+      form.reset();
+      setRequestMessage("Đã gửi yêu cầu. Bạn có thể quay lại lời mời sau khi người bán cập nhật điều khoản.");
+    } catch (cause) {
+      setErrorMsg(cause instanceof Error ? cause.message : "Chưa gửi được yêu cầu chỉnh điều khoản.");
+    } finally {
+      setRequesting(false);
+    }
+  }
 
   const loadInvite = useCallback(async () => {
     if (!sessionKnown) return;
@@ -206,6 +230,11 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                   </span>
                   Hàng hóa &amp; Cam kết của Người bán ({invite.sellerName})
                 </h2>
+                {invite.sellerCompletedDeals != null && (
+                  <p className="pl-7 text-xs text-vpay-muted">
+                    {invite.sellerCompletedDeals} giao dịch bán đã quyết toán có phân bổ cho người bán trên VPay Testnet
+                  </p>
+                )}
                 <div className="space-y-2 pl-7 text-sm text-vpay-ink">
                   <p className="font-semibold">
                     {invite.title} (Số lượng: {invite.quantity})
@@ -219,6 +248,17 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                     <p className="text-xs text-vpay-muted">
                       <strong>Tình trạng:</strong> {invite.condition}
                     </p>
+                  )}
+                  {Boolean(invite.productFiles?.length) && (
+                    <ul className="space-y-1 text-sm">
+                      {invite.productFiles?.map((file) => (
+                        <li key={file.id}>
+                          <a href={escrowService.getInviteProductUrl(token, file.id)} className="break-words font-medium underline">
+                            {file.name}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                   <div className="rounded-lg border border-vpay-emerald/25 bg-surface-lowest p-3 text-xs">
                     <span className="font-semibold text-vpay-emerald-deep">
@@ -382,6 +422,17 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                 </Alert>
               )}
 
+              {signedIn && !invite.ownOffer && (
+                <details className="space-y-3 rounded-lg border border-border p-3 text-sm">
+                  <summary className="cursor-pointer font-medium">Đề nghị người bán chỉnh điều khoản</summary>
+                  <form className="space-y-2" onSubmit={(event) => void handleTermsRequest(event)}>
+                    <Label htmlFor="terms-request">Nội dung cần chỉnh</Label>
+                    <Textarea id="terms-request" name="content" maxLength={1500} required />
+                    <Button type="submit" size="sm" variant="outline" disabled={requesting}>Gửi yêu cầu</Button>
+                  </form>
+                  {requestMessage && <p role="status">{requestMessage}</p>}
+                </details>
+              )}
               {!session.user ? (
                 <InviteSignInButton next={VPAY_ROUTES.JOIN_AGREEMENT(token)} />
               ) : invite.ownOffer ? (

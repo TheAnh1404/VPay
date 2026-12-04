@@ -92,7 +92,7 @@ const ATTEMPT_WINDOW = 900;
 const deriveKey = promisify(scrypt);
 let passwordTasks = 0;
 
-function emailAddress(value) {
+export function emailAddress(value) {
   const email = string(value, 254).toLowerCase();
   insist(
     /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(email) &&

@@ -126,7 +126,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
     }
   };
 
-  const handleEvidenceUpload = async (file: File) => {
+  const handleEvidenceUpload = async (file: File, purpose?: "product") => {
     if (!order) return;
     setActionError("");
     setActionNotice("");
@@ -147,6 +147,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
         name: file.name,
         type: file.type,
         base64,
+        purpose,
       });
       await loadDeal();
       setActionNotice(`Đã tải lên chứng cứ "${file.name}" kèm mã băm SHA-256.`);
@@ -192,7 +193,8 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
   const canUpload = canUserUploadEvidence(order, walletForDeal(user, order));
   const canCancelRoute =
     (isSeller && ["AwaitingBuyer", "Reserved"].includes(order.phase)) ||
-    (isBuyer && ["Reserved", "Funded"].includes(order.phase));
+    (isBuyer && ["Reserved", "Funded"].includes(order.phase)) ||
+    (isSeller && order.phase === "CancelPending");
 
   return (
     <div className="space-y-6">
@@ -370,7 +372,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
               <Button asChild variant="outline" className="text-vpay-danger">
                 <Link href={VPAY_ROUTES.APP_TX_CANCEL(order.id)}>
                   <Ban className="h-4 w-4" />
-                  {isSeller ? "Hủy / Sửa điều khoản" : "Hủy / Rời giao dịch"}
+                  {order.phase === "CancelPending" ? "Phản hồi yêu cầu hủy" : isSeller ? "Hủy / Sửa điều khoản" : "Hủy / Rời giao dịch"}
                 </Link>
               </Button>
             )}
@@ -613,6 +615,26 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
                         const file = e.target.files?.[0];
                         e.target.value = "";
                         if (file) void handleEvidenceUpload(file);
+                      }}
+                    />
+                  </label>
+                </div>
+              )}
+              {canUpload && isSeller && ["AwaitingBuyer", "Reserved"].includes(order.phase) && (
+                <div className="rounded-xl border border-dashed border-border p-4">
+                  <label className="flex flex-col gap-2 text-sm font-medium">
+                    Chia sẻ tệp giới thiệu sản phẩm
+                    <span className="text-xs font-normal text-vpay-muted">
+                      Người đã đăng nhập và có lời mời hợp lệ có thể xem tệp này.
+                    </span>
+                    <Input
+                      type="file"
+                      disabled={uploading}
+                      accept="image/png,image/jpeg,application/pdf,video/webm"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file) void handleEvidenceUpload(file, "product");
                       }}
                     />
                   </label>

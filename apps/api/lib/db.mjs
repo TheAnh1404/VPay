@@ -365,6 +365,7 @@ function toPgSql(sql) {
 
 const DEAL_MIGRATIONS = [
   ["invite_token", "TEXT"],
+  ["invite_email_hash", "TEXT"],
   ["escrow_asset", "TEXT NOT NULL DEFAULT 'XLM'"],
   ["escrow_issuer", "TEXT"],
   ["token_contract", "TEXT"],
@@ -377,6 +378,7 @@ const DEAL_MIGRATIONS = [
   ["buyer_unclaimed_minor", "TEXT"],
   ["seller_unclaimed_minor", "TEXT"],
   ["payout_checked_ledger", "BIGINT"],
+  ["return_delivery", "TEXT"],
 ];
 
 const COLUMN_MIGRATIONS = {
@@ -392,6 +394,7 @@ const COLUMN_MIGRATIONS = {
   ],
   challenges: [["link_session", "TEXT"]],
   account_mail: [["destination", "TEXT"]],
+  evidence: [["purpose", "TEXT NOT NULL DEFAULT 'evidence'"]],
   shipments: [
     ["provider", "TEXT NOT NULL DEFAULT 'simulated'"],
     ["carrier_registered_at", "BIGINT"],

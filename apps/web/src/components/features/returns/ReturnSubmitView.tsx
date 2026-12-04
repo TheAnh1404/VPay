@@ -120,6 +120,13 @@ export function ReturnSubmitView({ disputeId }: ReturnSubmitViewProps) {
         </CardHeader>
 
         <CardContent className="space-y-4">
+          {order.returnDelivery && (
+            <div className="rounded-lg border border-border p-3 text-sm">
+              <p className="font-semibold">Địa chỉ nhận hàng hoàn</p>
+              <p>{order.returnDelivery.recipient} · {order.returnDelivery.phone}</p>
+              <p className="break-words">{order.returnDelivery.address}</p>
+            </div>
+          )}
           {returnShipment ? (
             <Alert variant="emerald">
               <Truck className="h-4 w-4" />

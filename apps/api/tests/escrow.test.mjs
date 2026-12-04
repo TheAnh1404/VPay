@@ -649,6 +649,71 @@ test("identity status comes only from the configured relay and stays scoped to t
   assert.equal((await (await http("identity/refresh", user, {})).json()).status, "VERIFIED");
   assert.equal((await http("admin/identity", user)).status, 403);
 });
+
+test("a return address is shared only with the parties and freezes after declaration", async () => {
+  const { d, chain } = await funded();
+  chain.record = { ...escrow(d, 5, 2), deadline: now() + 3600 };
+  await reconcile(d.id, chain);
+  const data = { recipient: "Test Recipient", address: "Private return address", phone: "0900123456" };
+  assert.equal((await http(`transactions/${d.id}/return-delivery`, buyer, data)).status, 403);
+  assert.equal((await http(`transactions/${d.id}/return-delivery`, seller, data)).status, 200);
+  assert.deepEqual((await details(buyer, d.id)).returnDelivery, data);
+  assert.equal((await deal(d.id)).return_delivery, undefined);
+  await assert.rejects(details(other, d.id), status(403));
+  const event = await one("SELECT body FROM events WHERE deal=? AND kind='ReturnDeliveryUpdated'", d.id);
+  assert.equal(event.body.includes(data.address), false);
+  await label(buyer, d.id, { leg: "return", tracking: "RETURN-ADDRESS-TEST" });
+  assert.equal((await http(`transactions/${d.id}/return-delivery`, seller, data)).status, 409);
+});
+
+test("prospective buyers can request a change without taking a reservation", async () => {
+  const { t, d } = await setup(false);
+  const request = `invites/${t.invitation}/terms-request`;
+  const body = { version: d.version, content: "Vui lòng ghi rõ phụ kiện đi kèm." };
+  assert.equal((await http(request, null, body)).status, 401);
+  assert.equal((await http(request, seller, body)).status, 403);
+  assert.equal((await http(request, buyer, { ...body, version: d.version + 1 })).status, 409);
+  assert.equal((await http(request, buyer, body)).status, 201);
+  assert.equal((await http(request, buyer, body)).status, 409);
+  assert.equal((await deal(d.id)).buyer, null);
+  assert.ok((await (await http("notifications", seller)).json()).some((event) => event.kind === "TermsChangeRequested" && event.deal === d.id));
+  await accept(other, t.invitation, { ...d, version: d.version, hash: d.hash });
+  assert.equal((await details(other, d.id)).history.some((event) => event.kind === "TermsChangeRequested"), false);
+});
+
+test("an invite shares only explicitly labeled product files after sign-in", async () => {
+  const { t, d } = await setup(false);
+  const base64 = Buffer.from("%PDF-1.7\ntest catalogue").toString("base64");
+  const shared = await file(seller, d.id, { name: "catalogue.pdf", type: "application/pdf", base64, purpose: "product" });
+  const privateFile = await file(seller, d.id, { name: "internal.pdf", type: "application/pdf", base64 });
+  const invite = `invites/${t.invitation}`;
+  assert.equal((await (await http(invite)).json()).productFiles, undefined);
+  assert.deepEqual((await (await http(invite + "/terms", buyer)).json()).productFiles.map((product) => product.id), [shared.id]);
+  assert.equal((await http(invite + "/products/" + shared.id)).status, 401);
+  assert.equal((await http(invite + "/products/" + shared.id, buyer)).status, 200);
+  assert.equal((await http(invite + "/products/" + privateFile.id, buyer)).status, 404);
+  await edit(seller, d.id, "invite", {});
+  assert.equal((await http(invite + "/products/" + shared.id, buyer)).status, 404);
+});
+
+test("targeted invitations require the chosen account's verified email", async () => {
+  const { d } = await setup(false);
+  const email = "chosen-recipient@example.test";
+  const { invitation } = await edit(seller, d.id, "invite", { targetEmail: email.toUpperCase() });
+  const path = `invites/${invitation}`;
+  const registered = await http("auth/register", null, {
+    email, name: "Chosen Buyer", password: "password for chosen recipient", acceptPolicy: true,
+  });
+  const chosen = { token: registered.headers.get("set-cookie").split(";")[0].split("=")[1] };
+  assert.equal((await http(path)).status, 200);
+  assert.equal((await http(path + "/terms", chosen)).status, 403);
+  assert.equal((await http(path + "/terms", other)).status, 403);
+  assert.equal((await http(path + "/accept", other, { version: d.version, hash: d.hash })).status, 403);
+  await run("UPDATE accounts SET email_verified_at=? WHERE email=?", now(), email);
+  assert.equal((await http(path + "/terms", chosen)).status, 200);
+  assert.equal((await http(path + "/terms", seller)).status, 200);
+  assert.equal((await deal(d.id)).invite_email_hash, undefined);
+});
 test("ledger beyond reservation cutoff required before buyer can be replaced", async () => {
   const { d, t, p } = await setup(),
     chain = chainDouble();

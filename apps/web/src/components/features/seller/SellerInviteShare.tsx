@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -63,6 +64,7 @@ export function SellerInviteShare({
   const [copied, setCopied] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [rotateError, setRotateError] = useState("");
+  const [targetEmail, setTargetEmail] = useState("");
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -121,7 +123,8 @@ export function SellerInviteShare({
     }
   };
 
-  const handleRotateInvite = async () => {
+  const handleRotateInvite = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!order) return;
     if (
       !window.confirm(
@@ -133,7 +136,7 @@ export function SellerInviteShare({
     setRotating(true);
     setRotateError("");
     try {
-      const res = await escrowService.rotateInvite(order.id);
+      const res = await escrowService.rotateInvite(order.id, targetEmail.trim());
       setToken(res.invitation);
       saveInviteToken(order.seller, order.id, res.invitation);
       await loadDeal();
@@ -318,28 +321,32 @@ export function SellerInviteShare({
               </Alert>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <form className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4"
+              onSubmit={(event) => void handleRotateInvite(event)}>
               <div className="flex items-center gap-2 text-xs text-vpay-muted">
                 <Clock className="h-4 w-4 shrink-0 text-amber-700" />
                 <span>
                   Đổi liên kết sẽ hủy mã cũ và giải phóng lượt giữ chỗ hiện tại.
                 </span>
               </div>
-              {canRotate && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={rotating}
-                  onClick={() => void handleRotateInvite()}
-                >
-                  <RefreshCw
-                    className={`h-4 w-4 ${rotating ? "animate-spin" : ""}`}
-                  />
-                  {token ? "Đổi liên kết mời mới" : "Tạo liên kết mời mới"}
-                </Button>
+              {order.inviteRestricted && token && (
+                <p className="w-full text-xs text-vpay-muted">Liên kết hiện tại dành cho một email đã xác minh.</p>
               )}
-            </div>
+              {canRotate && (
+                <div className="flex w-full flex-wrap items-end gap-3">
+                  <div className="min-w-[200px] flex-1 space-y-1">
+                    <Label htmlFor="target-invite-email">Email người mua (tùy chọn)</Label>
+                    <Input id="target-invite-email" type="email" maxLength={254} value={targetEmail}
+                      onChange={(event) => setTargetEmail(event.target.value)} />
+                    <p className="text-xs text-vpay-muted">Để trống nếu lời mời dành cho bất kỳ ai có liên kết.</p>
+                  </div>
+                  <Button type="submit" variant="outline" size="sm" disabled={rotating}>
+                    <RefreshCw className={`h-4 w-4 ${rotating ? "animate-spin" : ""}`} />
+                    {token ? "Đổi liên kết mời mới" : "Tạo liên kết mời mới"}
+                  </Button>
+                </div>
+              )}
+            </form>
           </CardContent>
         </Card>
 

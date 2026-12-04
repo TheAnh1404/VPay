@@ -188,6 +188,7 @@ export interface LiveTerms {
 }
 
 export interface LiveDealSummary {
+  inviteRestricted?: boolean;
   id: string;
   phase: EscrowPhase | string;
   revision: number;
@@ -281,10 +282,17 @@ export interface LiveOrder extends LiveDealSummary {
   receipts: LiveReceipt[];
   ledgerReceipts: LiveLedgerReceipt[];
   shipments: LiveShipment[];
+  returnDelivery?: ReturnDelivery | null;
   evidence: LiveEvidence[];
   history: LiveActivity[];
   termsHistory: Array<{ version: number; hash: string; body: string }>;
   acceptances: Array<{ version: number; buyer: string; accepted: number }>;
+}
+
+export interface ReturnDelivery {
+  recipient: string;
+  address: string;
+  phone: string;
 }
 
 export interface LiveInvitePreview extends LiveTerms {
@@ -307,6 +315,8 @@ export interface LiveInvitePreview extends LiveTerms {
 }
 
 export interface LiveInviteTerms extends LiveInvitePreview {
+  productFiles?: Array<Omit<LiveEvidence, "actor">>;
+  sellerCompletedDeals?: number;
   ownOffer?: boolean;
   buyerWallet?: string | null;
 }
