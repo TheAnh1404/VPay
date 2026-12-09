@@ -416,7 +416,7 @@ export function SharedTransactionTimeline({
             Bản đồ trạng thái giao dịch & xử lý ngoại lệ
           </h2>
           <p className="mt-0.5 text-xs text-vpay-muted">
-            Tài sản ký quỹ (Circle USDC / XLM Testnet) được khóa trên hợp đồng Soroban ở mọi điểm chuyển tiếp
+            Tài sản ký quỹ (USDC / XLM Testnet) được khóa trên hợp đồng Soroban ở mọi điểm chuyển tiếp
             cho đến khi giải ngân, hoàn tiền hoặc phân chia.
           </p>
         </div>

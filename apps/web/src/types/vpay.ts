@@ -363,6 +363,8 @@ export interface AssetWalletBalance {
 }
 
 export interface LiveWalletOverview {
+  address?: string;
+  exists?: boolean;
   network: StellarNetwork;
   asset: string;
   walletBalanceXlm: string;

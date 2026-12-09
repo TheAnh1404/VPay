@@ -10,14 +10,14 @@ export const metadata: Metadata = {
     template: "%s | VPay",
   },
   description:
-    "Tạo giao dịch hàng hóa, định giá VND hoặc Circle USDC, ký quỹ an toàn bằng ví Varial trên Stellar Soroban.",
+    "Tạo giao dịch hàng hóa, định giá VND hoặc USDC, ký quỹ an toàn bằng ví Varial trên Stellar Soroban.",
   keywords: [
     "VPay",
     "Escrow",
     "Ký quỹ",
     "Stellar",
     "Soroban",
-    "Circle USDC",
+    "USDC",
     "VND",
     "Varial",
     "Web3 Việt Nam",

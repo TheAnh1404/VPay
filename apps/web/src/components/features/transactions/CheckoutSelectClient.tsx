@@ -309,7 +309,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       await loadPreflight(deal.id, wallet);
     } catch (err) {
       setErrorGuidance(
-        classifyWeb3Error(err, "Không thể kích hoạt trustline USDC Circle.")
+        classifyWeb3Error(err, "Không thể kích hoạt trustline USDC.")
       );
     } finally {
       setEnablingTrustline(false);
@@ -520,7 +520,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                 <CardTitle className="flex items-center gap-2 text-base">
                   <WalletCards className="h-4 w-4 text-vpay-emerald" />
                   {assetCode === "USDC"
-                    ? "Thanh toán ký quỹ bằng Circle USDC"
+                    ? "Thanh toán ký quỹ bằng USDC"
                     : "Thanh toán ký quỹ bằng XLM"}
                 </CardTitle>
               </CardHeader>
@@ -676,7 +676,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                         <span>
                           {hasPendingFund
                             ? "Đang có giao dịch chờ xác nhận — hãy đối soát Stellar trước khi lấy tỷ giá mới."
-                            : "Lấy tỷ giá mới để chốt chính xác số Circle USDC trước khi mở ví Varial."}
+                            : "Lấy tỷ giá mới để chốt chính xác số USDC trước khi mở ví Varial."}
                         </span>
                         {!hasPendingFund && (
                           <Button
@@ -727,7 +727,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                               )}
                               <div>
                                 <div className="font-semibold text-vpay-ink">
-                                  Trustline USDC Circle (Người mua)
+                                  Trustline USDC (Người mua)
                                 </div>
                                 <div className="text-[11px] text-vpay-muted">
                                   Issuer:{" "}
@@ -786,7 +786,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                               )}
                               <div>
                                 <div className="font-semibold text-vpay-ink">
-                                  Trustline USDC Circle (Người bán)
+                                  Trustline USDC (Người bán)
                                 </div>
                                 <div className="text-[11px] text-vpay-muted">
                                   {!preflight.seller.exists
@@ -796,7 +796,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                                       : preflight.seller.hasTrustline &&
                                           preflight.seller.trustlineAuthorized
                                         ? "Người bán sẵn sàng nhận giải ngân USDC"
-                                        : "Người bán chưa bật trustline USDC Circle — tạm khóa nạp để bảo vệ bạn"}
+                                        : "Người bán chưa bật trustline USDC — tạm khóa nạp để bảo vệ bạn"}
                                 </div>
                               </div>
                             </div>
@@ -818,7 +818,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                               )}
                               <div>
                                 <div className="font-semibold text-vpay-ink">
-                                  Số dư USDC Circle khả dụng
+                                  Số dư USDC khả dụng
                                 </div>
                                 <div className="font-mono-tabular text-[11px] text-vpay-muted">
                                   Hiện có:{" "}
@@ -831,15 +831,13 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                               </div>
                             </div>
                             {preflight.errorCode === "INSUFFICIENT_USDC" && (
-                              <a
-                                href="https://faucet.circle.com/"
-                                target="_blank"
-                                rel="noopener noreferrer"
+                              <Link
+                                href="/testnet"
                                 className="inline-flex items-center gap-1 font-semibold text-vpay-emerald hover:underline"
                               >
-                                Circle Testnet Faucet
+                                Kiểm tra ví Testnet
                                 <ExternalLink className="h-3 w-3" />
-                              </a>
+                              </Link>
                             )}
                           </div>
                         </>
@@ -932,7 +930,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                             disabled={enablingTrustline}
                             onClick={() => void handleEnableTrustline()}
                           >
-                            Kích hoạt USDC Circle
+                            Kích hoạt USDC
                           </Button>
                         )}
                         {errorGuidance.recovery === "refresh_quote" &&

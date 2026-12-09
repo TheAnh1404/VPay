@@ -107,9 +107,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
     setClaimGuidance(null);
     try {
       await escrowService.enableUsdcTrustline(address, order.escrowIssuer || undefined);
-      setStatusMessage("Đã kích hoạt trustline USDC Circle thành công. Bạn có thể ký nhận tiền ngay.");
+      setStatusMessage("Đã kích hoạt trustline USDC thành công. Bạn có thể ký nhận tiền ngay.");
     } catch (err) {
-      setClaimGuidance(classifyWeb3Error(err, "Không thể kích hoạt trustline USDC Circle."));
+      setClaimGuidance(classifyWeb3Error(err, "Không thể kích hoạt trustline USDC."));
     } finally {
       setEnablingTrustline(false);
     }
@@ -216,7 +216,7 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                   disabled={enablingTrustline}
                   onClick={() => void handleEnableTrustline(claimAddress)}
                 >
-                  {enablingTrustline ? "Đang mở Varial..." : "Kích hoạt USDC Circle"}
+                  {enablingTrustline ? "Đang mở Varial..." : "Kích hoạt USDC"}
                 </Button>
               )}
               {claimGuidance.recovery === "reconcile" && (

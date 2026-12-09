@@ -63,7 +63,7 @@ export function HeroEscrowPreview({
         <div className="z-20 hidden items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-primary-foreground shadow-elevated sm:absolute sm:-bottom-4 sm:-right-3 sm:inline-flex">
           <ShieldCheck className="h-4 w-4 text-vpay-lime" />
           <span className="text-xs font-semibold">
-            Circle USDC • Phí nền tảng 0%
+            USDC • Phí nền tảng 0%
           </span>
         </div>
       </div>
@@ -174,7 +174,7 @@ export function HeroEscrowPreview({
                 </p>
                 <p className="mt-0.5 text-xs text-vpay-muted">
                   {previewConfirmed
-                    ? "Hợp đồng Soroban đã quyết toán 100% Circle USDC về ví người bán."
+                    ? "Hợp đồng Soroban đã quyết toán 100% USDC về ví người bán."
                     : "Người mua kiểm tra hàng trước khi xác nhận giải ngân. Còn lại:"}
                 </p>
                 {!previewConfirmed && (

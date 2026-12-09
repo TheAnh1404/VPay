@@ -20,7 +20,7 @@ import styles from "./landing.module.css";
 
 const faqItems: FaqItem[] = [
   { id: "tien-ky-quy", question: "Tiền ký quỹ được giữ ở đâu?", answer: "Khi lệnh nạp được xác nhận, khoản ký quỹ được giữ trong hợp đồng Soroban trên Stellar Testnet. Hai bên có thể đối chiếu trạng thái qua biên nhận giao dịch." },
-  { id: "vi-thu-nghiem", question: "Tôi cần gì để ký quỹ bằng USDC?", answer: "Khi hợp đồng USDC được kích hoạt, hai ví cần bật trustline Circle USDC trên Stellar Testnet. Người mua cũng cần có USDC để ký quỹ và XLM thử nghiệm để trả phí mạng." },
+  { id: "vi-thu-nghiem", question: "Tôi cần gì để ký quỹ bằng USDC?", answer: "Khi hợp đồng USDC được kích hoạt, hai ví cần bật trustline USDC trên Stellar Testnet. Người mua cũng cần có USDC để ký quỹ và XLM thử nghiệm để trả phí mạng." },
   { id: "sau-giao-hang", question: "Khi nào người bán nhận được tiền?", answer: "Khoản tiền được giải ngân theo điều khoản đã chấp nhận. Người mua có thể xác nhận sau khi kiểm tra hàng, hoặc hệ thống có thể giải ngân khi hết thời hạn hậu kiểm mà không có tranh chấp." },
   { id: "khi-co-tranh-chap", question: "Nếu hàng có vấn đề thì sao?", answer: "Người mua có thể mở tranh chấp trong thời hạn áp dụng. Khoản ký quỹ tiếp tục được giữ trong lúc hai bên gửi bằng chứng để xử lý." },
 ];

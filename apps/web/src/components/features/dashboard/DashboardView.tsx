@@ -187,7 +187,7 @@ export function DashboardView() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="emerald" className="gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
-                  Stellar Testnet • Circle USDC &amp; Soroban Escrow
+                  Stellar Testnet • USDC &amp; Soroban Escrow
                 </Badge>
                 {user?.address && (
                   <Badge variant="outline" className="font-mono-tabular">
@@ -264,7 +264,7 @@ export function DashboardView() {
                 Tài khoản chưa liên kết ví Stellar
               </div>
               <p className="text-xs text-vpay-muted">
-                Kết nối ví Varial (Freighter) để tạo giao dịch, bật trustline Circle USDC và ký xác nhận trên Stellar Testnet.
+                Kết nối ví Varial (Freighter) để tạo giao dịch, bật trustline USDC và ký xác nhận trên Stellar Testnet.
               </p>
             </div>
             <Button

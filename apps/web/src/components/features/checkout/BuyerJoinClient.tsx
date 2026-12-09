@@ -408,7 +408,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                     <span>
                       Chuẩn bị ví Varial trên {invite.network === "PUBLIC" ? "Stellar Mainnet" : "Stellar Testnet"}.
                       {assetCode === "USDC"
-                        ? " Ví cần kích hoạt và có đủ Circle USDC để ký quỹ, cùng XLM để trả phí mạng."
+                        ? " Ví cần kích hoạt và có đủ USDC để ký quỹ, cùng XLM để trả phí mạng."
                         : " Ví cần đủ XLM cho khoản ký quỹ và phí mạng."}
                     </span>
                   </div>

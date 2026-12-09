@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ExternalLink,
+  RefreshCw,
   Shield,
   User,
   Wallet,
@@ -28,10 +30,12 @@ import { useAccount } from "@/components/live/session";
 import { IdentityVerificationCard } from "@/components/features/auth/IdentityVerificationCard";
 import { NotificationPreferencesCard } from "@/components/features/auth/NotificationPreferencesCard";
 import { CopyButton } from "@/components/features/checkout/CopyButton";
-import { truncateMiddle } from "@/lib/formatters";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { formatAssetFromBaseUnits, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { api } from "@/services/stellar.service";
+import type { LiveWalletOverview } from "@/types/vpay";
 
 export function SettingsClient() {
   const session = useAccount();
@@ -44,12 +48,79 @@ export function SettingsClient() {
   const [sendingVerification, setSendingVerification] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
   const [connectingWallet, setConnectingWallet] = useState(false);
+  const [walletDetails, setWalletDetails] = useState<Record<string, LiveWalletOverview>>({});
+  const [walletErrors, setWalletErrors] = useState<Record<string, string>>({});
+  const [loadingWallets, setLoadingWallets] = useState(false);
+  const [enablingTrustlineFor, setEnablingTrustlineFor] = useState<string | null>(null);
 
-  const linkedWallets = user.wallets?.length
-    ? user.wallets
-    : user.address
-      ? [user.address]
-      : [];
+  const linkedWallets = useMemo(
+    () =>
+      user.wallets?.length
+        ? user.wallets
+        : user.address
+          ? [user.address]
+          : [],
+    [user.address, user.wallets]
+  );
+
+  const loadWalletBalances = useCallback(async () => {
+    if (linkedWallets.length === 0) {
+      setWalletDetails({});
+      setWalletErrors({});
+      return;
+    }
+    setLoadingWallets(true);
+    try {
+      const results = await Promise.allSettled(
+        linkedWallets.map(async (address) => ({
+          address,
+          data: await escrowService.getWallet(address),
+        }))
+      );
+      const nextDetails: Record<string, LiveWalletOverview> = {};
+      const nextErrors: Record<string, string> = {};
+      results.forEach((result, idx) => {
+        const address = linkedWallets[idx];
+        if (result.status === "fulfilled") {
+          nextDetails[address] = result.value.data;
+        } else {
+          nextErrors[address] =
+            result.reason instanceof Error
+              ? result.reason.message
+              : "Không thể truy vấn số dư ví trên Horizon Testnet.";
+        }
+      });
+      setWalletDetails(nextDetails);
+      setWalletErrors(nextErrors);
+    } finally {
+      setLoadingWallets(false);
+    }
+  }, [linkedWallets]);
+
+  useEffect(() => {
+    void loadWalletBalances();
+  }, [loadWalletBalances]);
+
+  async function handleEnableTrustline(address: string, issuer?: string) {
+    setError("");
+    setNotice("");
+    setEnablingTrustlineFor(address);
+    try {
+      await escrowService.enableUsdcTrustline(address, issuer);
+      await loadWalletBalances();
+      setNotice(
+        `Đã kích hoạt trustline USDC cho ví ${truncateMiddle(address, 6, 4)} thành công.`
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Không thể kích hoạt trustline USDC."
+      );
+    } finally {
+      setEnablingTrustlineFor(null);
+    }
+  }
 
   async function handleConnectWallet() {
     setError("");
@@ -218,42 +289,212 @@ export function SettingsClient() {
           <div className="space-y-3 rounded-xl border border-border bg-surface-low p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                Ví đã dùng trên Stellar Testnet
+                Ví &amp; số dư trên Stellar Testnet
               </div>
-              {!user.disabled && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={linkedWallets.length === 0 ? "accent" : "outline"}
-                  disabled={connectingWallet}
-                  onClick={() => void handleConnectWallet()}
-                >
-                  {connectingWallet ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <WalletCards className="h-3.5 w-3.5" />
-                  )}
-                  {connectingWallet
-                    ? "Đang kết nối…"
-                    : linkedWallets.length === 0
-                      ? "Kết nối ví Varial"
-                      : user.email
-                        ? "Liên kết thêm ví"
-                        : "Đổi / xác thực lại ví"}
-                </Button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {linkedWallets.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loadingWallets}
+                    onClick={() => void loadWalletBalances()}
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${loadingWallets ? "animate-spin" : ""}`}
+                    />
+                    {loadingWallets ? "Đang tải…" : "Làm mới số dư"}
+                  </Button>
+                )}
+                {!user.disabled && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={linkedWallets.length === 0 ? "accent" : "outline"}
+                    disabled={connectingWallet}
+                    onClick={() => void handleConnectWallet()}
+                  >
+                    {connectingWallet ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <WalletCards className="h-3.5 w-3.5" />
+                    )}
+                    {connectingWallet
+                      ? "Đang kết nối…"
+                      : linkedWallets.length === 0
+                        ? "Kết nối ví Varial"
+                        : user.email
+                          ? "Liên kết thêm ví"
+                          : "Đổi / xác thực lại ví"}
+                  </Button>
+                )}
+              </div>
             </div>
-            {linkedWallets.map((address) => (
-              <div
-                key={address}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-lowest px-3 py-2"
-              >
-                <code className="break-all font-mono-tabular text-xs font-bold text-vpay-ink">
-                  {address}
-                </code>
-                <CopyButton value={address} label="Sao chép" size="sm" />
-              </div>
-            ))}
+            {linkedWallets.map((address) => {
+              const detail = walletDetails[address];
+              const walletErr = walletErrors[address];
+              const hasTrustline = Boolean(
+                detail?.usdcTrustlineExists && detail?.usdcTrustlineAuthorized
+              );
+              const xlmSpendable = BigInt(detail?.xlmSpendableStroops ?? "0");
+              const trustlineMinXlm =
+                BigInt(detail?.changeTrustReserveStroops ?? "5000000") + 1000n;
+              const enoughXlmForTrustline = xlmSpendable >= trustlineMinXlm;
+              const isEnablingThis = enablingTrustlineFor === address;
+
+              return (
+                <div
+                  key={address}
+                  className="space-y-2.5 rounded-lg border border-border bg-surface-lowest p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <code className="break-all font-mono-tabular text-xs font-bold text-vpay-ink">
+                      {address}
+                    </code>
+                    <CopyButton value={address} label="Sao chép" size="sm" />
+                  </div>
+
+                  {loadingWallets && !detail && !walletErr ? (
+                    <p className="text-xs text-vpay-muted">
+                      Đang truy vấn số dư USDC &amp; XLM từ Horizon Testnet…
+                    </p>
+                  ) : walletErr ? (
+                    <p className="text-xs text-vpay-danger">{walletErr}</p>
+                  ) : detail?.exists === false ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-50/50 px-3 py-2 text-xs">
+                      <span className="text-amber-900">
+                        Ví chưa được kích hoạt (chưa có XLM) trên Stellar Testnet.
+                      </span>
+                      <a
+                        href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(address)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-vpay-emerald underline"
+                      >
+                        Nạp XLM via Friendbot
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  ) : detail ? (
+                    <div className="space-y-2.5">
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <div className="rounded-md border border-border bg-surface-low p-2.5">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                            USDC Testnet
+                          </div>
+                          <EscrowAmount
+                            amount={
+                              detail.walletBalanceUsdcMinor ??
+                              detail.walletBalanceUsdc ??
+                              "0"
+                            }
+                            asset="USDC"
+                            unit={detail.walletBalanceUsdcMinor ? "base" : "decimal"}
+                            size="sm"
+                            className="mt-1"
+                          />
+                          {detail.balancesByAsset?.USDC && (
+                            <p className="mt-1 font-mono-tabular text-[11px] text-vpay-muted">
+                              Khả dụng:{" "}
+                              {formatAssetFromBaseUnits(
+                                detail.balancesByAsset.USDC.spendableMinor,
+                                "USDC",
+                                { showUnit: true }
+                              )}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="rounded-md border border-border bg-surface-low p-2.5">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                            XLM (Gas &amp; Dự trữ)
+                          </div>
+                          <EscrowAmount
+                            amount={
+                              detail.walletBalanceXlmStroops ??
+                              detail.walletBalanceXlm
+                            }
+                            asset="XLM"
+                            unit={detail.walletBalanceXlmStroops ? "base" : "decimal"}
+                            size="sm"
+                            className="mt-1"
+                          />
+                          {detail.xlmSpendableStroops && (
+                            <p className="mt-1 font-mono-tabular text-[11px] text-vpay-muted">
+                              Khả dụng:{" "}
+                              {formatAssetFromBaseUnits(
+                                detail.xlmSpendableStroops,
+                                "XLM",
+                                { showUnit: true }
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant={hasTrustline ? "emerald" : "warning"}>
+                            {hasTrustline
+                              ? "Trustline USDC đã bật"
+                              : "Chưa bật Trustline USDC"}
+                          </Badge>
+                          {Boolean(
+                            detail.wrongIssuerUsdcCount &&
+                              detail.wrongIssuerUsdcCount > 0
+                          ) && (
+                            <span className="font-medium text-vpay-danger">
+                              {detail.wrongIssuerUsdcCount} USDC khác issuer
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!hasTrustline &&
+                            (enoughXlmForTrustline ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="accent"
+                                disabled={isEnablingThis || enablingTrustlineFor !== null}
+                                onClick={() =>
+                                  void handleEnableTrustline(address, detail.usdcIssuer)
+                                }
+                              >
+                                {isEnablingThis
+                                  ? "Đang mở Varial…"
+                                  : "Kích hoạt USDC (+0,5 XLM)"}
+                              </Button>
+                            ) : (
+                              <a
+                                href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(address)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-vpay-emerald underline"
+                              >
+                                Nạp XLM via Friendbot
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ))}
+                          <Link
+                            href={VPAY_ROUTES.APP_FINANCE}
+                            className="font-semibold text-vpay-emerald hover:underline"
+                          >
+                            Ví &amp; Biên nhận
+                          </Link>
+                          <Link
+                            href={VPAY_ROUTES.TESTNET}
+                            className="font-semibold text-vpay-muted hover:text-vpay-ink hover:underline"
+                          >
+                            Trợ giúp Testnet
+                          </Link>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
             {linkedWallets.length === 0 && (
               <p className="text-xs text-vpay-muted">
                 Chưa có ví nào. Kết nối ví Varial (Freighter) để tạo giao dịch, bật trustline USDC và nhận giải ngân.

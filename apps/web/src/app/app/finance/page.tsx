@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <AppShell
       pageTitle="Ví USDC/XLM & Biên nhận"
-      pageSubtitle="Theo dõi số dư Circle USDC, XLM trả phí mạng trên Horizon và lịch sử lệnh Soroban."
+      pageSubtitle="Theo dõi số dư USDC, XLM trả phí mạng trên Horizon và lịch sử lệnh Soroban."
     >
       <FinanceOverviewView />
     </AppShell>

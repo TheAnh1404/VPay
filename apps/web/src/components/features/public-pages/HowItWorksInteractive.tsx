@@ -45,7 +45,7 @@ const ROLE_PERSPECTIVES = [
     headline: "Ký nạp USDC / XLM bằng Varial, bảo vệ trọn cửa sổ hậu kiểm",
     points: [
       "Xem trước toàn bộ điều khoản, cam kết và hạn trả hàng trước khi giữ chỗ.",
-      "Circle USDC / XLM khóa trong Soroban Smart Contract — người bán không thể tự ý rút trước khi giao.",
+      "USDC / XLM khóa trong Soroban Smart Contract — người bán không thể tự ý rút trước khi giao.",
       "Có đủ thời gian hậu kiểm thực tế để xác nhận hài lòng hoặc mở khiếu nại on-chain.",
       "Có thể yêu cầu hủy (request_cancel) nếu người bán chưa bàn giao hàng cho vận chuyển.",
     ],
@@ -58,7 +58,7 @@ const ROLE_PERSPECTIVES = [
     icon: Store,
     headline: "Chỉ gửi hàng khi tiền đã khóa on-chain, quyết toán minh bạch",
     points: [
-      "Tạo điều khoản chuẩn hóa theo Circle USDC hoặc VND quy đổi USDC và phát hành liên kết mời.",
+      "Tạo điều khoản chuẩn hóa theo USDC hoặc VND quy đổi USDC và phát hành liên kết mời.",
       "Chỉ khai báo vận đơn gửi hàng sau khi contract xác nhận trạng thái Funded.",
       "Mọi mốc giao hàng và đếm ngược hậu kiểm được đồng bộ tự động qua worker.",
       "Nếu hết hạn hậu kiểm không có khiếu nại, tiền ký quỹ được giải ngân tự động.",
@@ -93,7 +93,7 @@ export function HowItWorksInteractive() {
       actor: "Người bán",
       title: "Thiết lập điều khoản & Tạo liên kết mời",
       summary:
-        "Người bán khai báo sản phẩm, giá trị Circle USDC hoặc VND quy đổi USDC, cam kết tình trạng và chính sách trả hàng để nhận mã mời bảo mật.",
+        "Người bán khai báo sản phẩm, giá trị USDC hoặc VND quy đổi USDC, cam kết tình trạng và chính sách trả hàng để nhận mã mời bảo mật.",
       protectionHighlight:
         "Mọi điều khoản được băm SHA-256 gắn với phiên bản v1 — chống sửa đổi lén sau khi người mua xem.",
       stellarAction: "POST /api/v1/transactions (version + terms hash)",
@@ -271,7 +271,7 @@ export function HowItWorksInteractive() {
                     </code>
                   </div>
                   <p className="mt-2 text-xs text-vpay-muted">
-                    Tất cả giao dịch sử dụng Circle USDC / XLM trên Stellar Testnet và chữ ký
+                    Tất cả giao dịch sử dụng USDC / XLM trên Stellar Testnet và chữ ký
                     Varial SEP-53, giúp kiểm chứng độc lập trên Stellar Explorer.
                   </p>
                 </div>

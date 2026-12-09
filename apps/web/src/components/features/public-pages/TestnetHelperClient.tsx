@@ -102,11 +102,11 @@ export function TestnetHelperClient() {
         activeAddress,
         wallet?.usdcIssuer || policy?.usdcIssuer
       );
-      setNotice("Đã kích hoạt trustline Circle USDC trên Stellar Testnet thành công.");
+      setNotice("Đã kích hoạt trustline USDC trên Stellar Testnet thành công.");
       await loadInfo(true);
     } catch (err) {
       setErrorGuidance(
-        classifyWeb3Error(err, "Không thể kích hoạt trustline Circle USDC.")
+        classifyWeb3Error(err, "Không thể kích hoạt trustline USDC.")
       );
     } finally {
       setEnablingTrustline(false);
@@ -131,14 +131,14 @@ export function TestnetHelperClient() {
           <div className="space-y-1.5">
             <Badge variant="emerald">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Stellar Testnet • Circle USDC Preflight
+              Stellar Testnet • USDC Preflight
             </Badge>
             <h1 className="text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
               Trợ giúp &amp; Chuẩn bị ví USDC trên Stellar Testnet
             </h1>
             <p className="max-w-2xl text-sm text-vpay-muted">
               Kiểm tra cấu hình hợp đồng Soroban USDC, nhận XLM Testnet (Friendbot), kích hoạt
-              trustline Circle USDC và nhận USDC thử nghiệm trước khi tạo hoặc ký quỹ giao dịch.
+              trustline USDC và kiểm tra số dư thử nghiệm trước khi tạo hoặc ký quỹ giao dịch.
             </p>
           </div>
           <Button
@@ -175,10 +175,10 @@ export function TestnetHelperClient() {
               <CardHeader className="border-b border-border pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <WalletCards className="h-4 w-4 text-vpay-emerald" />
-                  1. Kiểm tra ví Varial &amp; Trustline Circle USDC
+                  1. Kiểm tra ví Varial &amp; Trustline USDC
                 </CardTitle>
                 <CardDescription>
-                  Cần tối thiểu 1 XLM kích hoạt tài khoản + 0,5 XLM dự trữ cho trustline Circle USDC và phí mạng Soroban.
+                  Cần tối thiểu 1 XLM kích hoạt tài khoản + 0,5 XLM dự trữ cho trustline USDC và phí mạng Soroban.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 pt-5 text-xs">
@@ -236,7 +236,7 @@ export function TestnetHelperClient() {
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="rounded-xl border border-border bg-surface-low p-3.5">
                             <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
-                              Số dư Circle USDC
+                              Số dư USDC
                             </div>
                             <EscrowAmount
                               amount={wallet.walletBalanceUsdcMinor ?? wallet.walletBalanceUsdc ?? "0"}
@@ -283,8 +283,8 @@ export function TestnetHelperClient() {
                             <div>
                               <div className="font-semibold text-vpay-ink">
                                 {hasTrustline
-                                  ? "Trustline Circle USDC đã kích hoạt"
-                                  : "Ví chưa kích hoạt trustline Circle USDC"}
+                                  ? "Trustline USDC đã kích hoạt"
+                                  : "Ví chưa kích hoạt trustline USDC"}
                               </div>
                               <div className="text-[11px] text-vpay-muted">
                                 Ví: <code className="font-mono-tabular">{truncateMiddle(activeAddress, 8, 6)}</code>
@@ -317,7 +317,7 @@ export function TestnetHelperClient() {
                             <AlertTitle>Cần nạp XLM Testnet trước khi bật trustline</AlertTitle>
                             <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
                               <span>
-                                Ví cần ít nhất 0,5 XLM khả dụng để mở trustline Circle USDC và trả phí mạng.
+                                Ví cần ít nhất 0,5 XLM khả dụng để mở trustline USDC và trả phí mạng.
                               </span>
                               <a
                                 href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(activeAddress)}`}
@@ -345,7 +345,7 @@ export function TestnetHelperClient() {
               <CardHeader className="border-b border-border pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Coins className="h-4 w-4 text-vpay-emerald" />
-                  2. Nhận XLM &amp; Circle USDC thử nghiệm
+                  2. Nhận XLM &amp; Chuẩn bị USDC thử nghiệm
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3 pt-4 text-xs">
@@ -372,19 +372,18 @@ export function TestnetHelperClient() {
 
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-low p-3.5">
                   <div>
-                    <div className="font-semibold text-vpay-ink">Bước B: Nhận Circle Testnet USDC</div>
-                    <div className="text-vpay-muted">Chọn mạng Stellar Testnet trên Circle Faucet và dán địa chỉ ví của bạn.</div>
+                    <div className="font-semibold text-vpay-ink">Bước B: Kiểm tra đồng USDC đang cấu hình</div>
+                    <div className="text-vpay-muted">
+                      Hệ thống đang sử dụng đồng USDC từ issuer{" "}
+                      <code className="font-mono-tabular">
+                        {usdcIssuer ? truncateMiddle(usdcIssuer, 8, 6) : "mặc định"}
+                      </code>{" "}
+                      trên Stellar Testnet. Đảm bảo ví đã bật trustline và có đủ số dư.
+                    </div>
                   </div>
-                  <Button variant="outline" size="sm" asChild>
-                    <a
-                      href="https://faucet.circle.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Circle USDC Faucet
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  </Button>
+                  {usdcIssuer && (
+                    <CopyButton value={usdcIssuer} label="Sao chép Issuer" size="sm" />
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -468,7 +467,7 @@ export function TestnetHelperClient() {
                 {usdcIssuer && (
                   <div className="space-y-1 rounded-lg bg-surface-low p-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-vpay-muted">Circle Testnet USDC Issuer</span>
+                      <span className="text-vpay-muted">Testnet USDC Issuer</span>
                       <CopyButton value={usdcIssuer} label="Sao chép" size="sm" />
                     </div>
                     <code className="block break-all font-mono-tabular text-[11px] text-vpay-ink">

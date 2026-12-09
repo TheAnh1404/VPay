@@ -204,7 +204,7 @@ export function AdminPolicyView() {
               <AlertTitle>
                 {policy.registryError
                   ? "Lỗi cấu hình registry hợp đồng Soroban"
-                  : "Chưa kích hoạt hợp đồng ký quỹ Circle USDC trên Testnet"}
+                  : "Chưa kích hoạt hợp đồng ký quỹ USDC trên Testnet"}
               </AlertTitle>
               <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span>

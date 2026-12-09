@@ -151,13 +151,13 @@ export function FinanceOverviewView() {
     setTrustlineError("");
     try {
       await escrowService.enableUsdcTrustline(address, wallet.usdcIssuer);
-      setTrustlineMessage("Đã kích hoạt trustline USDC Circle thành công.");
+      setTrustlineMessage("Đã kích hoạt trustline USDC thành công.");
       await loadFinance(true);
     } catch (err) {
       setTrustlineError(
         err instanceof Error
           ? err.message
-          : "Không thể kích hoạt trustline USDC Circle."
+          : "Không thể kích hoạt trustline USDC."
       );
     } finally {
       setEnablingTrustline(false);
@@ -245,7 +245,7 @@ export function FinanceOverviewView() {
                 Chưa có ví Stellar nào được liên kết
               </div>
               <p className="text-xs text-vpay-muted">
-                Kết nối ví Varial (Freighter) để xem số dư XLM / Circle USDC và kích hoạt trustline nhận thanh toán.
+                Kết nối ví Varial (Freighter) để xem số dư XLM / USDC và kích hoạt trustline nhận thanh toán.
               </p>
             </div>
             {!user.disabled && (
@@ -279,12 +279,12 @@ export function FinanceOverviewView() {
       {/* 4 Wallet & Escrow Metric Cards (USDC & XLM strictly separated) */}
       {wallet && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {/* Card 1: Circle USDC Balance & Trustline */}
+          {/* Card 1: USDC Balance & Trustline */}
           <Card className="border-vpay-emerald/30 bg-surface-lowest">
             <CardContent className="flex flex-col justify-between gap-3 p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                  Số dư USDC Circle
+                  Số dư USDC
                 </span>
                 <Wallet className="h-4 w-4 text-vpay-emerald" />
               </div>
@@ -321,7 +321,7 @@ export function FinanceOverviewView() {
                 </Badge>
                 {Boolean(wallet.wrongIssuerUsdcCount && wallet.wrongIssuerUsdcCount > 0) && (
                   <p className="text-[11px] font-medium text-vpay-danger">
-                    Phát hiện {wallet.wrongIssuerUsdcCount} token USDC khác issuer Circle (không hợp lệ).
+                    Phát hiện {wallet.wrongIssuerUsdcCount} token USDC khác issuer đang cấu hình (không hợp lệ).
                   </p>
                 )}
                 {(!wallet.usdcTrustlineExists ||

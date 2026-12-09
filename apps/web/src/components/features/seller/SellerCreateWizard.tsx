@@ -225,13 +225,13 @@ export function SellerCreateWizard() {
       const updatedWallet = await escrowService.getWallet(payoutWallet).catch(() => null);
       if (updatedWallet) setWallet(updatedWallet);
       setTrustlineNotice(
-        "Đã kích hoạt trustline USDC Circle cho ví người bán thành công."
+        "Đã kích hoạt trustline USDC cho ví người bán thành công."
       );
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : "Không thể kích hoạt trustline USDC Circle."
+          : "Không thể kích hoạt trustline USDC."
       );
     } finally {
       setEnablingTrustline(false);
@@ -432,10 +432,10 @@ export function SellerCreateWizard() {
       {sellerMissingUsdcTrustline && (
         <Alert variant="warning">
           <WalletCards className="h-4 w-4" />
-          <AlertTitle>Ví người bán chưa kích hoạt trustline USDC Circle</AlertTitle>
+          <AlertTitle>Ví người bán chưa kích hoạt trustline USDC</AlertTitle>
           <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-3 text-xs">
             <span>
-              Để người mua ký quỹ và bạn nhận giải ngân USDC Circle (
+              Để người mua ký quỹ và bạn nhận giải ngân USDC (
               <code className="font-mono-tabular">
                 {truncateMiddle(policy?.usdcIssuer || "", 6, 4)}
               </code>
@@ -458,7 +458,7 @@ export function SellerCreateWizard() {
                       Đang mở Varial...
                     </>
                   ) : (
-                    "Kích hoạt USDC Circle (1-click)"
+                    "Kích hoạt USDC (1-click)"
                   )}
                 </Button>
               )}
@@ -538,7 +538,7 @@ export function SellerCreateWizard() {
                       }`}
                     >
                       <div className="text-xs font-bold text-vpay-ink">
-                        Ký quỹ trực tiếp bằng Circle USDC
+                        Ký quỹ trực tiếp bằng USDC
                       </div>
                       <div className="mt-1 text-[11px] text-vpay-muted">
                         {usdcAvailable
@@ -561,7 +561,7 @@ export function SellerCreateWizard() {
                           Niêm yết VND, ký quỹ USDC
                         </div>
                         <div className="mt-1 text-[11px] text-vpay-muted">
-                          Hệ thống chốt tỷ giá Circle USDC khi người mua thanh toán.
+                          Hệ thống chốt tỷ giá USDC khi người mua thanh toán.
                         </div>
                       </button>
                     )}
@@ -620,7 +620,7 @@ export function SellerCreateWizard() {
                         ))}
                       </div>
                       <p className="text-[11px] text-vpay-muted">
-                        Quy đổi sang Circle USDC làm tròn lên ở chữ số thập phân thứ 7 theo tỷ giá khóa
+                        Quy đổi sang USDC làm tròn lên ở chữ số thập phân thứ 7 theo tỷ giá khóa
                         {policy?.fx
                           ? ` (hiệu lực ${policy.fx.quoteTtlSeconds}s, spread ${(policy.fx.spreadBps / 100).toFixed(2)}%).`
                           : "."}
@@ -845,7 +845,7 @@ export function SellerCreateWizard() {
                           {formatVndInteger(parsedVnd)}
                         </div>
                         <div className="text-xs font-medium text-vpay-emerald-deep">
-                          Ký quỹ bằng Circle USDC (khóa tỷ giá khi mua)
+                          Ký quỹ bằng USDC (khóa tỷ giá khi mua)
                         </div>
                       </div>
                     ) : (
@@ -1002,7 +1002,7 @@ export function SellerCreateWizard() {
               <div className="flex justify-between">
                 <span className="text-vpay-muted">Tài sản ký quỹ</span>
                 <span className="font-mono-tabular font-semibold text-vpay-ink">
-                  {escrowAsset === "USDC" ? "Circle USDC (SAC)" : "XLM (Legacy)"}
+                  {escrowAsset === "USDC" ? "USDC (SAC)" : "XLM (Legacy)"}
                 </span>
               </div>
               <div className="flex justify-between">
