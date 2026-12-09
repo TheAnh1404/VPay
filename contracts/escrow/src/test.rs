@@ -8,9 +8,18 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_min_ttl(None)
+    }
+
+    fn with_min_ttl(min_ttl: Option<u32>) -> Self {
         let e = Env::default();
         e.mock_all_auths();
-        e.ledger().with_mut(|l| l.timestamp = 1000);
+        e.ledger().with_mut(|l| {
+            l.timestamp = 1000;
+            if let Some(ttl) = min_ttl {
+                l.min_persistent_entry_ttl = ttl;
+            }
+        });
         let issuer = Address::generate(&e);
         let asset = e.register_stellar_asset_contract_v2(issuer).address();
         let buyer = Address::generate(&e);
@@ -177,19 +186,19 @@ fn resolver_and_inspector_signatures_are_distinct() {
     assert_eq!(auths[0].0, f.seller);
 }
 
+#[contract]
+struct SixDecimalToken;
+
+#[contractimpl]
+impl SixDecimalToken {
+    pub fn decimals(_e: Env) -> u32 {
+        6
+    }
+}
+
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn deployment_rejects_token_with_different_decimals() {
-    #[contract]
-    struct SixDecimalToken;
-
-    #[contractimpl]
-    impl SixDecimalToken {
-        pub fn decimals(_e: Env) -> u32 {
-            6
-        }
-    }
-
     let e = Env::default();
     let token = e.register(SixDecimalToken, ());
     let coordinator = Address::generate(&e);
@@ -722,7 +731,7 @@ fn split_with_frozen_buyer_pays_seller_and_preserves_claim() {
 
 #[test]
 fn split_with_both_parties_frozen_isolates_claims_and_extends_ttls() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::with_min_ttl(Some(518_400));
     let total: i128 = 10_000_000;
     let buyer_award: i128 = 2_500_000;
     let seller_award: i128 = total - buyer_award;
@@ -740,9 +749,24 @@ fn split_with_both_parties_frozen_isolates_claims_and_extends_ttls() {
     assert_eq!(f.c().unclaimed(&f.id, &f.buyer), buyer_award);
     assert_eq!(f.c().unclaimed(&f.id, &f.seller), seller_award);
 
-    // Advance ledgers and verify maintain keeps both unclaimed entries alive.
-    f.e.ledger().with_mut(|l| l.sequence_number += 200_000);
+    // Advance ledgers past half of ttl_target (518_400 / 2 = 259_200) while keeping SAC alive,
+    // then verify maintain() bumps both unclaimed entries' TTLs.
+    f.e.ledger().with_mut(|l| l.sequence_number += 300_000);
+    let (buyer_ttl_before, seller_ttl_before) = f.e.as_contract(&f.contract, || {
+        (
+            f.e.storage().persistent().get_ttl(&ClaimKey::Unclaimed(f.id.clone(), f.buyer.clone())),
+            f.e.storage().persistent().get_ttl(&ClaimKey::Unclaimed(f.id.clone(), f.seller.clone())),
+        )
+    });
     f.c().maintain(&f.id);
+    let (buyer_ttl_after, seller_ttl_after) = f.e.as_contract(&f.contract, || {
+        (
+            f.e.storage().persistent().get_ttl(&ClaimKey::Unclaimed(f.id.clone(), f.buyer.clone())),
+            f.e.storage().persistent().get_ttl(&ClaimKey::Unclaimed(f.id.clone(), f.seller.clone())),
+        )
+    });
+    assert!(buyer_ttl_after > buyer_ttl_before);
+    assert!(seller_ttl_after > seller_ttl_before);
 
     // Reauthorize seller only; seller claims their own share while buyer's share remains intact.
     sac_admin.set_authorized(&f.seller, &true);
