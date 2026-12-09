@@ -67,7 +67,7 @@ import {
   restoreSellerInvitation,
   sellerInvitation,
 } from "./deals.mjs";
-import { fxConfig } from "./fx.mjs";
+import { fetchFxSnapshot, fxConfig } from "./fx.mjs";
 import { carrier, label, logisticsMode } from "./logistics.mjs";
 import { accountMailEnabled } from "./mail.mjs";
 import {
@@ -151,10 +151,23 @@ export async function handle(req, rawPath = []) {
       );
     if (!post && path[0] === "invites" && path.length === 2)
       return json(await preview(path[1]));
+    if (!post && key === "fx") {
+      const snap = await fetchFxSnapshot();
+      return json({
+        vndPerUsdc: snap.fxRateDisplay,
+        fxRateNum: snap.fxRateNum,
+        fxRateDen: snap.fxRateDen,
+        spreadBps: snap.spreadBps,
+        sources: snap.sources,
+        fetchedAt: snap.fetchedAt,
+        mode: snap.mode,
+      });
+    }
     if (!post && key === "policy") {
-      const [policy, stellarInfo] = await Promise.all([
+      const [policy, stellarInfo, fxSnap] = await Promise.all([
         currentPolicy(),
         stellarPolicyInfo(),
+        fetchFxSnapshot().catch(() => null),
       ]);
       const fx = fxConfig();
       return json({
@@ -168,6 +181,15 @@ export async function handle(req, rawPath = []) {
           spreadBps: fx.spreadBps,
           maxSlippageBps: fx.maxSlippageBps,
           mode: fx.mode,
+          ...(fxSnap
+            ? {
+                vndPerUsdc: fxSnap.fxRateDisplay,
+                fxRateNum: fxSnap.fxRateNum,
+                fxRateDen: fxSnap.fxRateDen,
+                fetchedAt: fxSnap.fetchedAt,
+                sources: fxSnap.sources,
+              }
+            : {}),
         },
       });
     }
@@ -326,6 +348,9 @@ export async function handle(req, rawPath = []) {
         usdcIssuer: issuer,
         usdcTrustlineExists: acct.usdcTrustline.exists,
         usdcTrustlineAuthorized: acct.usdcTrustline.authorized,
+        wrongIssuerUsdcCount: acct.wrongIssuerUsdcCount,
+        changeTrustReserveStroops: "5000000",
+        estimatedFeeStroops: "1000000",
         walletBalanceUsdc: minorToDecimal(acct.usdcTrustline.balanceMinor),
         walletBalanceUsdcMinor: acct.usdcTrustline.balanceMinor,
         buyerLockedStroops: portfolio.buyerLockedStroops,
@@ -350,6 +375,8 @@ export async function handle(req, rawPath = []) {
             trustlineAuthorized: acct.usdcTrustline.authorized,
             walletMinor: acct.usdcTrustline.balanceMinor,
             spendableMinor: acct.usdcTrustline.spendableMinor,
+            receivingRoomMinor: acct.usdcTrustline.receivingRoomMinor,
+            limitMinor: acct.usdcTrustline.limitMinor,
             buyerLockedMinor: usdcTotals?.buyerLockedMinor ?? "0",
             sellerExpectedMinor: usdcTotals?.sellerExpectedMinor ?? "0",
           },

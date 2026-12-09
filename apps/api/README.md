@@ -158,6 +158,6 @@ npm run smoke:testnet --workspace=apps/api -- expiry
 npm run smoke:testnet --workspace=apps/api -- cancel
 ```
 
-Runner tạo ví thử nghiệm tạm thời qua Friendbot, ký challenge và XDR trong tiến trình client, gọi API qua HTTP, gửi sự kiện hãng mô phỏng và chờ xác nhận ledger. Nó kiểm tra contract ID, hàm, escrow ID, số tiền nạp, kết quả phân bổ và số dư Seller ở các nhánh Seller không trả phí mạng. Mỗi lần chạy tạo một giao dịch mới với 1 XLM Testnet.
+Runner chọn hợp đồng đang hoạt động theo cấu hình API, ưu tiên USDC. Mỗi lần chạy tạo một giao dịch với 1 USDC hoặc 1 XLM Testnet, ký challenge và XDR trong tiến trình client, gửi sự kiện hãng mô phỏng rồi xác minh số tiền ký quỹ và số dư giải ngân trên ledger. Khi dùng USDC, có thể đặt `VPAY_TESTNET_BUYER_SECRET` cho ví thử đã có USDC hoặc `VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET` để cấp USDC thử cho ví mới.
 
 Các chế độ `split`, `refund`, `return`, `return-dispute` dùng thêm biến môi trường **chỉ cho tiến trình chạy test** `VPAY_SMOKE_ADMIN_SECRET`, trùng ví Admin của deployment Testnet dùng để nghiệm thu. Các chế độ này tự tạo một Resolver thử, đăng ký quyền, ký phân công và quyết định. Runner in mã escrow và transaction hash để đối chiếu. Kiểm tra popup và tương tác của extension Varial thật qua trang chi tiết giao dịch dưới `/app/transactions`.

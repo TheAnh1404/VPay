@@ -46,13 +46,18 @@ function quoteSecret() {
   return quoteKey || workerKey || "vpay-testnet-dev-quote-secret-0123456789";
 }
 
-function parseRateToScaled(rateVal) {
-  const s = String(rateVal).trim();
-  insist(/^\d+(\.\d+)?$/.test(s), 503, "Tỷ giá FX không hợp lệ", "FX_UNAVAILABLE");
+function tryParseRateToScaled(rateVal) {
+  const s = String(rateVal ?? "").trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
   const [intPart, fracPart = ""] = s.split(".");
   const padded = (fracPart + "0000").slice(0, 4);
   const scaled = BigInt(intPart) * RATE_DEN + BigInt(padded);
-  insist(scaled > 0n, 503, "Tỷ giá FX phải lớn hơn 0", "FX_UNAVAILABLE");
+  return scaled > 0n ? scaled : null;
+}
+
+function parseRateToScaled(rateVal) {
+  const scaled = tryParseRateToScaled(rateVal);
+  insist(scaled !== null, 503, "Tỷ giá FX không hợp lệ", "FX_UNAVAILABLE");
   return scaled;
 }
 
@@ -145,7 +150,12 @@ export async function fetchFxSnapshot() {
 
   const valid = (Array.isArray(rawSources) ? rawSources : [])
     .filter((s) => s && typeof s.name === "string" && s.rate !== undefined)
-    .filter((s) => {
+    .map((s) => ({
+      s,
+      scaled: tryParseRateToScaled(s.rate),
+    }))
+    .filter(({ s, scaled }) => {
+      if (scaled === null) return false;
       const observedAge = t - Number(s.observedAt ?? s.fetchedAt ?? 0);
       if (!(observedAge >= -5 && observedAge <= cfg.maxStaleSeconds)) {
         return false;
@@ -158,10 +168,10 @@ export async function fetchFxSnapshot() {
       }
       return true;
     })
-    .map((s) => ({
+    .map(({ s, scaled }) => ({
       name: s.name,
       rate: String(s.rate),
-      scaled: parseRateToScaled(s.rate),
+      scaled,
       fetchedAt: Number(s.fetchedAt ?? t),
     }))
     .sort((a, b) => (a.scaled < b.scaled ? -1 : a.scaled > b.scaled ? 1 : 0));

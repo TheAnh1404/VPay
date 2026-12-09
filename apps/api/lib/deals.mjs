@@ -20,11 +20,7 @@ import {
   fxConfig,
   signQuoteHmac,
 } from "./fx.mjs";
-import {
-  getContractRegistry,
-  resolveContractConfig,
-  usdcIssuer,
-} from "./stellar.mjs";
+import { getContractRegistry } from "./stellar.mjs";
 
 export const final = (phase) =>
   ["Released", "Refunded", "Split", "Cancelled"].includes(phase);
@@ -113,6 +109,9 @@ export async function deal(id) {
     amountMinor,
     quotedVnd: d.quoted_vnd ?? parsedTerms.amountVnd ?? null,
     fundedAmountMinor: d.funded_amount_minor ?? null,
+    buyerUnclaimedMinor: d.buyer_unclaimed_minor ?? null,
+    sellerUnclaimedMinor: d.seller_unclaimed_minor ?? null,
+    payoutCheckedLedger: d.payout_checked_ledger ?? null,
     quoteId: d.quote_id ?? null,
     activeQuote,
     terms: parsedTerms,
@@ -156,7 +155,7 @@ export async function policyUpdate(user, b) {
 }
 
 async function resolveTermsSpec(b, p) {
-  const reg = await getContractRegistry().catch(() => []);
+  const reg = await getContractRegistry();
   const requestedMode = b.pricingMode ? string(b.pricingMode, 32) : null;
   const requestedAsset = b.escrowAsset
     ? string(b.escrowAsset, 16).toUpperCase()
@@ -184,20 +183,18 @@ async function resolveTermsSpec(b, p) {
     "Chế độ định giá không hợp lệ",
   );
 
-  const targetAsset =
-    pricingMode === "VND_QUOTED"
-      ? "USDC"
-      : requestedAsset || (pricingMode === "USDC_FIXED" ? "USDC" : "XLM");
-  if (pricingMode === "VND_QUOTED") {
-    insist(
-      targetAsset === "USDC",
-      400,
-      "Định giá VND khóa tỷ giá chỉ hỗ trợ ký quỹ USDC",
-    );
-  }
+  const targetAsset = pricingMode === "ASSET_FIXED"
+    ? requestedAsset || "XLM"
+    : pricingMode === "XLM_FIXED" ? "XLM" : "USDC";
+  insist(
+    ["USDC", "XLM"].includes(targetAsset) &&
+      (!requestedAsset || requestedAsset === targetAsset),
+    400,
+    "Tài sản ký quỹ không khớp chế độ định giá",
+  );
 
-  let cfg = await resolveContractConfig(targetAsset, null);
-  if (reg.length > 0) {
+  let cfg = reg.find((c) => c.assetCode === targetAsset && c.status === "active");
+  if (reg.length > 0 || targetAsset === "USDC") {
     insist(
       cfg && cfg.status === "active",
       409,
@@ -206,12 +203,9 @@ async function resolveTermsSpec(b, p) {
   } else {
     cfg = {
       contractId: null,
-      assetCode: targetAsset,
-      assetType: targetAsset === "XLM" ? "native" : "credit_alphanum4",
-      issuer: targetAsset === "USDC" ? usdcIssuer() : null,
+      assetCode: "XLM",
+      issuer: null,
       tokenContractId: null,
-      decimals: 7,
-      status: "active",
     };
   }
 
@@ -419,14 +413,47 @@ export async function pilotFunnel() {
   );
 }
 
+async function buildIndicativeFx(d, includeVndQuoted = false) {
+  if (d.escrowAsset !== "USDC") return null;
+  if (d.pricingMode === "VND_QUOTED" && !includeVndQuoted) return null;
+  const snap = await fetchFxSnapshot().catch(() => null);
+  if (!snap) return null;
+  if (d.pricingMode === "VND_QUOTED") {
+    const math = d.quotedVnd
+      ? computeVndQuoteMath({
+          priceVnd: d.quotedVnd,
+          fxRateNum: snap.fxRateNum,
+          fxRateDen: snap.fxRateDen,
+          spreadBps: snap.spreadBps,
+        })
+      : null;
+    return {
+      vndPerUsdc: snap.fxRateDisplay,
+      indicativeVnd: d.quotedVnd ?? null,
+      indicativeUsdcMinor: math?.roundedUsdcMinor ?? null,
+      source: snap.sources.map((s) => s.name).join("+"),
+      fetchedAt: snap.fetchedAt,
+    };
+  }
+  return {
+    vndPerUsdc: snap.fxRateDisplay,
+    indicativeVnd: computeIndicativeVnd(d.amountMinor, snap),
+    source: snap.sources.map((s) => s.name).join("+"),
+    fetchedAt: snap.fetchedAt,
+  };
+}
+
 export async function preview(token) {
   const d = await invitation(token);
-  const sellerRow = await one(
-    `SELECT COALESCE(a.name,u.name) AS name FROM users u
-     LEFT JOIN account_wallets w ON w.address=u.address
-     LEFT JOIN accounts a ON a.id=w.account_id WHERE u.address=?`,
-    d.seller,
-  );
+  const [sellerRow, indicativeFx] = await Promise.all([
+    one(
+      `SELECT COALESCE(a.name,u.name) AS name FROM users u
+       LEFT JOIN account_wallets w ON w.address=u.address
+       LEFT JOIN accounts a ON a.id=w.account_id WHERE u.address=?`,
+      d.seller,
+    ),
+    buildIndicativeFx(d, true),
+  ]);
   return {
     id: d.id,
     sellerName: sellerRow.name,
@@ -452,6 +479,8 @@ export async function preview(token) {
     returnTerms: d.terms.returnTerms,
     version: d.version,
     hash: d.hash,
+    activeQuote: d.activeQuote,
+    indicativeFx,
   };
 }
 
@@ -586,9 +615,9 @@ export async function createQuote(user, id) {
     initial.phase === "Processing" ? "PENDING_TX_IN_FLIGHT" : "INVALID_PHASE",
   );
   insist(
-    initial.reserved_until > now() + 5,
+    initial.reserved_until > now() + 30,
     409,
-    "Thời gian giữ chỗ đã hết hạn",
+    "Thời gian giữ chỗ đã hết hoặc sắp hết hạn, vui lòng giữ chỗ lại",
     "RESERVATION_EXPIRED",
   );
   const pendingIntent = await one(
@@ -621,9 +650,9 @@ export async function createQuote(user, id) {
       d.phase === "Processing" ? "PENDING_TX_IN_FLIGHT" : "INVALID_PHASE",
     );
     insist(
-      d.reserved_until > now() + 5,
+      d.reserved_until > now() + 30,
       409,
-      "Thời gian giữ chỗ đã hết hạn",
+      "Thời gian giữ chỗ đã hết hoặc sắp hết hạn, vui lòng giữ chỗ lại",
       "RESERVATION_EXPIRED",
     );
     const racedIntent = await one(
@@ -1101,18 +1130,7 @@ export async function details(user, id) {
     ),
     participant ? one("SELECT return_delivery FROM deals WHERE id=?", id) : null,
   ]);
-  let indicativeFx = null;
-  if (d.escrowAsset === "USDC" && d.pricingMode !== "VND_QUOTED") {
-    const snap = await fetchFxSnapshot().catch(() => null);
-    if (snap) {
-      indicativeFx = {
-        vndPerUsdc: snap.fxRateDisplay,
-        indicativeVnd: computeIndicativeVnd(d.amountMinor, snap),
-        source: snap.sources.map((s) => s.name).join("+"),
-        fetchedAt: snap.fetchedAt,
-      };
-    }
-  }
+  const indicativeFx = await buildIndicativeFx(d, false);
   return {
     ...d,
     financial: financial(d),

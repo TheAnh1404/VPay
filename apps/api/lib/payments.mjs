@@ -12,7 +12,13 @@ import { all, atomic, jsonText, log, one, run } from "./db.mjs";
 import { access, deal } from "./deals.mjs";
 import { verifyQuoteHmac } from "./fx.mjs";
 import { checkAcceptedProposal } from "./agreements.mjs";
-import { fetchHorizonAccount, stellar, usdcIssuer } from "./stellar.mjs";
+import {
+  fetchHorizonAccount,
+  getContractRegistry,
+  resolveContractConfig,
+  stellar,
+  usdcIssuer,
+} from "./stellar.mjs";
 
 const phases = [
   null,
@@ -30,6 +36,8 @@ const phases = [
 ];
 
 const DEFAULT_ESTIMATED_FEE_STROOPS = "1000000";
+const CHANGE_TRUST_RESERVE_STROOPS = 5_000_000n;
+const CHANGE_TRUST_FEE_STROOPS = 1_000n;
 
 async function loadValidQuote(d, quoteId) {
   const q = await one("SELECT * FROM quotes WHERE id=? AND deal=?", quoteId, d.id);
@@ -59,6 +67,11 @@ export async function preflightDeal(user, id) {
   access(user, d);
   const issuer = d.escrowIssuer || usdcIssuer();
   const estimatedFeeStroops = DEFAULT_ESTIMATED_FEE_STROOPS;
+  const reg = await getContractRegistry().catch(() => []);
+  const escrowConfig =
+    d.escrowAsset === "USDC" || reg.length > 0
+      ? await resolveContractConfig(d.escrowAsset, d.contract || d.terms.contractId).catch(() => null)
+      : null;
 
   const pendingFund = await one(
     "SELECT hash FROM intents WHERE deal=? AND action='fund' AND status IN ('Prepared','Submitted','RecoveryRequired') LIMIT 1",
@@ -108,6 +121,18 @@ export async function preflightDeal(user, id) {
   } else if (quoteError) {
     errorCode = quoteError.code;
     message = quoteError.msg;
+  } else if (
+    (d.escrowAsset === "USDC" || reg.length > 0) &&
+    (escrowConfig?.status !== "active" ||
+      escrowConfig.assetCode !== d.escrowAsset ||
+      (d.escrowAsset === "USDC" && escrowConfig.issuer !== issuer) ||
+      (d.tokenContract && escrowConfig.tokenContractId !== d.tokenContract))
+  ) {
+    errorCode = "ESCROW_CONTRACT_UNAVAILABLE";
+    message =
+      d.escrowAsset === "USDC"
+        ? "Hợp đồng Circle USDC của giao dịch chưa sẵn sàng nhận ký quỹ"
+        : "Hợp đồng ký quỹ của giao dịch chưa sẵn sàng nhận ký quỹ mới";
   } else if (!buyerAcct?.exists) {
     errorCode = "ACCOUNT_NOT_FOUND_BUYER";
     message = "Ví người mua chưa được kích hoạt trên Stellar";
@@ -158,6 +183,18 @@ export async function preflightDeal(user, id) {
     }
   }
 
+  const requiredXlmStroops =
+    d.escrowAsset === "USDC"
+      ? (
+          BigInt(estimatedFeeStroops) +
+          (buyerAcct?.usdcTrustline.exists
+            ? 0n
+            : CHANGE_TRUST_RESERVE_STROOPS + CHANGE_TRUST_FEE_STROOPS)
+        ).toString()
+      : (
+          BigInt(requiredAmountMinor || "0") + BigInt(estimatedFeeStroops)
+        ).toString();
+
   return {
     ok: errorCode === null,
     errorCode,
@@ -166,12 +203,13 @@ export async function preflightDeal(user, id) {
     escrowAsset: d.escrowAsset,
     escrowIssuer: d.escrowIssuer,
     tokenContract: d.tokenContract,
-    contractId: d.contract || d.terms.contractId || "",
+    contractId: d.contract || d.terms.contractId || escrowConfig?.contractId || "",
     pricingMode: d.pricingMode,
     requiredAmountMinor,
     quote: d.activeQuote,
     estimatedFeeStroops,
-    changeTrustReserveStroops: "5000000",
+    changeTrustReserveStroops: CHANGE_TRUST_RESERVE_STROOPS.toString(),
+    requiredXlmStroops,
     buyer: {
       address: d.buyer,
       exists: buyerAcct?.exists ?? false,
@@ -450,15 +488,57 @@ async function build(d, actor, action, data, chain, validate, beforePrepare) {
   });
 }
 
+async function verifyClaimUsdcReadiness(d, actor, issuer) {
+  const isBuyer = actor === d.buyer;
+  const claimAmount = BigInt(
+    (isBuyer ? d.buyer_unclaimed_minor : d.seller_unclaimed_minor) || "0",
+  );
+  const acct = await fetchHorizonAccount(actor, issuer);
+  insist(
+    acct.exists,
+    409,
+    isBuyer
+      ? "Ví người mua chưa được kích hoạt trên Stellar"
+      : "Ví người bán chưa được kích hoạt trên Stellar",
+    isBuyer ? "ACCOUNT_NOT_FOUND_BUYER" : "ACCOUNT_NOT_FOUND_SELLER",
+  );
+  insist(
+    acct.usdcTrustline.exists,
+    409,
+    isBuyer
+      ? "Ví người mua chưa kích hoạt trustline Circle USDC"
+      : "Ví người bán chưa kích hoạt trustline Circle USDC",
+    isBuyer ? "TRUSTLINE_MISSING_BUYER" : "TRUSTLINE_MISSING_SELLER",
+  );
+  insist(
+    acct.usdcTrustline.authorized,
+    409,
+    "Trustline USDC của ví nhận chưa được cấp quyền hoặc đang bị khóa",
+    isBuyer ? "TRUSTLINE_UNAUTHORIZED_BUYER" : "TRUSTLINE_UNAUTHORIZED_SELLER",
+  );
+  insist(
+    BigInt(acct.usdcTrustline.receivingRoomMinor) >= claimAmount,
+    409,
+    "Hạn mức nhận USDC trên trustline không đủ cho khoản tiền chờ nhận",
+    isBuyer ? "TRUSTLINE_LIMIT_BUYER" : "TRUSTLINE_LIMIT_SELLER",
+  );
+  insist(
+    BigInt(acct.spendableXlmStroops) >= BigInt(DEFAULT_ESTIMATED_FEE_STROOPS),
+    409,
+    "Số dư XLM khả dụng không đủ để trả phí mạng Soroban khi nhận tiền",
+    "INSUFFICIENT_XLM_RESERVE_OR_FEE",
+  );
+}
+
 export async function prepare(user, id, b, provider = stellar) {
   const d = await deal(id);
   access(user, d);
   const action = string(b.action, 32),
     data = await checkCommand(user, d, action, b),
     targetContract = d.contract || d.terms.contractId || null,
-    chain = await provider(targetContract);
+    chain = await provider(targetContract, d.escrowAsset);
   insist(
-    !d.contract || d.contract === chain.contractId,
+    !targetContract || targetContract === chain.contractId,
     503,
     "Sai contract đang đối soát",
   );
@@ -471,7 +551,9 @@ export async function prepare(user, id, b, provider = stellar) {
     );
     if (chain.assetCode) {
       insist(
-        chain.assetCode === d.escrowAsset,
+        chain.assetCode === d.escrowAsset &&
+          (!d.escrowIssuer || chain.issuer === d.escrowIssuer) &&
+          (!d.tokenContract || chain.tokenContractId === d.tokenContract),
         409,
         "Tài sản hợp đồng không khớp điều khoản",
         "ISSUER_MISMATCH",
@@ -496,7 +578,14 @@ export async function prepare(user, id, b, provider = stellar) {
           const pf = await preflightDeal(user, id);
           insist(pf.ok, 409, pf.message, pf.errorCode);
         }
-      : undefined,
+      : action === "claim" && chain.assetCode === "USDC"
+        ? () =>
+            verifyClaimUsdcReadiness(
+              d,
+              user.address,
+              d.escrowIssuer || chain.issuer || usdcIssuer(),
+            )
+        : undefined,
   );
 }
 
@@ -588,6 +677,7 @@ export async function applyState(d, state) {
         );
     insist(
       q &&
+        verifyQuoteHmac(q) &&
         Number(q.terms_version) === d.version &&
         q.terms_hash === d.hash,
       409,

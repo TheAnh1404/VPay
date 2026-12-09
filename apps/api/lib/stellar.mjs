@@ -102,28 +102,35 @@ export async function getContractRegistry() {
       "Danh sách contract trống",
     );
   } else {
-    const contractId = process.env.SOROBAN_ESCROW_CONTRACT_ID?.trim();
-    if (!contractId) return [];
-    const assetCode =
-      process.env.VPAY_ESCROW_ASSET?.trim()?.toUpperCase() === "USDC"
-        ? "USDC"
-        : "XLM";
-    entries = [
-      {
-        contractId,
-        assetCode,
-        assetType: assetCode === "XLM" ? "native" : "credit_alphanum4",
-        issuer: assetCode === "XLM" ? null : usdcIssuer(),
-        status: "active",
-      },
-    ];
+    const usdcContract = process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC?.trim();
+    const legacyXlm = process.env.SOROBAN_ESCROW_CONTRACT_ID_XLM_LEGACY?.trim();
+    const singleContract = process.env.SOROBAN_ESCROW_CONTRACT_ID?.trim();
+    const singleAsset = process.env.VPAY_ESCROW_ASSET?.trim().toUpperCase() === "USDC" ? "USDC" : "XLM";
+    insist(!usdcContract || usdcContract !== legacyXlm, 503, "USDC và XLM cần hai hợp đồng riêng");
+    entries = [];
+    if (usdcContract) entries.push({ contractId: usdcContract, assetCode: "USDC" });
+    if (legacyXlm) {
+      entries.push({ contractId: legacyXlm, assetCode: "XLM", status: "legacy_read_only" });
+    }
+    if (singleContract && !entries.some((entry) => entry.contractId === singleContract)) {
+      entries.push({ contractId: singleContract, assetCode: singleAsset });
+    }
   }
 
   return entries.map((e) => {
+    const contractId = typeof e?.contractId === "string" ? e.contractId.trim() : "";
+    insist(contractId.length > 0, 503, "Cấu hình hợp đồng thiếu contractId");
     const assetCode = String(e.assetCode || "XLM").toUpperCase();
     const assetType =
       e.assetType || (assetCode === "XLM" ? "native" : "credit_alphanum4");
     const issuer = assetType === "native" ? null : e.issuer || usdcIssuer();
+    if (assetCode === "USDC") {
+      insist(
+        assetType === "credit_alphanum4" && issuer === usdcIssuer(),
+        503,
+        "Hợp đồng USDC phải dùng Circle USDC đã cấu hình",
+      );
+    }
     const expectedTokenId =
       assetType === "native"
         ? sdk.Asset.native().contractId(passphrase)
@@ -136,7 +143,7 @@ export async function getContractRegistry() {
       );
     }
     return {
-      contractId: e.contractId,
+      contractId,
       assetCode,
       assetType,
       issuer,
@@ -178,7 +185,6 @@ export async function stellarPolicyInfo() {
   const active =
     contracts.find((c) => c.status === "active" && c.assetCode === "USDC") ||
     contracts.find((c) => c.status === "active") ||
-    contracts[0] ||
     null;
   return {
     networkPassphrase: passphrase,
@@ -186,6 +192,8 @@ export async function stellarPolicyInfo() {
     usdcIssuer: issuer,
     usdcTokenContract,
     activeContractId: active?.contractId || "",
+    usdcActive: contracts.some((c) => c.status === "active" && c.assetCode === "USDC"),
+    xlmActive: contracts.some((c) => c.status === "active" && c.assetCode === "XLM"),
     contracts,
   };
 }
@@ -376,17 +384,22 @@ export async function submitChangeTrust(actor, hash, signedXdr) {
   } catch {
     throw new ApiError(400, "XDR không hợp lệ");
   }
+  const op = tx?.operations?.[0];
+  const expectedIssuer = usdcIssuer();
   insist(
     tx instanceof sdk.Transaction &&
       tx.source === actor &&
       tx.hash().toString("hex") === hash &&
       tx.operations.length === 1 &&
-      tx.operations[0].type === "changeTrust" &&
+      op?.type === "changeTrust" &&
+      op.line?.code === "USDC" &&
+      op.line?.issuer === expectedIssuer &&
+      BigInt(decimalToMinor(op.limit ?? "0")) > 0n &&
       tx.signatures.some((sig) =>
         sdk.Keypair.fromPublicKey(actor).verify(tx.hash(), sig.signature()),
       ),
     400,
-    "Giao dịch changeTrust đã ký không khớp",
+    "Giao dịch changeTrust đã ký không khớp tài sản Circle USDC",
   );
 
   if (classicSubmitter) {
@@ -428,10 +441,10 @@ export async function coordinatorXlmStatus() {
   };
 }
 
-export async function stellar(requestedContractId = null) {
+export async function stellar(requestedContractId = null, requestedAsset = null) {
   const key = process.env.VPAY_COORDINATOR_SECRET?.trim();
   const adminAddr = process.env.VPAY_ADMIN_ADDRESS?.trim();
-  const cfg = await resolveContractConfig(null, requestedContractId);
+  const cfg = await resolveContractConfig(requestedAsset, requestedContractId);
   const contractId = cfg?.contractId;
 
   insist(
@@ -682,11 +695,20 @@ export async function stellar(requestedContractId = null) {
           "RESTORE_REQUIRED",
         );
       }
+      const simErrorDetail = !sdk.rpc.Api.isSimulationSuccess(sim) && typeof sim?.error === "string"
+        ? sim.error
+            .replace(/S[A-Z2-7]{55}/g, "[redacted]")
+            .replace(/https?:\/\/\S+/gi, "[url]")
+            .replace(/[\r\n\t]+/g, " ")
+            .trim()
+            .slice(0, 160)
+        : null;
       insist(
         sdk.rpc.Api.isSimulationSuccess(sim) && sim.result,
         409,
         "Mô phỏng thất bại hoặc cần phục hồi ledger",
         "SIMULATION_FAILED",
+        simErrorDetail ? { simulationError: simErrorDetail } : null,
       );
       if (action === "fund") {
         let signed = 0;
@@ -774,7 +796,7 @@ export async function stellar(requestedContractId = null) {
         filters,
         pagination: { limit: 200 },
       });
-      return res.events
+      return (res.events ?? [])
         .filter(
           (ev) =>
             ev.contractId === contractId &&
