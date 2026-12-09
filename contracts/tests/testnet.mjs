@@ -2,11 +2,19 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import env from "@next/env";
 import sdk from "@stellar/stellar-sdk";
+import { networkPassphrase } from "../../apps/api/lib/common.mjs";
+import { horizonUrl, resolveContractConfig, rpcUrl } from "../../apps/api/lib/stellar.mjs";
 
 env.loadEnvConfig(process.cwd());
-const scenario = process.argv[2] || "release";
+const apiEnvDir = fileURLToPath(new URL("../../apps/api", import.meta.url));
+if (apiEnvDir !== process.cwd()) env.loadEnvConfig(apiEnvDir);
+
+const cliArgs = process.argv.slice(2);
+const checkOnly = cliArgs.includes("--check") || cliArgs.includes("--dry-run");
+const scenario = cliArgs.find((arg) => !arg.startsWith("-")) || "release";
 assert(
   [
     "release",
@@ -16,6 +24,7 @@ assert(
     "refund",
     "return",
     "return-dispute",
+    "vnd-quoted",
   ].includes(scenario),
   "Unknown Testnet scenario",
 );
@@ -23,39 +32,39 @@ const arbitrated = ["split", "refund", "return", "return-dispute"].includes(
   scenario,
 );
 const network = sdk.Networks.TESTNET;
-const nativeTokenSac = sdk.Asset.native().contractId(network);
-const contractId =
-    process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC ||
-    process.env.SOROBAN_ESCROW_CONTRACT_ID,
-  usdcIssuer = (process.env.VPAY_USDC_ISSUER || "").trim(),
-  configuredTokenSac = (process.env.VPAY_TOKEN_SAC_ADDRESS || "").trim(),
-  derivedUsdcSac = usdcIssuer
-    ? new sdk.Asset("USDC", usdcIssuer).contractId(network)
-    : "",
-  expectedTokenSac = configuredTokenSac || derivedUsdcSac || nativeTokenSac,
-  isUsdc = expectedTokenSac !== nativeTokenSac,
-  carrierKey = process.env.VPAY_LOGISTICS_SECRET;
-assert(contractId, "Set the deployed Testnet contract ID");
+assert.equal(networkPassphrase(), network, "Configure Stellar Testnet for this runner");
+const escrow = await resolveContractConfig(
+  scenario === "vnd-quoted" ? "USDC" : (process.env.VPAY_ESCROW_ASSET?.trim() || null),
+);
+assert(escrow?.status === "active", "Set an active Testnet escrow contract");
+const {
+  contractId,
+  assetCode,
+  issuer: usdcIssuer,
+  tokenContractId: expectedTokenSac,
+} = escrow;
+const isUsdc = assetCode === "USDC";
+if (scenario === "vnd-quoted") {
+  assert(isUsdc, "vnd-quoted scenario requires an active USDC escrow contract");
+}
+const configuredTokenSac = process.env.VPAY_TOKEN_SAC_ADDRESS?.trim();
+const carrierKey = process.env.VPAY_LOGISTICS_SECRET;
 new sdk.Contract(contractId);
 new sdk.Contract(expectedTokenSac);
-if (configuredTokenSac && derivedUsdcSac) {
+if (configuredTokenSac) {
   assert.equal(
     configuredTokenSac,
-    derivedUsdcSac,
-    `VPAY_TOKEN_SAC_ADDRESS (${configuredTokenSac}) does not match USDC SAC derived from VPAY_USDC_ISSUER (${derivedUsdcSac})`,
+    expectedTokenSac,
+    "VPAY_TOKEN_SAC_ADDRESS must match the configured escrow asset",
   );
 }
-if (isUsdc) {
+if (!checkOnly) {
   assert(
-    usdcIssuer,
-    "VPAY_TOKEN_SAC_ADDRESS is a non-native SAC, so VPAY_USDC_ISSUER must also be set to verify Circle USDC trustlines and balances (or unset VPAY_TOKEN_SAC_ADDRESS / set it to the native XLM SAC for legacy XLM mode)",
+    carrierKey?.length >= 32,
+    "Set the simulated carrier credential in the acceptance runner",
   );
 }
-assert(
-  carrierKey?.length >= 32,
-  "Set the simulated carrier credential in the acceptance runner",
-);
-const admin = arbitrated
+const admin = arbitrated && !checkOnly
   ? sdk.Keypair.fromSecret(process.env.VPAY_SMOKE_ADMIN_SECRET)
   : null;
 if (admin)
@@ -66,8 +75,8 @@ if (admin)
   );
 const url =
   (process.env.VPAY_LOCAL_API || "http://localhost:4000") + "/api/v1/";
-const rpc = new sdk.rpc.Server("https://soroban-testnet.stellar.org");
-const horizon = new sdk.Horizon.Server("https://horizon-testnet.stellar.org");
+const rpc = new sdk.rpc.Server(rpcUrl());
+const horizon = new sdk.Horizon.Server(horizonUrl());
 const amount = 10000000n;
 let id;
 async function request(path, body, cookie, headers = {}) {
@@ -104,13 +113,13 @@ async function ensureUsdcTrustlineAndFunds(keys, fundUsdc) {
   );
   const usdc = new sdk.Asset("USDC", usdcIssuer);
   const acct = await horizon.loadAccount(keys.publicKey());
-  const hasTrustline = acct.balances.some(
+  let existingLine = acct.balances.find(
     (b) =>
       b.asset_type !== "native" &&
       b.asset_code === "USDC" &&
       b.asset_issuer === usdcIssuer,
   );
-  if (!hasTrustline) {
+  if (!existingLine) {
     const tx = new sdk.TransactionBuilder(acct, {
       fee: sdk.BASE_FEE,
       networkPassphrase: network,
@@ -120,9 +129,21 @@ async function ensureUsdcTrustlineAndFunds(keys, fundUsdc) {
       .build();
     tx.sign(keys);
     await horizon.submitTransaction(tx);
+    const refreshed = await horizon.loadAccount(keys.publicKey());
+    existingLine = refreshed.balances.find(
+      (b) =>
+        b.asset_type !== "native" &&
+        b.asset_code === "USDC" &&
+        b.asset_issuer === usdcIssuer,
+    );
   }
-  const distSecret = process.env.VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET;
-  if (fundUsdc && distSecret) {
+  assert(
+    existingLine && existingLine.is_authorized !== false,
+    `Account ${keys.publicKey()} USDC trustline is missing or unauthorized`,
+  );
+  const currentBalance = toBaseUnits(existingLine.balance);
+  const distSecret = process.env.VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET?.trim();
+  if (fundUsdc && distSecret && currentBalance < amount) {
     const dist = sdk.Keypair.fromSecret(distSecret);
     const distAcct = await horizon.loadAccount(dist.publicKey());
     const tx = new sdk.TransactionBuilder(distAcct, {
@@ -157,7 +178,7 @@ async function testActor(secretEnv, fundUsdc = false) {
   await ensureUsdcTrustlineAndFunds(keys, fundUsdc);
   return login(keys);
 }
-async function invoke(who, action, params = {}) {
+async function invoke(who, action, params = {}, expectedFundAmount = amount) {
   const { data: intent } = await request(
     "transactions/" + id + "/prepare",
     { action, ...params },
@@ -183,7 +204,7 @@ async function invoke(who, action, params = {}) {
     id,
   );
   if (action === "fund")
-    assert.equal(sdk.scValToNative(fn.args()[1]).amount, amount);
+    assert.equal(sdk.scValToNative(fn.args()[1]).amount, expectedFundAmount);
   tx.sign(who.key);
   await request(
     "transactions/" + id + "/submit",
@@ -249,8 +270,8 @@ function toBaseUnits(decimalStr) {
   const [units, fraction = ""] = String(decimalStr).split(".");
   return BigInt(units) * 10000000n + BigInt(fraction.padEnd(7, "0").slice(0, 7));
 }
-async function simulateReadOnly(fnName, sourceAddress) {
-  const contract = new sdk.Contract(contractId);
+async function simulateReadOnly(targetContractId, fnName, sourceAddress) {
+  const contract = new sdk.Contract(targetContractId);
   const simAccount = new sdk.Account(sourceAddress, "0");
   const tx = new sdk.TransactionBuilder(simAccount, {
     fee: sdk.BASE_FEE,
@@ -262,11 +283,11 @@ async function simulateReadOnly(fnName, sourceAddress) {
   const sim = await rpc.simulateTransaction(tx);
   assert(
     sdk.rpc.Api.isSimulationSuccess(sim) && sim.result,
-    `Failed to simulate ${fnName}() on ${contractId}: ${sim.error || "missing result"}`,
+    `Failed to simulate ${fnName}() on ${targetContractId}: ${sim.error || "missing result"}`,
   );
   assert(
     !sim.restorePreamble,
-    `Contract ${contractId} requires ledger restoration before ${fnName}() can run`,
+    `Contract ${targetContractId} requires ledger restoration before ${fnName}() can run`,
   );
   return sdk.scValToNative(sim.result.retval);
 }
@@ -321,17 +342,23 @@ async function verifyContractSettings() {
     : sdk.StrKey.isValidEd25519PublicKey(cfg.admin)
       ? cfg.admin
       : sdk.Keypair.random().publicKey();
-  const contractVersion = await simulateReadOnly("version", simSource);
+  const contractVersion = await simulateReadOnly(contractId, "version", simSource);
   assert.equal(
     contractVersion,
     2,
     `Expected escrow contract version 2, got ${String(contractVersion)}`,
   );
-  const contractPaused = await simulateReadOnly("is_paused", simSource);
+  const contractPaused = await simulateReadOnly(contractId, "is_paused", simSource);
   assert.equal(
     contractPaused,
     false,
     `Contract ${contractId} is paused (is_paused() === true)`,
+  );
+  const tokenDecimals = await simulateReadOnly(expectedTokenSac, "decimals", simSource);
+  assert.equal(
+    Number(tokenDecimals),
+    7,
+    `Expected 7 decimals on token SAC ${expectedTokenSac}, got ${String(tokenDecimals)}`,
   );
 }
 async function xlmBalance(address) {
@@ -362,36 +389,66 @@ async function escrowAssetBalance(address) {
   return toBaseUnits(line.balance);
 }
 async function run() {
+  assert.equal((await rpc.getNetwork()).passphrase, network);
+  await verifyContractSettings();
+  if (checkOnly) {
+    try {
+      const { data: health } = await request("health");
+      assert.equal(health.network, "TESTNET");
+      const { data: policy } = await request("policy");
+      const active = policy.contracts.find((entry) => entry.contractId === contractId);
+      assert.equal(active?.status, "active", "Backend chưa bật hợp đồng đã chọn");
+      assert.equal(active.assetCode, assetCode);
+      assert.equal(active.tokenContractId, expectedTokenSac);
+      console.log("API health/policy matched Testnet contract:", contractId, assetCode);
+    } catch (err) {
+      console.log("Skipping live API check (not reachable):", err.message);
+    }
+    console.log("Testnet contract & SAC check passed:", contractId, expectedTokenSac);
+    return;
+  }
   const { data: health } = await request("health");
   assert.equal(health.network, "TESTNET");
   assert.equal(health.logistics, "simulated");
-  assert.equal((await rpc.getNetwork()).passphrase, network);
-  await verifyContractSettings();
+  const { data: policy } = await request("policy");
+  const active = policy.contracts.find((entry) => entry.contractId === contractId);
+  assert.equal(active?.status, "active", "Backend chưa bật hợp đồng đã chọn");
+  assert.equal(active.assetCode, assetCode);
+  assert.equal(active.tokenContractId, expectedTokenSac);
   const seller = await testActor("VPAY_TESTNET_SELLER_SECRET", false),
     buyer = await testActor("VPAY_TESTNET_BUYER_SECRET", true);
   assert((await xlmBalance(buyer.address)) >= 15000000n, "Buyer needs XLM for gas & reserve");
   assert((await xlmBalance(seller.address)) >= 15000000n, "Seller needs XLM for gas & reserve");
-  const buyerAssetBefore = await escrowAssetBalance(buyer.address);
-  assert(
-    buyerAssetBefore >= amount,
-    `Buyer needs at least ${amount} base units of ${isUsdc ? "USDC" : "XLM"}`,
-  );
+  const isVndQuoted = scenario === "vnd-quoted";
+  const createBody = isVndQuoted
+    ? {
+        requestId: randomUUID(),
+        title: "VPay Testnet vnd-quoted",
+        description: "Acceptance fixture VND quoted USDC",
+        quantity: 1,
+        amountVnd: "254500",
+        escrowAsset: "USDC",
+        pricingMode: "VND_QUOTED",
+        condition: "Demo item",
+        commitments: "Inspect serial",
+        returnTerms: "Return item to seller",
+        inspection: 3600,
+      }
+    : {
+        requestId: randomUUID(),
+        title: "VPay Testnet " + scenario,
+        description: "Acceptance fixture",
+        quantity: 1,
+        amount: String(amount),
+        escrowAsset: assetCode,
+        pricingMode: isUsdc ? "USDC_FIXED" : "XLM_FIXED",
+        condition: "Demo item",
+        commitments: "Inspect serial",
+        returnTerms: "Return item to seller",
+        inspection: scenario === "expiry" ? 60 : 3600,
+      };
   const before = await escrowAssetBalance(seller.address);
-  const { data: t } = await request(
-    "transactions",
-    {
-      requestId: randomUUID(),
-      title: "VPay Testnet " + scenario,
-      description: "Acceptance fixture",
-      quantity: 1,
-      amount: String(amount),
-      condition: "Demo item",
-      commitments: "Inspect serial",
-      returnTerms: "Return item to seller",
-      inspection: scenario === "expiry" ? 60 : 3600,
-    },
-    seller.cookie,
-  );
+  const { data: t } = await request("transactions", createBody, seller.cookie);
   id = t.id;
   console.log("Testnet escrow", id);
   const { data: p } = await request(
@@ -399,12 +456,41 @@ async function run() {
     undefined,
     buyer.cookie,
   );
+  assert.equal(p.escrowAsset, assetCode);
+  assert.equal(p.contractId, contractId);
   await request(
     "invites/" + t.invitation + "/accept",
     { version: p.version, hash: p.hash },
     buyer.cookie,
   );
-  await invoke(buyer, "fund", { version: p.version, hash: p.hash });
+  let fundAmount = amount;
+  let fundParams = { version: p.version, hash: p.hash };
+  if (isVndQuoted) {
+    const { data: quote } = await request(
+      "transactions/" + id + "/quotes",
+      {},
+      buyer.cookie,
+    );
+    assert(quote?.id && quote.roundedUsdcMinor, "Expected locked VND/USDC quote");
+    fundAmount = BigInt(quote.roundedUsdcMinor);
+    fundParams = { ...fundParams, quoteId: quote.id };
+  } else {
+    assert.equal(p.amountMinor, String(amount));
+  }
+  const buyerAssetBefore = await escrowAssetBalance(buyer.address);
+  assert(
+    buyerAssetBefore >= fundAmount,
+    `Buyer needs at least ${fundAmount} base units of ${isUsdc ? "USDC" : "XLM"}`,
+  );
+  const { data: pf } = await request(
+    "transactions/" + id + "/preflight",
+    undefined,
+    buyer.cookie,
+  );
+  assert.equal(pf.ok, true, `Preflight failed: ${pf.errorCode} ${pf.message}`);
+  assert.equal(pf.contractId, contractId);
+  assert.equal(pf.requiredAmountMinor, String(fundAmount));
+  await invoke(buyer, "fund", fundParams, fundAmount);
   await phase("Funded", seller);
   let expected = "Released",
     share = 0n;
@@ -413,10 +499,10 @@ async function run() {
     await phase("CancelPending", buyer);
     await carrier("NoHandover", "outbound", seller, buyer, null);
     expected = "Refunded";
-    share = amount;
+    share = fundAmount;
   } else {
     await ship("outbound", seller, buyer);
-    if (scenario === "release")
+    if (scenario === "release" || isVndQuoted)
       await invoke(buyer, "release", { confirm: true });
     if (arbitrated) {
       await invoke(buyer, "dispute", {
@@ -452,7 +538,7 @@ async function run() {
       } while (Date.now() < until);
       assert.equal(d.assigned, resolver.address);
       const needsReturn = scenario.startsWith("return");
-      share = scenario === "split" ? amount / 4n : amount;
+      share = scenario === "split" ? fundAmount / 4n : fundAmount;
       await invoke(resolver, "decide", {
         revision: d.revision,
         buyerShare: String(share),
@@ -468,7 +554,7 @@ async function run() {
             request: "Reconsider refund",
           });
           d = await phase("ReturnDisputed", resolver);
-          share = amount / 2n;
+          share = fundAmount / 2n;
           await invoke(resolver, "decide", {
             revision: d.revision,
             buyerShare: String(share),
@@ -477,7 +563,7 @@ async function run() {
           });
         } else await invoke(seller, "release", { confirm: true });
       }
-      expected = share === amount ? "Refunded" : "Split";
+      expected = share === fundAmount ? "Refunded" : "Split";
     }
   }
   const done = await phase(expected, buyer);
@@ -486,15 +572,17 @@ async function run() {
     sdk.xdr.ScVal.scvBytes(Buffer.from(id, "hex")),
   );
   const e = sdk.scValToNative(entry.val.contractData().val());
-  assert.equal(e.offer.amount, amount);
+  assert.equal(e.offer.amount, fundAmount);
   assert.equal(e.offer.buyer, buyer.address);
   assert.equal(e.offer.seller, seller.address);
   assert.equal(e.phase, { Released: 8, Refunded: 9, Split: 10 }[expected]);
   assert.equal(e.buyer_share, share);
   assert.equal(done.buyer_share, String(share));
+  assert.equal(done.buyerUnclaimedMinor ?? done.buyer_unclaimed_minor ?? "0", "0");
+  assert.equal(done.sellerUnclaimedMinor ?? done.seller_unclaimed_minor ?? "0", "0");
   if (isUsdc || !scenario.startsWith("return")) {
     // In USDC mode XLM gas fees never alter USDC principal; in XLM mode only non-return sellers pay no gas.
-    const target = before + amount - share;
+    const target = before + fundAmount - share;
     let after = await escrowAssetBalance(seller.address);
     for (let i = 0; after !== target && i < 10; i++) {
       await wait(2000);

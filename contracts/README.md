@@ -4,17 +4,30 @@ Một instance quản lý nhiều escrow cho một tài sản SAC duy nhất (t�
 
 ## Build và triển khai Testnet (Circle USDC SAC)
 
-Từ thư mục `contracts`, cài Rust với target `wasm32v1-none` và Stellar CLI. Tạo một danh tính Testnet trong keystore CLI để trả phí triển khai. Chuẩn bị một ví coordinator Testnet riêng có XLM thử nghiệm để worker trả phí, cùng địa chỉ ví Varial của Admin và địa chỉ phát hành Circle USDC Testnet (`VPAY_USDC_ISSUER`).
+Từ thư mục `contracts`, cài Rust với target `wasm32v1-none`. Chuẩn bị ba ví Testnet riêng cho deployer, coordinator và Admin. Cấp XLM thử nghiệm cho deployer và coordinator. Dùng [issuer Circle USDC trên Stellar Testnet](https://developers.circle.com/stablecoins/usdc-contract-addresses#testnet). Contract kiểm tra token có 7 chữ số thập phân ngay khi khởi tạo.
 
 ```powershell
 rustup target add wasm32v1-none
-cargo test --workspace
-stellar contract build
-$usdcSac = node -e "const {Asset,Networks}=require('@stellar/stellar-sdk'); console.log(new Asset('USDC', process.env.VPAY_USDC_ISSUER).contractId(Networks.TESTNET))"
-stellar contract deploy --network testnet --source vpay-deployer --wasm target/wasm32v1-none/release/vpay_escrow.wasm -- --token $usdcSac --coordinator $env:VPAY_COORDINATOR_ADDRESS --admin $env:VPAY_ADMIN_ADDRESS
+cargo test --workspace --locked
+cargo build --workspace --locked --target wasm32v1-none --release
 ```
 
-Đưa contract ID USDC mới (`SOROBAN_ESCROW_CONTRACT_ID_USDC`) và contract ID XLM cũ (`SOROBAN_ESCROW_CONTRACT_ID_XLM_LEGACY`) vào registry `VPAY_ESCROW_CONTRACTS` trong `apps/api/.env.local` (XLM giữ ở trạng thái `legacy_read_only`). Smart contract (`C...`) giữ số dư SAC trong `ContractData` nên **không cần trustline**, nhưng cả ví Buyer và Seller (`G...`) đều phải có trustline Circle USDC đã được cấp phép (và đủ XLM dự trữ 0.5 XLM/trustline + phí mạng XLM). API đối chiếu passphrase, SAC, Admin và coordinator với constructor (`settings()`) trước khi chuẩn bị giao dịch.
+Cấu hình `VPAY_COORDINATOR_SECRET` và `VPAY_ADMIN_ADDRESS` trong `apps/api/.env.local`. Cấp `VPAY_TESTNET_DEPLOYER_SECRET` cho tiến trình triển khai. Từ thư mục gốc, chạy:
+
+```powershell
+npm --workspace=apps/api run deploy:usdc:testnet
+# Hoặc kiểm tra cấu hình + SAC + contract đã triển khai (không ghi ledger):
+npm --workspace=apps/api run deploy:usdc:testnet -- --check
+# Kiểm tra smoke config / khởi chạy kịch bản Testnet (release, vnd-quoted, expiry, cancel, split, refund, return, return-dispute):
+npm --workspace=apps/api run smoke:testnet -- --check
+npm --workspace=apps/api run smoke:testnet -- vnd-quoted
+```
+
+Lệnh triển khai xác minh RPC đang ở Testnet, đọc SAC Circle USDC (`decimals() == 7`) trên ledger, rồi triển khai và in ID escrow cùng `VPAY_TOKEN_SAC_ADDRESS` sau khi xác minh cấu hình, `version() == 2` và `is_paused() == false`. Chạy lại với cùng WASM và các ví sẽ tìm lại cùng instance nếu giao dịch trước đã được xác nhận.
+
+Trong `apps/api/.env.local`, đặt `SOROBAN_ESCROW_CONTRACT_ID_USDC` bằng ID vừa triển khai. Nếu cần giữ đối soát cho hợp đồng XLM cũ, đặt thêm `SOROBAN_ESCROW_CONTRACT_ID_XLM_LEGACY`. Nếu đang dùng registry `VPAY_ESCROW_CONTRACTS`, thêm hợp đồng USDC vào registry với `status: "active"` vì registry có ưu tiên cao hơn các biến ID riêng.
+
+Sau khi khởi động lại API và worker, người bán có thể chọn **Ký quỹ trực tiếp bằng Circle USDC** hoặc **Niêm yết VND, ký quỹ USDC**. Cả ví người mua và người bán (`G...`) cần trustline Circle USDC hợp lệ và XLM để duy trì dự trữ, trả phí mạng. API đối chiếu passphrase, SAC, Admin và coordinator với thiết lập của hợp đồng trước khi chuẩn bị giao dịch.
 
 ## Điều kiện tài chính (V2)
 

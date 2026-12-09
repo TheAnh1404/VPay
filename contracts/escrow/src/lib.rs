@@ -3,6 +3,8 @@
 use soroban_sdk::{contract, contracterror, contractimpl, contracttype, panic_with_error,
     symbol_short, token, Address, BytesN, Env};
 
+const STELLAR_ASSET_DECIMALS: u32 = 7;
+
 #[contract]
 pub struct VPayEscrowContract;
 
@@ -112,6 +114,16 @@ fn refresh(e: &Env, id: &BytesN<32>) {
     e.storage().persistent().extend_ttl(id, target / 2, target);
 }
 
+fn extend_unclaimed_ttls(e: &Env, id: &BytesN<32>, buyer: &Address, seller: &Address) {
+    let target = ttl_target(e);
+    for party in [buyer, seller] {
+        let key = ClaimKey::Unclaimed(id.clone(), party.clone());
+        if e.storage().persistent().has(&key) {
+            e.storage().persistent().extend_ttl(&key, target / 2, target);
+        }
+    }
+}
+
 fn load(e: &Env, id: &BytesN<32>) -> Escrow {
     e.storage().persistent().get(id).unwrap_or_else(|| panic_with_error!(e, Error::Missing))
 }
@@ -184,6 +196,11 @@ impl VPayEscrowContract {
         check(&e, coordinator != admin
             && coordinator != vault && admin != vault
             && token != coordinator && token != admin && token != vault, Error::Invalid);
+        check(
+            &e,
+            matches!(token::Client::new(&e, &token).try_decimals(), Ok(Ok(STELLAR_ASSET_DECIMALS))),
+            Error::Invalid,
+        );
         e.storage().instance().set(&symbol_short!("config"), &Config { token, coordinator, admin });
         e.storage().instance().set(&symbol_short!("paused"), &false);
         extend_instance(&e);
@@ -223,13 +240,7 @@ impl VPayEscrowContract {
     pub fn maintain(e: Env, id: BytesN<32>) {
         let s = load(&e, &id);
         refresh(&e, &id);
-        let target = ttl_target(&e);
-        for party in [s.offer.buyer, s.offer.seller] {
-            let key = ClaimKey::Unclaimed(id.clone(), party);
-            if e.storage().persistent().has(&key) {
-                e.storage().persistent().extend_ttl(&key, target / 2, target);
-            }
-        }
+        extend_unclaimed_ttls(&e, &id, &s.offer.buyer, &s.offer.seller);
     }
 
     pub fn fund(e: Env, id: BytesN<32>, offer: Offer) {
@@ -275,8 +286,9 @@ impl VPayEscrowContract {
         e.storage().persistent().remove(&key);
         extend_instance(&e);
         if e.storage().persistent().has(&id) {
-            let target = ttl_target(&e);
-            e.storage().persistent().extend_ttl(&id, target / 2, target);
+            let s = load(&e, &id);
+            refresh(&e, &id);
+            extend_unclaimed_ttls(&e, &id, &s.offer.buyer, &s.offer.seller);
         }
         token::Client::new(&e, &config(&e).token).transfer(&e.current_contract_address(), &party, &amount);
         e.events().publish((symbol_short!("claimed"), id, party), amount);

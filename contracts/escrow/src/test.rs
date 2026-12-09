@@ -178,6 +178,26 @@ fn resolver_and_inspector_signatures_are_distinct() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Contract, #3)")]
+fn deployment_rejects_token_with_different_decimals() {
+    #[contract]
+    struct SixDecimalToken;
+
+    #[contractimpl]
+    impl SixDecimalToken {
+        pub fn decimals(_e: Env) -> u32 {
+            6
+        }
+    }
+
+    let e = Env::default();
+    let token = e.register(SixDecimalToken, ());
+    let coordinator = Address::generate(&e);
+    let admin = Address::generate(&e);
+    e.register(VPayEscrowContract, (token, coordinator, admin));
+}
+
+#[test]
 fn version_and_admin_controls() {
     let f = Fixture::new();
     assert_eq!(f.c().version(), 2);
@@ -666,5 +686,104 @@ fn late_delivery_report_is_rejected_and_escalates_via_incident() {
     let rev = f.c().get(&f.id).revision;
     f.c().incident(&f.id, &rev, &f.offer.terms);
     assert_eq!(f.c().get(&f.id).phase, Phase::Disputed);
+}
+
+#[test]
+fn split_with_frozen_buyer_pays_seller_and_preserves_claim() {
+    let mut f = Fixture::new();
+    let total: i128 = 10_000_000;
+    let buyer_award: i128 = 3_000_000;
+    let seller_award: i128 = total - buyer_award;
+    token::StellarAssetClient::new(&f.e, &f.asset).mint(&f.buyer, &total);
+    f.offer.amount = total;
+    f.delivered();
+    f.dispute();
+
+    let sac_admin = token::StellarAssetClient::new(&f.e, &f.asset);
+    sac_admin.set_authorized(&f.buyer, &false);
+    f.decide(buyer_award, false);
+
+    assert_eq!(f.balance(&f.seller), seller_award);
+    assert_eq!(f.balance(&f.buyer), 1000);
+    assert_eq!(f.balance(&f.contract), buyer_award);
+    assert_eq!(f.c().unclaimed(&f.id, &f.buyer), buyer_award);
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), 0);
+
+    // Failed claim while still frozen must roll back atomically without losing unclaimed balance.
+    assert!(f.c().try_claim(&f.id, &f.buyer).is_err());
+    assert_eq!(f.c().unclaimed(&f.id, &f.buyer), buyer_award);
+
+    sac_admin.set_authorized(&f.buyer, &true);
+    f.c().claim(&f.id, &f.buyer);
+    assert_eq!(f.c().unclaimed(&f.id, &f.buyer), 0);
+    assert_eq!(f.balance(&f.buyer), 1000 + buyer_award);
+    assert_eq!(f.balance(&f.contract), 0);
+}
+
+#[test]
+fn split_with_both_parties_frozen_isolates_claims_and_extends_ttls() {
+    let mut f = Fixture::new();
+    let total: i128 = 10_000_000;
+    let buyer_award: i128 = 2_500_000;
+    let seller_award: i128 = total - buyer_award;
+    token::StellarAssetClient::new(&f.e, &f.asset).mint(&f.buyer, &total);
+    f.offer.amount = total;
+    f.delivered();
+    f.dispute();
+
+    let sac_admin = token::StellarAssetClient::new(&f.e, &f.asset);
+    sac_admin.set_authorized(&f.buyer, &false);
+    sac_admin.set_authorized(&f.seller, &false);
+    f.decide(buyer_award, false);
+
+    assert_eq!(f.balance(&f.contract), total);
+    assert_eq!(f.c().unclaimed(&f.id, &f.buyer), buyer_award);
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), seller_award);
+
+    // Advance ledgers and verify maintain keeps both unclaimed entries alive.
+    f.e.ledger().with_mut(|l| l.sequence_number += 200_000);
+    f.c().maintain(&f.id);
+
+    // Reauthorize seller only; seller claims their own share while buyer's share remains intact.
+    sac_admin.set_authorized(&f.seller, &true);
+    f.mock_auth(&f.buyer, "claim", (f.id.clone(), f.seller.clone()).into_val(&f.e));
+    assert!(f.c().try_claim(&f.id, &f.seller).is_err());
+    f.mock_auth(&f.seller, "claim", (f.id.clone(), f.seller.clone()).into_val(&f.e));
+    f.c().claim(&f.id, &f.seller);
+    assert_eq!(f.c().unclaimed(&f.id, &f.seller), 0);
+    assert_eq!(f.c().unclaimed(&f.id, &f.buyer), buyer_award);
+    assert_eq!(f.balance(&f.seller), seller_award);
+
+    // Reauthorize buyer and claim remaining balance.
+    f.e.mock_all_auths();
+    sac_admin.set_authorized(&f.buyer, &true);
+    f.mock_auth(&f.buyer, "claim", (f.id.clone(), f.buyer.clone()).into_val(&f.e));
+    f.c().claim(&f.id, &f.buyer);
+    assert_eq!(f.c().unclaimed(&f.id, &f.buyer), 0);
+    assert_eq!(f.balance(&f.buyer), 1000 + buyer_award);
+    assert_eq!(f.balance(&f.contract), 0);
+}
+
+#[test]
+fn dispute_from_early_phases_and_permissionless_inspect_timeout() {
+    for cancel_first in [false, true] {
+        let f = Fixture::new();
+        f.fund();
+        if cancel_first {
+            f.c().request_cancel(&f.id);
+        }
+        f.c().dispute(&f.id, &f.buyer, &f.offer.terms);
+        assert_eq!(f.c().get(&f.id).phase, Phase::Disputed);
+    }
+
+    // Permissionless release on Inspecting timeout works with zero auths.
+    let f = Fixture::new();
+    f.delivered();
+    let deadline = f.c().get(&f.id).deadline;
+    f.at(deadline);
+    f.e.set_auths(&[]);
+    f.c().release(&f.id, &false);
+    assert_eq!(f.c().get(&f.id).phase, Phase::Released);
+    assert_eq!(f.balance(&f.seller), 100);
 }
 
