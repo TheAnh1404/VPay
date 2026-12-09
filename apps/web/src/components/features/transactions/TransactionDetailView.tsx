@@ -194,7 +194,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
   const canCancelRoute =
     (isSeller && ["AwaitingBuyer", "Reserved"].includes(order.phase)) ||
     (isBuyer && ["Reserved", "Funded"].includes(order.phase)) ||
-    (isSeller && order.phase === "CancelPending");
+    ((isBuyer || isSeller) && order.phase === "CancelPending");
 
   return (
     <div className="space-y-6">
@@ -248,6 +248,53 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
           </AlertTitle>
           <AlertDescription className="mt-1 text-xs leading-relaxed">
             {getDealNextStepMessage(order, walletForDeal(user, order))}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Refund / Cancel Pending Highlight Banners */}
+      {order.phase === "CancelPending" && (isBuyer || isSeller) && (
+        <Alert variant="warning">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>
+            {isSeller
+              ? "Người mua đã yêu cầu hủy đơn & hoàn 100% tiền"
+              : "Đang chờ xác nhận hoàn tiền (CancelPending)"}
+          </AlertTitle>
+          <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span>
+              {isSeller
+                ? "Nếu bạn chưa bàn giao cho đơn vị vận chuyển, hãy bấm Xác nhận hoàn tiền để hợp đồng Soroban trả 100% tiền về ví người mua ngay."
+                : "Khi người bán xác nhận chưa gửi hàng (hoặc hãng vận chuyển xác nhận chưa bàn giao), hợp đồng sẽ tự động hoàn 100% tiền về ví của bạn."}
+            </span>
+            <Button asChild size="sm" variant="accent">
+              <Link href={VPAY_ROUTES.APP_TX_CANCEL(order.id)}>
+                {isSeller ? "Xác nhận hoàn tiền" : "Theo dõi hoàn tiền"}
+              </Link>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {order.phase === "Refunded" && (
+        <Alert variant="emerald">
+          <CheckCircle2 className="h-4 w-4" />
+          <AlertTitle>
+            Đã hoàn 100% {getDealAsset(order)} về ví người mua (Refunded)
+          </AlertTitle>
+          <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span>
+              {BigInt(order.financial.buyerUnclaimedMinor ?? "0") > 0n
+                ? "Khoản tiền hoàn đang chờ người mua ký nhận (Claim) trên hợp đồng Soroban."
+                : `Hợp đồng Soroban đã hoàn trả toàn bộ khoản ký quỹ về ví người mua${order.buyer ? ` (${truncateMiddle(order.buyer, 6, 4)})` : ""}.`}
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild size="sm" variant="outline">
+                <Link href={VPAY_ROUTES.APP_FINANCE_RECEIPT(order.id)}>
+                  Xem biên nhận hoàn tiền
+                </Link>
+              </Button>
+            </div>
           </AlertDescription>
         </Alert>
       )}
@@ -393,7 +440,15 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
               <Button asChild variant="outline" className="text-vpay-danger">
                 <Link href={VPAY_ROUTES.APP_TX_CANCEL(order.id)}>
                   <Ban className="h-4 w-4" />
-                  {order.phase === "CancelPending" ? "Phản hồi yêu cầu hủy" : isSeller ? "Hủy / Sửa điều khoản" : "Hủy / Rời giao dịch"}
+                  {order.phase === "CancelPending"
+                    ? isSeller
+                      ? "Xác nhận hủy & hoàn tiền"
+                      : "Theo dõi hủy & hoàn tiền"
+                    : order.phase === "Funded"
+                      ? "Yêu cầu hủy & hoàn tiền"
+                      : isSeller
+                        ? "Hủy / Sửa điều khoản"
+                        : "Rời giao dịch"}
                 </Link>
               </Button>
             )}

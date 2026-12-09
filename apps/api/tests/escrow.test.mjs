@@ -26,7 +26,7 @@ import {
   preview,
   readFile,
 } from "../lib/deals.mjs";
-import { applyState, prepare, reconcile, submit } from "../lib/payments.mjs";
+import { applyState, executeCancelRefund, prepare, reconcile, submit } from "../lib/payments.mjs";
 import { label, carrier, nextCarrier, registerCarrierShipments } from "../lib/logistics.mjs";
 import { processCarrierBookings } from "../lib/carrier-booking.mjs";
 import { deliverAccountMail, deliverTransactionMail } from "../lib/mail.mjs";
@@ -1574,4 +1574,89 @@ test("stale or out-of-phase carrier_events are marked Superseded instead of stay
   );
   // Keep reference to outbound tracking used
   assert(outbound.tracking);
+});
+
+test("seller CancelResponse handover=false triggers NoHandover and executes on-chain cancel refund", async () => {
+  const { d, chain } = await funded();
+  const cancelAt = now() - 3;
+  // Transition to CancelPending (phase 11)
+  chain.record = { ...escrow(d, 11, 2), cancel_at: BigInt(cancelAt) };
+  await reconcile(d.id, chain);
+  assert.equal((await deal(d.id)).phase, "CancelPending");
+
+  // Confirm seller hasn't handed over -> queues NoHandover and logs CancelResponse
+  const noteRes = await note(seller, d.id, {
+    kind: "CancelResponse",
+    handover: false,
+    content: "Chưa gửi hàng, đồng ý hoàn 100% tiền",
+  });
+  assert.equal(noteRes.ok, true);
+  assert.equal(noteRes.refundQueued, true);
+  const queued = await one(
+    "SELECT * FROM carrier_events WHERE deal=? AND kind='NoHandover'",
+    d.id,
+  );
+  assert(queued && queued.state === "Queued");
+
+  // Mock send() settles escrow on-chain into Refunded (phase 9, 100% buyer_share)
+  let preparedAction = null;
+  let preparedAt = null;
+  const origPrepare = chain.prepare.bind(chain);
+  chain.prepare = async (dealObj, actor, action, data) => {
+    preparedAction = action;
+    preparedAt = data.at;
+    return origPrepare(dealObj, actor, action, data);
+  };
+  chain.send = async (xdr) => {
+    chain.sent.push(xdr);
+    chain.record = {
+      ...chain.record,
+      phase: 9,
+      revision: 3,
+      deadline: 0,
+      buyer_share: BigInt(d.terms.amount),
+    };
+    return { status: "PENDING" };
+  };
+
+  const refundRes = await executeCancelRefund(d.id, async () => chain);
+  assert.equal(preparedAction, "cancel");
+  assert.equal(preparedAt, cancelAt);
+  assert.equal(refundRes.executed, true);
+  assert.equal(refundRes.refunded, true);
+  assert.equal(refundRes.phase, "Refunded");
+
+  const finalDeal = await deal(d.id);
+  assert.equal(finalDeal.phase, "Refunded");
+  assert.equal(finalDeal.buyer_share, d.terms.amount);
+  const verifiedEvent = await one(
+    "SELECT state FROM carrier_events WHERE id=?",
+    queued.id,
+  );
+  assert.equal(verifiedEvent.state, "Verified");
+
+  // Guard: if carrier handover (Accepted) already exists, handover=false must be rejected (409)
+  const { d: d2, chain: chain2 } = await funded();
+  chain2.record = { ...escrow(d2, 11, 2), cancel_at: BigInt(now()) };
+  await reconcile(d2.id, chain2);
+  await run(
+    "INSERT INTO carrier_events(id,deal,leg,kind,at,body_hash,state,provider) VALUES(?,?,?,?,?,?,?,?)",
+    "handed-" + secret().slice(0, 6),
+    d2.id,
+    "outbound",
+    "Accepted",
+    now(),
+    digest("acc"),
+    "Queued",
+    "simulated",
+  );
+  await assert.rejects(
+    () =>
+      note(seller, d2.id, {
+        kind: "CancelResponse",
+        handover: false,
+        content: "Cannot claim no handover",
+      }),
+    status(409),
+  );
 });

@@ -531,7 +531,19 @@ export const escrowService = {
     `/api/v1/invites/${enc(token)}/products/${enc(id)}`,
 
   respondToCancellation: (id: string, body: { walletAddress: string; content: string; handover: boolean }) =>
-    api<{ ok: boolean }>(`transactions/${enc(id)}/notes`, { ...body, kind: "CancelResponse" }),
+    api<{
+      ok: boolean;
+      refundQueued?: boolean;
+      refund?: { executed: boolean; hash?: string; phase?: string; refunded?: boolean; error?: string } | null;
+    }>(`transactions/${enc(id)}/notes`, { ...body, kind: "CancelResponse" }),
+
+  approveCancelRefund: (id: string, body: { walletAddress: string; content?: string }) =>
+    api<{
+      ok: boolean;
+      refundQueued?: boolean;
+      refund?: { executed: boolean; hash?: string; phase?: string; refunded?: boolean; error?: string } | null;
+      deal: LiveOrder;
+    }>(`transactions/${enc(id)}/cancel-refund`, body),
 
   listCases: () => api<LiveOpsDeal[]>("cases"),
 

@@ -138,10 +138,14 @@ export async function tick(provider = stellar) {
           command.action,
         );
         if (failures.n < 3) {
+          const cmdData =
+            command.action === "cancel" && Number(state?.escrow?.cancel_at ?? 0) > 0
+              ? { ...command.data, at: Number(state.escrow.cancel_at) }
+              : command.data;
           const intent = await automatic(
             d,
             command.action,
-            command.data,
+            cmdData,
             chain,
           );
           const row = await one(

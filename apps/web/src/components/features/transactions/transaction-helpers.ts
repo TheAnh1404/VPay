@@ -276,10 +276,10 @@ export function classifyWeb3Error(
           title:
             code === "TRUSTLINE_LIMIT_BUYER"
               ? "Hạn mức nhận USDC của ví người mua không đủ"
-              : "Ví người mua chưa kích hoạt USDC Circle",
+              : "Ví người mua chưa kích hoạt USDC",
           message:
             err.message ||
-            "Tài khoản của bạn cần bật trustline USDC Circle (+0,5 XLM dự trữ tối thiểu) trước khi giao dịch.",
+            "Tài khoản của bạn cần bật trustline USDC (+0,5 XLM dự trữ tối thiểu) trước khi giao dịch.",
           recovery: code === "TRUSTLINE_LIMIT_BUYER" ? "none" : "enable_trustline",
         };
       case "TRUSTLINE_MISSING_SELLER":
@@ -290,10 +290,10 @@ export function classifyWeb3Error(
           title:
             code === "TRUSTLINE_LIMIT_SELLER"
               ? "Hạn mức nhận USDC của người bán không đủ"
-              : "Ví người bán chưa sẵn sàng nhận USDC Circle",
+              : "Ví người bán chưa sẵn sàng nhận USDC",
           message:
             err.message ||
-            "Người bán chưa kích hoạt trustline USDC Circle (hoặc hạn mức nhận không đủ). Không thể khóa ký quỹ để tránh kẹt giải ngân.",
+            "Người bán chưa kích hoạt trustline USDC (hoặc hạn mức nhận không đủ). Không thể khóa ký quỹ để tránh kẹt giải ngân.",
           recovery: "none",
         };
       case "ESCROW_CONTRACT_UNAVAILABLE":
@@ -321,13 +321,13 @@ export function classifyWeb3Error(
           title: "Sai nhà phát hành USDC (Issuer Mismatch)",
           message:
             err.message ||
-            "Ví đang giữ USDC không khớp địa chỉ phát hành chính thức của Circle. Hãy kích hoạt trustline USDC Circle chuẩn.",
+            "Ví đang giữ USDC không khớp địa chỉ phát hành đang cấu hình. Hãy kích hoạt trustline USDC chuẩn.",
           recovery: "enable_trustline",
         };
       case "INSUFFICIENT_USDC":
         return {
           code,
-          title: "Số dư USDC Circle không đủ",
+          title: "Số dư USDC không đủ",
           message: err.message,
           recovery: "none",
         };
@@ -446,7 +446,9 @@ export function getDealNextStepMessage(
         ? `${asset} đã khóa an toàn. Người bán cần khai báo mã vận đơn giao đi trong hạn gửi hàng.`
         : `${asset} đã khóa trên hợp đồng Soroban. Chờ người bán khai vận đơn và bàn giao.`;
     case "CancelPending":
-      return "Đã ghi nhận yêu cầu hủy. Hệ thống đang xác minh tình trạng bàn giao với đơn vị vận chuyển.";
+      return isSeller
+        ? `Người mua yêu cầu hủy & hoàn 100% ${asset}. Hãy xác nhận chưa gửi hàng để hệ thống hoàn tiền ngay hoặc phản hồi vận đơn đã bàn giao.`
+        : `Đã gửi yêu cầu hủy. Khi người bán (hoặc vận chuyển) xác nhận chưa bàn giao, hợp đồng Soroban sẽ hoàn 100% ${asset} về ví của bạn.`;
     case "Shipped":
       return "Đơn hàng đang vận chuyển. Mốc Đã giao hàng sẽ tự động mở cửa sổ hậu kiểm.";
     case "Inspecting":
@@ -505,6 +507,17 @@ export function needsUserAction(
       label: `Cần ký nạp ${asset} trước khi hết hạn giữ chỗ`,
       href: VPAY_ROUTES.CHECKOUT(id),
       ctaLabel: `Nạp ${asset} ký quỹ`,
+    };
+  }
+  if (deal.phase === "CancelPending") {
+    return {
+      urgent: role === "SELLER",
+      label:
+        role === "SELLER"
+          ? "Người mua yêu cầu hủy — Cần xác nhận hoàn tiền"
+          : "Đang chờ xác minh hủy & hoàn tiền",
+      href: VPAY_ROUTES.APP_TX_CANCEL(id),
+      ctaLabel: role === "SELLER" ? "Xác nhận hoàn tiền" : "Theo dõi hoàn tiền",
     };
   }
   if (deal.phase === "Funded" && role === "SELLER") {
@@ -1105,7 +1118,7 @@ export function getPaymentMethodLabel(method: EscrowTransaction["paymentMethod"]
     case "VIETQR_VND":
       return "VND quy đổi USDC trên Stellar Testnet";
     case "STELLAR_USDC":
-      return "Circle USDC trên Stellar Testnet";
+      return "USDC trên Stellar Testnet";
     case "STELLAR_XLM":
       return "XLM trên Stellar Testnet";
   }

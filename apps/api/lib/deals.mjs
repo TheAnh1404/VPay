@@ -1277,8 +1277,68 @@ export async function note(user, id, b) {
       seller(user, current);
       insist(current.phase === "CancelPending", 409, "Giao dịch đang không chờ xác minh hủy");
       insist(typeof b.handover === "boolean", 400, "Cần chọn tình trạng bàn giao");
-      await log(id, user.address, kind, { content, handover: b.handover, revision: current.revision });
-      return { ok: true };
+      let refundQueued = false;
+      if (b.handover === false) {
+        const handedOver = await one(
+          "SELECT id FROM carrier_events WHERE deal=? AND leg='outbound' AND kind IN ('Accepted','InTransit','Delivered','Lost','Conflict','Failed')",
+          id,
+        );
+        insist(
+          !handedOver,
+          409,
+          "Đơn vị vận chuyển đã ghi nhận bàn giao, không thể xác nhận chưa bàn giao",
+        );
+        const relayConfigured = Boolean(process.env.VPAY_CARRIER_RELAY_URL?.trim());
+        const relayShipment = relayConfigured
+          ? await one(
+              "SELECT 1 FROM shipments WHERE deal=? AND leg='outbound' AND provider='relay'",
+              id,
+            )
+          : null;
+        const relayBooking = relayConfigured
+          ? await one(
+              "SELECT 1 FROM carrier_booking_requests WHERE deal=? AND state IN ('PENDING','BOOKED','NEEDS_REVIEW')",
+              id,
+            )
+          : null;
+        if (!relayShipment && !relayBooking) {
+          const eventId = `seller-nohandover:${id}:${current.revision}`;
+          const at = Math.max(now() - 5, current.chain_since || 0);
+          const hash = digest(
+            JSON.stringify([
+              eventId,
+              id,
+              "outbound",
+              null,
+              null,
+              current.seller,
+              current.buyer,
+              "NoHandover",
+              at,
+            ]),
+          );
+          await run(
+            `INSERT INTO carrier_events(id,deal,leg,kind,at,body_hash,provider)
+             VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+            eventId,
+            id,
+            "outbound",
+            "NoHandover",
+            at,
+            hash,
+            "simulated",
+          );
+          await run("UPDATE deals SET next_check=0 WHERE id=?", id);
+          refundQueued = true;
+        }
+      }
+      await log(id, user.address, kind, {
+        content,
+        handover: b.handover,
+        revision: current.revision,
+        refundQueued,
+      });
+      return { ok: true, refundQueued };
     });
   }
   insist(

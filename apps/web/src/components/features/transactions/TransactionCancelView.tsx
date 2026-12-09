@@ -10,9 +10,12 @@ import {
   CheckCircle2,
   ChevronRight,
   Edit3,
+  FileCheck2,
   LogOut,
+  RefreshCw,
   ShieldAlert,
   Truck,
+  Wallet,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -61,6 +64,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [cancelReasonNote, setCancelReasonNote] = useState("");
 
   // Editable terms state (seller in AwaitingBuyer | Reserved)
   const [showTermsEditor, setShowTermsEditor] = useState(false);
@@ -75,24 +79,124 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
   const [inspectionSec, setInspectionSec] = useState(259200);
   const [shipWindowSec, setShipWindowSec] = useState(172800);
 
+  async function handleSellerApproveRefund() {
+    if (!wallet || !order) return;
+    if (
+      !window.confirm(
+        `Xác nhận chưa bàn giao vận chuyển và hoàn trả 100% khoản ký quỹ ${getDealAsset(order)} về ví người mua ngay trên Stellar?`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      const res = await escrowService.approveCancelRefund(order.id, {
+        walletAddress: wallet,
+        content:
+          cancelReasonNote.trim() ||
+          "Người bán xác nhận chưa bàn giao và đồng ý hoàn 100% tiền cho người mua.",
+      });
+      if (res.refund?.hash) setTxHash(res.refund.hash);
+      setOrder(res.deal);
+      if (res.deal.phase === "Refunded" || res.refund?.refunded) {
+        setNotice(
+          `Đã xác nhận hủy đơn và hoàn 100% ${getDealAsset(res.deal)} về ví người mua thành công (Refunded).`
+        );
+      } else if (res.refund?.error) {
+        setActionError(res.refund.error);
+      } else {
+        setNotice(
+          "Đã ghi nhận xác nhận chưa bàn giao. Lệnh hoàn tiền đang được đối soát trên Stellar Testnet."
+        );
+      }
+      setCancelReasonNote("");
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error
+          ? cause.message
+          : "Không thể thực hiện xác nhận hoàn tiền."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCancellationResponse(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!wallet || !order) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
+    const handover = fields.get("handover") === "yes";
     setBusy(true);
     setActionError("");
     setNotice("");
     try {
-      await escrowService.respondToCancellation(order.id, {
+      const res = await escrowService.respondToCancellation(order.id, {
         walletAddress: wallet,
         content: String(fields.get("content") ?? ""),
-        handover: fields.get("handover") === "yes",
+        handover,
       });
+      if (res.refund?.hash) setTxHash(res.refund.hash);
       form.reset();
-      setNotice("Đã ghi nhận phản hồi. VPay đang chờ hãng vận chuyển xác minh.");
+      await loadDeal();
+      setNotice(
+        handover
+          ? "Đã ghi nhận thông báo đã bàn giao hàng. Nếu người mua không đồng ý, vụ việc có thể chuyển sang khiếu nại."
+          : res.refund?.refunded
+            ? `Đã xác nhận hủy và hoàn 100% ${getDealAsset(order)} về ví người mua (Refunded).`
+            : "Đã ghi nhận xác nhận chưa bàn giao và xếp lịch hoàn tiền trên Stellar."
+      );
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : "Chưa thể gửi phản hồi.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReconcileRefund() {
+    if (!order) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const refreshed = await escrowService.reconcileDeal(order.id, wallet);
+      setOrder(refreshed);
+      if (refreshed.phase === "Refunded") {
+        setNotice(
+          `Stellar đã xác nhận hoàn 100% ${getDealAsset(refreshed)} về ví người mua (Refunded).`
+        );
+      } else {
+        setNotice("Đã đồng bộ trạng thái mới nhất từ sổ cái Stellar Testnet.");
+      }
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : "Không thể đối soát trạng thái hoàn tiền."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBuyerClaimRefund() {
+    if (!order || !wallet) return;
+    setBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      const res = await escrowService.invokeAction(order.id, wallet, {
+        action: "claim",
+      });
+      setTxHash(res.hash);
+      const refreshed = await escrowService.reconcileDeal(order.id, wallet);
+      setOrder(refreshed);
+      setNotice(
+        `Đã ký nhận (Claim) tiền hoàn ${getDealAsset(refreshed)} về ví thành công.`
+      );
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : "Chưa hoàn tất lệnh ký nhận tiền hoàn."
+      );
     } finally {
       setBusy(false);
     }
@@ -305,6 +409,29 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     isSeller && ["AwaitingBuyer", "Reserved"].includes(order.phase);
   const canBuyerLeave = isBuyer && order.phase === "Reserved";
   const canBuyerRequestCancel = isBuyer && order.phase === "Funded";
+  const latestCancelEvent = [...(order.history ?? [])]
+    .reverse()
+    .find((ev) => ev.kind === "CancelResponse");
+  let latestCancelResponse: { handover?: boolean; content?: string } | null = null;
+  if (latestCancelEvent) {
+    try {
+      latestCancelResponse = JSON.parse(latestCancelEvent.body) as {
+        handover?: boolean;
+        content?: string;
+      };
+    } catch {
+      latestCancelResponse = null;
+    }
+  }
+  const refundReceipt =
+    [...(order.ledgerReceipts ?? [])]
+      .reverse()
+      .find((r) => r.phase === "Refunded") ??
+    [...(order.receipts ?? [])]
+      .reverse()
+      .find((r) => r.action === "cancel");
+  const hasBuyerUnclaimed =
+    isBuyer && BigInt(order.financial.buyerUnclaimedMinor ?? "0") > 0n;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -323,7 +450,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           </Link>
           <ChevronRight className="h-3.5 w-3.5" />
           <span className="font-semibold text-vpay-ink">
-            Hủy đơn / Sửa điều khoản
+            Hủy đơn &amp; Hoàn tiền
           </span>
         </div>
 
@@ -455,7 +582,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
 
               {getDealAsset(order) === "USDC" && (
                 <div className="space-y-2">
-                  <Label>Chế độ định giá (Circle USDC)</Label>
+                  <Label>Chế độ định giá (USDC)</Label>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {(
                       [
@@ -635,27 +762,57 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <ShieldAlert className="h-4 w-4 text-amber-700" />
-              Yêu cầu hủy sau khi đã ký quỹ (request_cancel)
+              Yêu cầu hủy đơn &amp; Hoàn 100% {getDealAsset(order)} (request_cancel)
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-4 text-xs">
+            <div className="grid gap-3 rounded-xl border border-border bg-surface-low p-4 sm:grid-cols-2">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                  Số tiền dự kiến hoàn trả
+                </div>
+                <div className="mt-1">
+                  <EscrowAmount
+                    amount={order.financial.lockedMinor || getDealPrincipalMinor(order)}
+                    asset={getDealAsset(order)}
+                    size="sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                  Ví nhận hoàn tiền (Người mua)
+                </div>
+                <div className="mt-1 font-mono-tabular font-semibold text-vpay-ink">
+                  {order.buyer ? truncateMiddle(order.buyer, 8, 6) : "—"}
+                </div>
+              </div>
+            </div>
+
             <Alert variant="info">
               <Truck className="h-4 w-4" />
               <AlertTitle>
-                Cơ chế đối soát trước khi hoàn {getDealAsset(order)}
+                Quy trình hoàn tiền tự động 2 bước trên Soroban
               </AlertTitle>
-              <AlertDescription className="text-xs">
-                Sau khi bạn ký lệnh{" "}
-                <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
-                  request_cancel
-                </code>{" "}
-                bằng ví Varial, trạng thái chuyển sang{" "}
-                <strong>CancelPending</strong>. Nếu người bán chưa bàn giao hàng
-                cho đơn vị vận chuyển (
-                <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
-                  NoHandover
-                </code>
-                ), hợp đồng sẽ hoàn 100% {getDealAsset(order)} về ví của bạn.
+              <AlertDescription className="mt-1 space-y-1 text-xs">
+                <p>
+                  1. Bạn ký lệnh{" "}
+                  <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                    request_cancel
+                  </code>{" "}
+                  bằng ví Varial -&gt; đơn chuyển sang{" "}
+                  <strong>Chờ xác minh hủy (CancelPending)</strong>.
+                </p>
+                <p>
+                  2. Khi người bán xác nhận chưa gửi hàng (hoặc vận chuyển xác
+                  nhận{" "}
+                  <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
+                    NoHandover
+                  </code>
+                  ), hợp đồng Soroban tự động chuyển trạng thái{" "}
+                  <strong>Refunded</strong> và hoàn trả 100%{" "}
+                  {getDealAsset(order)} về ví của bạn.
+                </p>
               </AlertDescription>
             </Alert>
             <Button
@@ -665,36 +822,234 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
               onClick={() => void handleBuyerRequestCancel()}
             >
               <Ban className="h-4 w-4" />
-              {busy ? "Đang mở ví Varial..." : "Ký yêu cầu hủy trên Stellar"}
+              {busy ? "Đang mở ví Varial..." : "Ký yêu cầu hủy & hoàn tiền"}
             </Button>
           </CardContent>
         </Card>
       )}
 
-      {isSeller && order.phase === "CancelPending" && (
-        <Card>
-          <CardHeader><CardTitle className="text-base">Phản hồi yêu cầu hủy</CardTitle></CardHeader>
-          <CardContent>
-            <form className="space-y-3" onSubmit={(event) => void handleCancellationResponse(event)}>
-              <div className="space-y-1">
-                <Label htmlFor="cancel-handover">Tình trạng bàn giao</Label>
-                <select id="cancel-handover" name="handover" defaultValue="" required className="block w-full rounded-lg border border-input bg-background p-2 text-sm">
-                  <option value="" disabled>Chọn tình trạng</option>
-                  <option value="no">Chưa bàn giao và đã dừng gửi</option>
-                  <option value="yes">Đã bàn giao cho đơn vị vận chuyển</option>
-                </select>
+      {order.phase === "CancelPending" && (isBuyer || isSeller) && (
+        <div className="space-y-6">
+          <Card className="border-amber-500/30">
+            <CardHeader className="border-b border-border pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ShieldAlert className="h-4 w-4 text-amber-700" />
+                Đơn đang chờ xác nhận hoàn tiền (CancelPending)
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-4 text-xs">
+              <div className="grid gap-3 rounded-xl border border-border bg-surface-low p-4 sm:grid-cols-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                    Khoản tiền đang khóa chờ hoàn (100%)
+                  </div>
+                  <div className="mt-1">
+                    <EscrowAmount
+                      amount={order.financial.lockedMinor || getDealPrincipalMinor(order)}
+                      asset={getDealAsset(order)}
+                      size="sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                    Ví nhận hoàn tiền
+                  </div>
+                  <div className="mt-1 font-mono-tabular font-semibold text-vpay-ink">
+                    {order.buyer ? truncateMiddle(order.buyer, 8, 6) : "—"}
+                  </div>
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="cancel-response">Thông tin bổ sung</Label>
-                <Textarea id="cancel-response" name="content" maxLength={4000} required />
+
+              {latestCancelResponse && (
+                <Alert variant={latestCancelResponse.handover ? "warning" : "info"}>
+                  <AlertTitle>Phản hồi gần nhất từ người bán</AlertTitle>
+                  <AlertDescription className="text-xs">
+                    <strong>
+                      {latestCancelResponse.handover
+                        ? "Đã báo bàn giao vận chuyển: "
+                        : "Đã xác nhận chưa bàn giao: "}
+                    </strong>
+                    {String(latestCancelResponse.content ?? "")}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {isSeller && (
+                <div className="space-y-3 rounded-xl border border-vpay-emerald/30 bg-vpay-emerald/[0.04] p-4">
+                  <div className="text-sm font-semibold text-vpay-ink">
+                    Bước 1: Đồng ý hủy &amp; Hoàn 100% tiền cho người mua
+                  </div>
+                  <p className="text-vpay-muted">
+                    Nếu bạn chưa bàn giao hàng cho đơn vị vận chuyển, bấm nút dưới
+                    đây để hệ thống gửi lệnh <code className="font-mono-tabular">cancel</code> lên
+                    hợp đồng Soroban và hoàn 100% {getDealAsset(order)} về ví người mua ngay.
+                  </p>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="approve-refund-note">Ghi chú hoàn tiền (tuỳ chọn)</Label>
+                    <Input
+                      id="approve-refund-note"
+                      value={cancelReasonNote}
+                      onChange={(e) => setCancelReasonNote(e.target.value)}
+                      placeholder="Ví dụ: Chưa bàn giao kiện, đồng ý hoàn 100% tiền cho người mua"
+                      maxLength={500}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="accent"
+                    disabled={busy}
+                    onClick={() => void handleSellerApproveRefund()}
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {busy
+                      ? "Đang thực thi hoàn tiền trên Stellar..."
+                      : `Xác nhận chưa gửi hàng & Hoàn 100% ${getDealAsset(order)}`}
+                  </Button>
+                </div>
+              )}
+
+              {isBuyer && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void handleReconcileRefund()}
+                  >
+                    <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
+                    Kiểm tra cập nhật hoàn tiền
+                  </Button>
+                  <Button asChild variant="destructive" size="sm">
+                    <Link href={VPAY_ROUTES.APP_DISPUTE_NEW(order.id)}>
+                      Mở khiếu nại để yêu cầu hoàn tiền
+                    </Link>
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {isSeller && (
+            <Card>
+              <CardHeader className="border-b border-border pb-3">
+                <CardTitle className="text-base">
+                  Bước 2 (Nếu đã gửi hàng): Từ chối hủy &amp; Báo đã bàn giao
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <form className="space-y-3" onSubmit={(event) => void handleCancellationResponse(event)}>
+                  <input type="hidden" name="handover" value="yes" />
+                  <div className="space-y-1">
+                    <Label htmlFor="cancel-response">
+                      Mã vận đơn / thông tin chứng minh đã bàn giao cho đơn vị vận chuyển
+                    </Label>
+                    <Textarea
+                      id="cancel-response"
+                      name="content"
+                      maxLength={4000}
+                      placeholder="Nhập mã vận đơn, thời điểm bàn giao và đơn vị vận chuyển..."
+                      required
+                    />
+                  </div>
+                  <Button type="submit" variant="outline" disabled={busy}>
+                    Gửi thông báo đã bàn giao
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {order.phase === "Refunded" && (
+        <Card className="border-vpay-emerald/35 bg-vpay-emerald/[0.04]">
+          <CardHeader className="border-b border-vpay-emerald/20 pb-3">
+            <CardTitle className="flex items-center gap-2 text-base text-vpay-emerald-deep">
+              <CheckCircle2 className="h-5 w-5 text-vpay-emerald" />
+              Hoàn tiền thành công (Refunded)
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 pt-4 text-xs">
+            <div className="grid gap-3 rounded-xl border border-border bg-surface-lowest p-4 sm:grid-cols-2">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                  Số tiền đã hoàn
+                </div>
+                <div className="mt-1">
+                  <EscrowAmount
+                    amount={
+                      order.financial.paidBuyerMinor &&
+                      BigInt(order.financial.paidBuyerMinor) > 0n
+                        ? order.financial.paidBuyerMinor
+                        : getDealPrincipalMinor(order)
+                    }
+                    asset={getDealAsset(order)}
+                    size="sm"
+                  />
+                </div>
               </div>
-              <Button type="submit" disabled={busy}>Gửi phản hồi</Button>
-            </form>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+                  Ví nhận hoàn tiền (Người mua)
+                </div>
+                <div className="mt-1 font-mono-tabular font-semibold text-vpay-ink">
+                  {order.buyer ? truncateMiddle(order.buyer, 8, 6) : "—"}
+                </div>
+              </div>
+            </div>
+
+            {hasBuyerUnclaimed ? (
+              <Alert variant="warning">
+                <Wallet className="h-4 w-4" />
+                <AlertTitle>Cần ký nhận tiền hoàn về ví (Claim)</AlertTitle>
+                <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-3">
+                  <span>
+                    Hợp đồng đã phân bổ hoàn tiền nhưng chuyển trực tiếp lúc quyết toán chưa thành công. Hãy ký lệnh Claim để rút toàn bộ về ví.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="accent"
+                    disabled={busy}
+                    onClick={() => void handleBuyerClaimRefund()}
+                  >
+                    Ký nhận tiền hoàn (Claim)
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : (
+              <p className="text-vpay-emerald-deep">
+                Toàn bộ số {getDealAsset(order)} đã được hợp đồng Soroban hoàn trả trực tiếp về ví người mua trên Stellar Testnet.
+              </p>
+            )}
+
+            {refundReceipt?.hash && (
+              <StellarTxBadge hash={refundReceipt.hash} label="Refund Tx" />
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href={VPAY_ROUTES.APP_FINANCE_RECEIPT(order.id)}>
+                  <FileCheck2 className="h-4 w-4" />
+                  Xem biên nhận hoàn tiền
+                </Link>
+              </Button>
+              <Button asChild variant="outline" size="sm">
+                <Link href={VPAY_ROUTES.APP_FINANCE_VERIFY(order.id)}>
+                  Xác minh Stellar RPC
+                </Link>
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}
 
-      {!canSellerEditOrCancel && !canBuyerLeave && !canBuyerRequestCancel && (
+      {!canSellerEditOrCancel &&
+        !canBuyerLeave &&
+        !canBuyerRequestCancel &&
+        !(order.phase === "CancelPending" && (isBuyer || isSeller)) &&
+        order.phase !== "Refunded" && (
         <Card>
           <CardContent className="space-y-4 p-6 text-sm">
             <div className="flex items-center gap-2 font-semibold text-vpay-ink">
@@ -702,11 +1057,11 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
               Trạng thái hiện tại: {getLiveLabel(order.phase)}
             </div>
             <p className="text-xs leading-relaxed text-vpay-muted">
-              {order.phase === "CancelPending"
-                ? "Yêu cầu hủy đã được ghi nhận on-chain. Hệ thống đang xác minh trạng thái bàn giao vận chuyển."
-                : order.phase === "Cancelled" || order.phase === "Refunded"
-                  ? "Giao dịch đã chấm dứt."
-                  : "Ở giai đoạn hiện tại, bạn không thể hủy trực tiếp. Hãy theo dõi vận đơn hoặc mở khiếu nại nếu có vấn đề."}
+              {order.phase === "Cancelled"
+                ? "Giao dịch đã chấm dứt trước khi khóa tiền trên hợp đồng."
+                : isSeller && order.phase === "Funded"
+                  ? "Tiền đã khóa trong hợp đồng Soroban. Để hoàn 100% tiền cho người mua, người mua cần bấm Yêu cầu hủy (request_cancel) để bạn xác nhận chưa gửi hàng, hoặc một bên mở khiếu nại để Trọng tài phân xử hoàn tiền."
+                  : "Ở giai đoạn hiện tại sau khi đã bàn giao hoặc đang kiểm tra hàng, yêu cầu hoàn tiền được thực hiện thông qua cơ chế Mở khiếu nại / Hoàn trả hàng có Trọng tài phân xử."}
             </p>
             <div className="flex flex-wrap gap-2">
               {order.shipments.length > 0 && (
@@ -718,7 +1073,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
               )}
               <Button asChild variant="outline" size="sm">
                 <Link href={VPAY_ROUTES.APP_DISPUTE_NEW(order.id)}>
-                  Mở khiếu nại
+                  Mở khiếu nại &amp; yêu cầu hoàn tiền
                 </Link>
               </Button>
             </div>

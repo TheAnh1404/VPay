@@ -131,7 +131,7 @@ export async function preflightDeal(user, id) {
     errorCode = "ESCROW_CONTRACT_UNAVAILABLE";
     message =
       d.escrowAsset === "USDC"
-        ? "Hợp đồng Circle USDC của giao dịch chưa sẵn sàng nhận ký quỹ"
+        ? "Hợp đồng USDC của giao dịch chưa sẵn sàng nhận ký quỹ"
         : "Hợp đồng ký quỹ của giao dịch chưa sẵn sàng nhận ký quỹ mới";
   } else if (!buyerAcct?.exists) {
     errorCode = "ACCOUNT_NOT_FOUND_BUYER";
@@ -142,16 +142,16 @@ export async function preflightDeal(user, id) {
   } else if (d.escrowAsset === "USDC") {
     if (d.escrowIssuer && d.escrowIssuer !== usdcIssuer()) {
       errorCode = "ISSUER_MISMATCH";
-      message = "Tài sản USDC của giao dịch không khớp nhà phát hành Circle";
+      message = "Tài sản USDC của giao dịch không khớp nhà phát hành đã cấu hình";
     } else if (!buyerAcct.usdcTrustline.exists) {
       errorCode = "TRUSTLINE_MISSING_BUYER";
-      message = "Ví người mua chưa kích hoạt trustline Circle USDC";
+      message = "Ví người mua chưa kích hoạt trustline USDC";
     } else if (!buyerAcct.usdcTrustline.authorized) {
       errorCode = "TRUSTLINE_UNAUTHORIZED_BUYER";
       message = "Trustline USDC của người mua chưa được cấp quyền hoặc đang bị khóa";
     } else if (!sellerAcct.usdcTrustline.exists) {
       errorCode = "TRUSTLINE_MISSING_SELLER";
-      message = "Người bán chưa kích hoạt trustline Circle USDC nên chưa thể nhận thanh toán";
+      message = "Người bán chưa kích hoạt trustline USDC nên chưa thể nhận thanh toán";
     } else if (!sellerAcct.usdcTrustline.authorized) {
       errorCode = "TRUSTLINE_UNAUTHORIZED_SELLER";
       message = "Trustline USDC của người bán chưa được cấp quyền";
@@ -506,8 +506,8 @@ async function verifyClaimUsdcReadiness(d, actor, issuer) {
     acct.usdcTrustline.exists,
     409,
     isBuyer
-      ? "Ví người mua chưa kích hoạt trustline Circle USDC"
-      : "Ví người bán chưa kích hoạt trustline Circle USDC",
+      ? "Ví người mua chưa kích hoạt trustline USDC"
+      : "Ví người bán chưa kích hoạt trustline USDC",
     isBuyer ? "TRUSTLINE_MISSING_BUYER" : "TRUSTLINE_MISSING_SELLER",
   );
   insist(
@@ -592,6 +592,68 @@ export async function prepare(user, id, b, provider = stellar) {
 export async function automatic(d, action, data, chain) {
   insist(d.contract === chain.contractId, 503, "Sai contract đang đối soát");
   return build(d, chain.operator, action, data, chain);
+}
+
+export async function executeCancelRefund(id, provider = stellar) {
+  const initial = await deal(id);
+  if (!initial.contract || initial.phase !== "CancelPending") {
+    return { executed: false, phase: initial.phase };
+  }
+  const event = await one(
+    "SELECT id,at FROM carrier_events WHERE deal=? AND leg='outbound' AND kind='NoHandover' AND state='Queued' ORDER BY at,id LIMIT 1",
+    id,
+  );
+  if (!event) {
+    return { executed: false, phase: initial.phase };
+  }
+  const chain = await provider(initial.contract);
+  const state = await reconcile(id, chain);
+  const d = await deal(id);
+  if (d.phase !== "CancelPending") {
+    return { executed: false, phase: d.phase };
+  }
+  const cancelAt = Number(state?.escrow?.cancel_at ?? 0);
+  const safeAt = cancelAt > 0 ? cancelAt : Math.max(Number(event.at || 0), d.chain_since || 0);
+  const intent = await automatic(
+    d,
+    "cancel",
+    { event: event.id, at: safeAt },
+    chain,
+  );
+  const row = await one("SELECT signed,status FROM intents WHERE hash=?", intent.hash);
+  let sendError = null;
+  if (row?.signed && row.status === "Submitted") {
+    const sendRes = await chain.send(row.signed);
+    if (sendRes?.status === "ERROR") {
+      sendError = sendRes.errorResultXdr || "RPC_TX_REJECTED";
+    } else {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        await reconcile(id, chain).catch(() => null);
+        const latest = await deal(id);
+        if (latest.phase !== "CancelPending") {
+          await run(
+            "UPDATE carrier_events SET state='Verified' WHERE id=? AND state='Queued'",
+            event.id,
+          );
+          return {
+            executed: true,
+            hash: intent.hash,
+            phase: latest.phase,
+            refunded: latest.phase === "Refunded",
+          };
+        }
+      }
+    }
+  }
+  const latest = await deal(id);
+  return {
+    executed: !sendError,
+    hash: intent.hash,
+    phase: latest.phase,
+    refunded: latest.phase === "Refunded",
+    ...(sendError ? { error: sendError } : {}),
+  };
 }
 
 export async function submit(user, id, b, provider = stellar) {

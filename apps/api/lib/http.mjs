@@ -71,6 +71,7 @@ import { fetchFxSnapshot, fxConfig } from "./fx.mjs";
 import { carrier, label, logisticsMode } from "./logistics.mjs";
 import { accountMailEnabled } from "./mail.mjs";
 import {
+  executeCancelRefund,
   preflightDeal,
   prepare,
   reconcile,
@@ -340,6 +341,8 @@ export async function handle(req, rawPath = []) {
       const xlmTotals = portfolio.totalsByAsset?.XLM;
       const usdcTotals = portfolio.totalsByAsset?.USDC;
       return json({
+        address: wallet.address,
+        exists: acct.exists,
         network: networkName(),
         asset: policyInfo.asset,
         walletBalanceXlm: minorToDecimal(acct.nativeBalanceStroops),
@@ -537,7 +540,35 @@ export async function handle(req, rawPath = []) {
       if (op === "carrier-booking") return json(await bookCarrier(participant, id, b), 202);
       if (op === "return-delivery") return json(await setReturnDelivery(participant, id, b));
       if (op === "evidence") return json(await file(participant, id, b), 201);
-      if (op === "notes") return json(await note(participant, id, b), 201);
+      if (op === "notes") {
+        const res = await note(participant, id, b);
+        if (b?.kind === "CancelResponse" && res.refundQueued) {
+          const refund = await executeCancelRefund(id).catch(() => null);
+          return json({
+            ...res,
+            ...(refund ? { refund } : {}),
+          }, 201);
+        }
+        return json(res, 201);
+      }
+      if (op === "cancel-refund") {
+        const reason =
+          typeof b?.content === "string" && b.content.trim().length > 0
+            ? b.content.trim()
+            : "Người bán xác nhận chưa bàn giao và đồng ý hoàn 100% tiền cho người mua";
+        const res = await note(participant, id, {
+          kind: "CancelResponse",
+          handover: false,
+          content: reason,
+        });
+        const refund = res.refundQueued
+          ? await executeCancelRefund(id).catch((err) => ({
+              executed: false,
+              error: err instanceof Error ? err.message : "Chờ worker đối soát hoàn tiền",
+            }))
+          : null;
+        return json({ ...res, refund, deal: await details(participant, id) });
+      }
     }
     throw new ApiError(404, "Không tìm thấy chức năng");
   } catch (error) {
