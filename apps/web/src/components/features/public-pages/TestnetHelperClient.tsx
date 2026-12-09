@@ -412,6 +412,59 @@ export function TestnetHelperClient() {
                     {usdcContract || policy?.usdcActive ? "Đang hoạt động" : "Chưa bật"}
                   </Badge>
                 </div>
+                {policy?.registryError && (
+                  <Alert variant="destructive">
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertTitle className="text-xs">Lỗi cấu hình registry hợp đồng</AlertTitle>
+                    <AlertDescription className="text-[11px]">
+                      {policy.registryError}
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {!policy && !loading && (
+                  <Alert variant="destructive">
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertTitle className="text-xs">Không kết nối được API chính sách</AlertTitle>
+                    <AlertDescription className="text-[11px]">
+                      Kiểm tra lại máy chủ backend (<code className="font-mono-tabular">/api/v1/policy</code>) đang chạy trên cổng cấu hình.
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {policy && !usdcContract && !policy.usdcActive && !policy.registryError && (
+                  <Alert variant="warning">
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertTitle className="text-xs">
+                      Chưa kích hoạt hợp đồng Soroban USDC trên máy chủ
+                    </AlertTitle>
+                    <AlertDescription className="mt-1 space-y-1.5 text-[11px]">
+                      <p>
+                        Hệ thống cần biến môi trường hợp đồng trong{" "}
+                        <code className="font-mono-tabular">apps/api/.env.local</code> trước khi tạo giao dịch mới:
+                      </p>
+                      <ul className="list-disc space-y-0.5 pl-4 font-mono-tabular">
+                        <li>
+                          SOROBAN_ESCROW_CONTRACT_ID_USDC:{" "}
+                          {policy.readiness?.hasUsdcContract ? "Đã cấu hình" : "Chưa có"}
+                        </li>
+                        <li>
+                          VPAY_ADMIN_ADDRESS:{" "}
+                          {policy.readiness?.hasAdminAddress ? "Đã cấu hình" : "Chưa có"}
+                        </li>
+                        <li>
+                          VPAY_COORDINATOR_SECRET:{" "}
+                          {policy.readiness?.hasCoordinatorSigner ? "Đã cấu hình" : "Chưa có"}
+                        </li>
+                      </ul>
+                      <p>
+                        Chạy{" "}
+                        <code className="font-mono-tabular">
+                          npm --workspace=apps/api run deploy:usdc:testnet -- --check
+                        </code>{" "}
+                        để kiểm tra điều kiện triển khai contract Testnet.
+                      </p>
+                    </AlertDescription>
+                  </Alert>
+                )}
                 {usdcIssuer && (
                   <div className="space-y-1 rounded-lg bg-surface-low p-2.5">
                     <div className="flex items-center justify-between">

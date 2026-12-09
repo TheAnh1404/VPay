@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -25,7 +26,8 @@ import {
   getErrorMessage,
   isFreshAuthError,
 } from "@/components/features/returns/dispute-flow-helpers";
-import { formatDurationVi } from "@/lib/formatters";
+import { formatDurationVi, truncateMiddle } from "@/lib/formatters";
+import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
 import type { AdminPolicyUpdateInput, LivePolicy } from "@/types/vpay";
@@ -160,11 +162,19 @@ export function AdminPolicyView() {
       <Card>
         <CardHeader className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Badge variant="accent">Phiên bản v{policy.version}</Badge>
               <Badge variant="emerald">
                 {policy.network ?? "TESTNET"} • {policy.asset ?? "XLM"}
               </Badge>
+              <Badge variant={policy.usdcActive ? "emerald" : "warning"}>
+                {policy.usdcActive ? "USDC Contract Active" : "Chưa kích hoạt USDC Contract"}
+              </Badge>
+              {policy.activeContractId && (
+                <Badge variant="outline" className="font-mono-tabular">
+                  {truncateMiddle(policy.activeContractId, 6, 4)}
+                </Badge>
+              )}
             </div>
             <CardTitle className="mt-2 flex items-center gap-2 text-base">
               <SlidersHorizontal className="h-4 w-4 text-vpay-emerald" />
@@ -187,7 +197,26 @@ export function AdminPolicyView() {
           </Button>
         </CardHeader>
 
-        <CardContent>
+        <CardContent className="space-y-4">
+          {!policy.usdcActive && (
+            <Alert variant={policy.registryError ? "destructive" : "warning"}>
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle>
+                {policy.registryError
+                  ? "Lỗi cấu hình registry hợp đồng Soroban"
+                  : "Chưa kích hoạt hợp đồng ký quỹ Circle USDC trên Testnet"}
+              </AlertTitle>
+              <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span>
+                  {policy.registryError ??
+                    "Cần cấu hình SOROBAN_ESCROW_CONTRACT_ID_USDC (hoặc VPAY_ESCROW_CONTRACTS), VPAY_ADMIN_ADDRESS và VPAY_COORDINATOR_SECRET trong apps/api/.env.local để mở giao dịch mới."}
+                </span>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={VPAY_ROUTES.TESTNET}>Mở Trợ giúp Testnet</Link>
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <form onSubmit={handlePublish} className="space-y-5">
             <div className="grid gap-4 md:grid-cols-2">
               {POLICY_FIELDS.map((field) => {

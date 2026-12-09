@@ -404,6 +404,14 @@ export interface LivePolicy {
   usdcActive?: boolean;
   xlmActive?: boolean;
   activeContractId?: string;
+  registryError?: string | null;
+  readiness?: {
+    hasActiveContract: boolean;
+    hasUsdcContract: boolean;
+    hasXlmContract: boolean;
+    hasAdminAddress: boolean;
+    hasCoordinatorSigner: boolean;
+  };
   contracts?: ContractRegistryEntry[];
   fx?: {
     quoteTtlSeconds: number;
@@ -1211,6 +1219,7 @@ export interface AdminSystemConfig {
 export type StateDisplayVariant =
   | "empty"
   | "error"
+  | "setup"
   | "loading"
   | "offline"
   | "expired"

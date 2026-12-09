@@ -20,9 +20,13 @@ import {
   Shield,
   User,
   LogOut,
+  WalletCards,
+  Loader2,
 } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import {
   hasPortalAccess,
@@ -147,6 +151,8 @@ export function AppShell({
   const [role, setRole] = useState<UserRole>(defaultRole);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [connectingWallet, setConnectingWallet] = useState(false);
+  const [walletNotice, setWalletNotice] = useState("");
   const [sessionError, setSessionError] = useState("");
 
   const isNavActive = (item: {
@@ -197,8 +203,37 @@ export function AppShell({
     }
   };
 
+  const handleConnectWallet = async () => {
+    setSessionError("");
+    setWalletNotice("");
+    setConnectingWallet(true);
+    try {
+      const prevWallets = user?.wallets ?? (user?.address ? [user.address] : []);
+      const address = await session.connect();
+      if (user?.email && prevWallets.includes(address)) {
+        setWalletNotice(
+          `Ví ${truncateMiddle(address, 6, 4)} đã được liên kết. Đổi sang tài khoản khác trong Varial nếu bạn muốn thêm ví mới.`
+        );
+      } else {
+        setWalletNotice(`Đã kết nối ví ${truncateMiddle(address, 6, 4)}.`);
+      }
+    } catch (err) {
+      setSessionError(
+        err instanceof Error ? err.message : "Không thể kết nối ví Varial."
+      );
+    } finally {
+      setConnectingWallet(false);
+    }
+  };
+
   const canResolve = hasPortalAccess(user, "resolver");
   const isAdmin = hasPortalAccess(user, "admin");
+  const linkedWallets = user?.wallets?.length
+    ? user.wallets
+    : user?.address
+      ? [user.address]
+      : [];
+  const primaryWallet = user?.address ?? linkedWallets[0] ?? null;
   const initials = user?.name
     ? user.name.slice(0, 2).toUpperCase()
     : user?.address
@@ -289,6 +324,49 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2">
+            {user && (
+              primaryWallet ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleConnectWallet()}
+                  disabled={connectingWallet}
+                  title={
+                    user.email
+                      ? "Kết nối hoặc liên kết thêm ví Varial (SEP-53)"
+                      : "Xác thực lại hoặc đổi ví Varial (SEP-53)"
+                  }
+                  className="hidden sm:inline-flex"
+                >
+                  {connectingWallet ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <WalletCards className="h-3.5 w-3.5 text-vpay-emerald" />
+                  )}
+                  <span className="font-mono-tabular text-xs">
+                    {truncateMiddle(primaryWallet, 4, 4)}
+                    {linkedWallets.length > 1 ? ` (+${linkedWallets.length - 1})` : ""}
+                  </span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="accent"
+                  size="sm"
+                  onClick={() => void handleConnectWallet()}
+                  disabled={connectingWallet}
+                >
+                  {connectingWallet ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <WalletCards className="h-3.5 w-3.5" />
+                  )}
+                  <span>{connectingWallet ? "Đang kết nối…" : "Kết nối ví"}</span>
+                </Button>
+              )
+            )}
+
             <Button
               variant="ghost"
               size="icon"
@@ -302,12 +380,6 @@ export function AppShell({
                 <Bell className="h-4 w-4" />
               </Link>
             </Button>
-
-            {sessionError && (
-              <span role="alert" className="text-xs text-vpay-danger">
-                {sessionError}
-              </span>
-            )}
 
             {user && (
               <Button type="button" variant="ghost" size="sm" onClick={handleSignOut} disabled={signingOut} aria-label="Đăng xuất">
@@ -386,18 +458,54 @@ export function AppShell({
             )}
           </div>
 
-          <div className="rounded-xl border border-vpay-emerald/20 bg-vpay-emerald/5 p-4">
+          <div
+            className={cn(
+              "rounded-xl border p-4",
+              user && linkedWallets.length === 0
+                ? "border-amber-500/30 bg-amber-50/70"
+                : "border-vpay-emerald/20 bg-vpay-emerald/5"
+            )}
+          >
             <div className="flex items-center gap-2 text-xs font-semibold text-vpay-emerald-deep">
-              <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+              {user && linkedWallets.length === 0 ? (
+                <WalletCards className="h-4 w-4 text-amber-700" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+              )}
               {user ? user.name : "Xác thực ví SEP-53"}
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-vpay-muted">
               {user
                 ? user.disabled
                   ? "Tài khoản đang bị hạn chế thao tác mới."
-                  : "Phiên Varial hợp lệ trên Stellar Testnet."
+                  : linkedWallets.length > 0
+                    ? `Đã xác minh ${linkedWallets.length} ví trên Stellar Testnet.`
+                    : "Chưa liên kết ví Stellar. Kết nối Varial để tạo giao dịch và ký quỹ USDC."
                 : "Kết nối ví Varial để tạo giao dịch và ký xác nhận Soroban."}
             </p>
+            {user && !user.disabled && (
+              <Button
+                type="button"
+                variant={linkedWallets.length === 0 ? "accent" : "outline"}
+                size="sm"
+                className="mt-3 w-full"
+                disabled={connectingWallet}
+                onClick={() => void handleConnectWallet()}
+              >
+                {connectingWallet ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <WalletCards className="h-3.5 w-3.5" />
+                )}
+                {connectingWallet
+                  ? "Đang kết nối…"
+                  : linkedWallets.length === 0
+                    ? "Kết nối ví Varial"
+                    : user.email
+                      ? "Liên kết thêm ví"
+                      : "Đổi / xác thực ví"}
+              </Button>
+            )}
           </div>
 
           <div className="rounded-xl border border-border bg-surface-lowest px-3.5 py-3 text-[11px] text-vpay-muted">
@@ -471,17 +579,53 @@ export function AppShell({
                 </nav>
               </div>
 
-              <div className="mt-4 border-t border-border pt-3 text-[11px] text-vpay-muted">
-                <div className="font-semibold text-vpay-ink">
-                  Powered by Stellar
+              <div className="mt-4 space-y-3 border-t border-border pt-3 text-[11px] text-vpay-muted">
+                {user && !user.disabled && (
+                  <Button
+                    type="button"
+                    variant={linkedWallets.length === 0 ? "accent" : "outline"}
+                    size="sm"
+                    className="w-full"
+                    disabled={connectingWallet}
+                    onClick={() => {
+                      setMobileOpen(false);
+                      void handleConnectWallet();
+                    }}
+                  >
+                    <WalletCards className="h-3.5 w-3.5" />
+                    {linkedWallets.length === 0
+                      ? "Kết nối ví Varial"
+                      : user.email
+                        ? "Liên kết thêm ví"
+                        : "Đổi / xác thực ví"}
+                  </Button>
+                )}
+                <div>
+                  <div className="font-semibold text-vpay-ink">
+                    Powered by Stellar
+                  </div>
+                  <p className="mt-0.5">Soroban Testnet • USDC Escrow</p>
                 </div>
-                <p className="mt-0.5">Soroban Testnet • USDC Escrow</p>
               </div>
             </div>
           </div>
         )}
 
         <main className="min-w-0 flex-1" key={user?.email ?? user?.address ?? "guest"}>
+          {sessionError && (
+            <Alert variant="destructive" className="mb-4">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription className="text-xs">{sessionError}</AlertDescription>
+            </Alert>
+          )}
+          {walletNotice && (
+            <Alert className="mb-4 border-vpay-emerald/30 bg-vpay-emerald/5">
+              <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+              <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+                {walletNotice}
+              </AlertDescription>
+            </Alert>
+          )}
           {(pageTitle || pageSubtitle) && (
             <div className="mb-6 flex flex-col gap-1">
               {pageTitle && (

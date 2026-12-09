@@ -8,6 +8,7 @@ export const VPAY_ROUTES = {
   PRICING: "/pricing",
   HELP: "/help",
   POLICIES: "/policies",
+  TESTNET: "/testnet",
   DESIGN_SYSTEM: "/design-system",
   STATES_SHOWCASE: "/states",
 

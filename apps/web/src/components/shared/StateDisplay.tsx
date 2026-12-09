@@ -12,6 +12,7 @@ import {
   RefreshCw,
   ArrowLeft,
   Loader2,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,7 @@ export interface StateDisplayProps {
 type NormalizedVariant =
   | "empty"
   | "error"
+  | "setup"
   | "loading"
   | "offline"
   | "expired"
@@ -84,6 +86,17 @@ const PRESET_MAP: Record<
     iconWrapperClass:
       "bg-vpay-danger-soft text-vpay-danger border-vpay-danger/30",
     defaultActionLabel: "Thử tải lại",
+  },
+  setup: {
+    title: "Chưa kích hoạt hợp đồng ký quỹ",
+    description:
+      "Máy chủ VPay đang hoạt động nhưng chưa cấu hình hợp đồng Soroban ở trạng thái active cho giao dịch mới.",
+    codeLabel: "CHƯA CẤU HÌNH HỢP ĐỒNG",
+    badgeVariant: "warning",
+    icon: SlidersHorizontal,
+    iconWrapperClass: "bg-amber-50 text-amber-800 border-amber-500/30",
+    defaultActionLabel: "Mở Trợ giúp Testnet",
+    defaultActionHref: VPAY_ROUTES.TESTNET,
   },
   loading: {
     title: "Đang đồng bộ dữ liệu ký quỹ...",
@@ -235,7 +248,7 @@ export function StateDisplay({
           {resolvedActionLabel &&
             (onAction ? (
               <Button type="button" variant="default" onClick={onAction}>
-                {normalized === "error" || normalized === "offline" ? (
+                {normalized === "error" || normalized === "offline" || normalized === "setup" ? (
                   <RefreshCw className="h-4 w-4" />
                 ) : null}
                 {resolvedActionLabel}

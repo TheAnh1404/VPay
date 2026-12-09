@@ -9,6 +9,8 @@ import {
   Shield,
   User,
   Wallet,
+  WalletCards,
+  Loader2,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +27,8 @@ import { Label } from "@/components/ui/label";
 import { useAccount } from "@/components/live/session";
 import { IdentityVerificationCard } from "@/components/features/auth/IdentityVerificationCard";
 import { NotificationPreferencesCard } from "@/components/features/auth/NotificationPreferencesCard";
+import { CopyButton } from "@/components/features/checkout/CopyButton";
+import { truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { api } from "@/services/stellar.service";
@@ -39,6 +43,38 @@ export function SettingsClient() {
   const [error, setError] = useState("");
   const [sendingVerification, setSendingVerification] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
+  const [connectingWallet, setConnectingWallet] = useState(false);
+
+  const linkedWallets = user.wallets?.length
+    ? user.wallets
+    : user.address
+      ? [user.address]
+      : [];
+
+  async function handleConnectWallet() {
+    setError("");
+    setNotice("");
+    setConnectingWallet(true);
+    try {
+      const prevWallets = linkedWallets;
+      const address = await session.connect();
+      if (user.email && prevWallets.includes(address)) {
+        setNotice(
+          `Ví ${truncateMiddle(address, 6, 4)} đã được liên kết với tài khoản. Hãy chuyển sang ví khác trong Varial rồi bấm lại để liên kết thêm ví.`
+        );
+      } else {
+        setNotice(
+          `Đã kết nối và xác minh ví ${truncateMiddle(address, 6, 4)} bằng chữ ký SEP-53.`
+        );
+      }
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Không thể kết nối ví Varial."
+      );
+    } finally {
+      setConnectingWallet(false);
+    }
+  }
 
   async function requestEmailChange(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -179,14 +215,50 @@ export function SettingsClient() {
               </div>
             </div>
           )}
-          <div className="rounded-xl border border-border bg-surface-low p-4">
-            <div className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-              Ví đã dùng trên Stellar Testnet
+          <div className="space-y-3 rounded-xl border border-border bg-surface-low p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
+                Ví đã dùng trên Stellar Testnet
+              </div>
+              {!user.disabled && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={linkedWallets.length === 0 ? "accent" : "outline"}
+                  disabled={connectingWallet}
+                  onClick={() => void handleConnectWallet()}
+                >
+                  {connectingWallet ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <WalletCards className="h-3.5 w-3.5" />
+                  )}
+                  {connectingWallet
+                    ? "Đang kết nối…"
+                    : linkedWallets.length === 0
+                      ? "Kết nối ví Varial"
+                      : user.email
+                        ? "Liên kết thêm ví"
+                        : "Đổi / xác thực lại ví"}
+                </Button>
+              )}
             </div>
-            {(user.wallets ?? (user.address ? [user.address] : [])).map((address) => (
-              <code key={address} className="mt-1.5 block break-all font-mono-tabular text-xs font-bold text-vpay-ink">{address}</code>
+            {linkedWallets.map((address) => (
+              <div
+                key={address}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-lowest px-3 py-2"
+              >
+                <code className="break-all font-mono-tabular text-xs font-bold text-vpay-ink">
+                  {address}
+                </code>
+                <CopyButton value={address} label="Sao chép" size="sm" />
+              </div>
             ))}
-            {!user.wallets?.length && !user.address && <p className="mt-1.5 text-xs text-vpay-muted">Chưa có ví nào.</p>}
+            {linkedWallets.length === 0 && (
+              <p className="text-xs text-vpay-muted">
+                Chưa có ví nào. Kết nối ví Varial (Freighter) để tạo giao dịch, bật trustline USDC và nhận giải ngân.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

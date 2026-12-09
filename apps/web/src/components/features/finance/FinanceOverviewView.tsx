@@ -12,6 +12,8 @@ import {
   Search,
   ShieldCheck,
   Wallet,
+  WalletCards,
+  Loader2,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +67,7 @@ export function FinanceOverviewView() {
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [enablingTrustline, setEnablingTrustline] = useState(false);
+  const [connectingWallet, setConnectingWallet] = useState(false);
   const [trustlineMessage, setTrustlineMessage] = useState("");
   const [trustlineError, setTrustlineError] = useState("");
 
@@ -113,6 +116,33 @@ export function FinanceOverviewView() {
       return true;
     });
   }, [history, actionFilter, statusFilter, searchQuery]);
+
+  const handleConnectWallet = async () => {
+    if (!session) return;
+    setConnectingWallet(true);
+    setTrustlineMessage("");
+    setTrustlineError("");
+    try {
+      const prevWallets = user?.wallets ?? (user?.address ? [user.address] : []);
+      const connectedAddr = await session.connect();
+      setSelectedWallet(connectedAddr);
+      if (user?.email && prevWallets.includes(connectedAddr)) {
+        setTrustlineMessage(
+          `Ví ${truncateMiddle(connectedAddr, 6, 4)} đã được liên kết. Đổi sang tài khoản khác trong Varial nếu muốn thêm ví mới.`
+        );
+      } else {
+        setTrustlineMessage(
+          `Đã kết nối ví ${truncateMiddle(connectedAddr, 6, 4)} trên Stellar Testnet.`
+        );
+      }
+    } catch (err) {
+      setTrustlineError(
+        err instanceof Error ? err.message : "Không thể kết nối ví Varial."
+      );
+    } finally {
+      setConnectingWallet(false);
+    }
+  };
 
   const handleEnableTrustline = async () => {
     if (!address || !wallet) return;
@@ -163,17 +193,87 @@ export function FinanceOverviewView() {
         </AlertDescription>
       </Alert>
 
-      {Boolean(user?.wallets?.length) && (
-        <Select value={address ?? ""} onValueChange={setSelectedWallet}>
-          <SelectTrigger aria-label="Ví để xem số dư" className="w-full max-w-md">
-            <SelectValue placeholder="Chọn ví để xem số dư" />
-          </SelectTrigger>
-          <SelectContent>
-            {user?.wallets?.map((walletAddress) => (
-              <SelectItem key={walletAddress} value={walletAddress}>{truncateMiddle(walletAddress, 10, 8)}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      {user && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {Boolean(user.wallets?.length) ? (
+            <Select value={address ?? ""} onValueChange={setSelectedWallet}>
+              <SelectTrigger aria-label="Ví để xem số dư" className="w-full max-w-md">
+                <SelectValue placeholder="Chọn ví để xem số dư" />
+              </SelectTrigger>
+              <SelectContent>
+                {user.wallets?.map((walletAddress) => (
+                  <SelectItem key={walletAddress} value={walletAddress}>
+                    {truncateMiddle(walletAddress, 10, 8)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <div />
+          )}
+
+          {!user.disabled && (
+            <Button
+              type="button"
+              size="sm"
+              variant={address ? "outline" : "accent"}
+              disabled={connectingWallet}
+              onClick={() => void handleConnectWallet()}
+            >
+              {connectingWallet ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <WalletCards className="h-4 w-4" />
+              )}
+              {connectingWallet
+                ? "Đang kết nối…"
+                : address
+                  ? user.email
+                    ? "Liên kết thêm ví Varial"
+                    : "Đổi / xác thực lại ví"
+                  : "Kết nối ví Varial (SEP-53)"}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {!address && user && (
+        <Card className="border-amber-500/30 bg-amber-50/40">
+          <CardContent className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-vpay-ink">
+                Chưa có ví Stellar nào được liên kết
+              </div>
+              <p className="text-xs text-vpay-muted">
+                Kết nối ví Varial (Freighter) để xem số dư XLM / Circle USDC và kích hoạt trustline nhận thanh toán.
+              </p>
+            </div>
+            {!user.disabled && (
+              <Button
+                type="button"
+                variant="accent"
+                disabled={connectingWallet}
+                onClick={() => void handleConnectWallet()}
+              >
+                <WalletCards className="h-4 w-4" />
+                Kết nối ví Varial ngay
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {trustlineMessage && !wallet && (
+        <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+          <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+            {trustlineMessage}
+          </AlertDescription>
+        </Alert>
+      )}
+      {trustlineError && !wallet && (
+        <Alert variant="destructive">
+          <AlertDescription className="text-xs">{trustlineError}</AlertDescription>
+        </Alert>
       )}
 
       {/* 4 Wallet & Escrow Metric Cards (USDC & XLM strictly separated) */}

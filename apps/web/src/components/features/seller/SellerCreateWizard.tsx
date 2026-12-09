@@ -354,11 +354,33 @@ export function SellerCreateWizard() {
   }
 
   if (!usdcAvailable && !xlmAvailable) {
+    const missingItems = [
+      !policy?.readiness?.hasUsdcContract &&
+        "Hợp đồng Soroban USDC (SOROBAN_ESCROW_CONTRACT_ID_USDC)",
+      !policy?.readiness?.hasAdminAddress &&
+        "Địa chỉ quản trị (VPAY_ADMIN_ADDRESS)",
+      !policy?.readiness?.hasCoordinatorSigner &&
+        "Khóa điều phối viên (VPAY_COORDINATOR_SECRET)",
+    ].filter(Boolean);
+    const detailText = policy?.registryError
+      ? `Lỗi cấu hình danh sách hợp đồng trên máy chủ: ${policy.registryError}`
+      : missingItems.length > 0
+        ? `Máy chủ VPay đang hoạt động trên Stellar Testnet nhưng chưa kích hoạt hợp đồng ký quỹ cho giao dịch mới. Còn thiếu trong apps/api/.env.local: ${missingItems.join(" • ")}.`
+        : "Chưa có hợp đồng ký quỹ (USDC/XLM) ở trạng thái active trong cấu hình máy chủ.";
     return (
       <StateDisplay
-        variant="error"
-        title="Chưa có tài sản ký quỹ cho giao dịch mới"
+        variant="setup"
+        codeLabel={
+          policy?.registryError
+            ? "LỖI CẤU HÌNH HỢP ĐỒNG"
+            : "CHƯA KÍCH HOẠT HỢP ĐỒNG TESTNET"
+        }
+        title="Chưa có hợp đồng ký quỹ khả dụng trên Testnet"
+        description={detailText}
+        actionLabel="Kiểm tra lại cấu hình"
         onAction={() => void loadPolicy()}
+        secondaryActionLabel="Mở Trợ giúp Testnet"
+        secondaryActionHref={VPAY_ROUTES.TESTNET}
       />
     );
   }

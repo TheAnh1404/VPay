@@ -17,6 +17,8 @@ import {
   Scale,
   Ticket,
   Wallet,
+  WalletCards,
+  Loader2,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -82,6 +84,13 @@ export function DashboardView() {
 
   const [inviteInput, setInviteInput] = useState("");
   const [inviteError, setInviteError] = useState("");
+  const [connectingWallet, setConnectingWallet] = useState(false);
+  const [walletBannerMsg, setWalletBannerMsg] = useState("");
+  const [walletBannerErr, setWalletBannerErr] = useState("");
+
+  const hasLinkedWallet = Boolean(
+    user?.address || (user?.wallets && user.wallets.length > 0)
+  );
 
   const loadData = useCallback(async (isManualRefresh = false) => {
     if (isManualRefresh) setRefreshing(true);
@@ -118,6 +127,26 @@ export function DashboardView() {
       .filter((d) => needsUserAction(d, walletForDeal(user, d)).urgent)
       .slice(0, 3);
   }, [deals, user]);
+
+  const handleConnectWallet = async () => {
+    if (!session) return;
+    setConnectingWallet(true);
+    setWalletBannerMsg("");
+    setWalletBannerErr("");
+    try {
+      const addr = await session.connect();
+      setWalletBannerMsg(
+        `Đã kết nối ví ${truncateMiddle(addr, 6, 4)} với tài khoản của bạn.`
+      );
+      await loadData(true);
+    } catch (err) {
+      setWalletBannerErr(
+        err instanceof Error ? err.message : "Không thể kết nối ví Varial."
+      );
+    } finally {
+      setConnectingWallet(false);
+    }
+  };
 
   const handleJoinInvite = (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,6 +205,21 @@ export function DashboardView() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              {user && !hasLinkedWallet && !user.disabled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleConnectWallet()}
+                  disabled={connectingWallet}
+                >
+                  {connectingWallet ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <WalletCards className="h-4 w-4 text-vpay-emerald" />
+                  )}
+                  {connectingWallet ? "Đang kết nối…" : "Kết nối ví Varial"}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -197,6 +241,48 @@ export function DashboardView() {
           </div>
         </CardContent>
       </Card>
+
+      {walletBannerMsg && (
+        <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+          <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+            {walletBannerMsg}
+          </AlertDescription>
+        </Alert>
+      )}
+      {walletBannerErr && (
+        <Alert variant="destructive">
+          <AlertDescription className="text-xs">{walletBannerErr}</AlertDescription>
+        </Alert>
+      )}
+
+      {user && !hasLinkedWallet && !user.disabled && (
+        <Card className="border-amber-500/30 bg-amber-50/40">
+          <CardContent className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-vpay-ink">
+                <WalletCards className="h-4 w-4 text-amber-700" />
+                Tài khoản chưa liên kết ví Stellar
+              </div>
+              <p className="text-xs text-vpay-muted">
+                Kết nối ví Varial (Freighter) để tạo giao dịch, bật trustline Circle USDC và ký xác nhận trên Stellar Testnet.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="accent"
+              disabled={connectingWallet}
+              onClick={() => void handleConnectWallet()}
+            >
+              {connectingWallet ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <WalletCards className="h-4 w-4" />
+              )}
+              Kết nối ví Varial ngay
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Portfolio Metrics (strictly separated per asset) */}
       {portfolio && (
