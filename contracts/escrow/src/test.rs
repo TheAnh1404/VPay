@@ -22,7 +22,9 @@ impl Fixture {
             }
         });
         let issuer = Address::generate(&e);
-        let asset = e.register_stellar_asset_contract_v2(issuer).address();
+        let sac = e.register_stellar_asset_contract_v2(issuer);
+        sac.issuer().set_flag(soroban_sdk::testutils::IssuerFlags::RevocableFlag);
+        let asset = sac.address();
         let buyer = Address::generate(&e);
         let seller = Address::generate(&e);
         let admin = Address::generate(&e);
