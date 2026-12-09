@@ -181,19 +181,36 @@ export async function stellarPolicyInfo() {
   const passphrase = networkPassphrase();
   const issuer = usdcIssuer();
   const usdcTokenContract = new sdk.Asset("USDC", issuer).contractId(passphrase);
-  const contracts = await getContractRegistry().catch(() => []);
+  let contracts = [];
+  let registryError = null;
+  try {
+    contracts = await getContractRegistry();
+  } catch (err) {
+    registryError =
+      err instanceof Error ? err.message : "Cấu hình hợp đồng Soroban không hợp lệ";
+  }
   const active =
     contracts.find((c) => c.status === "active" && c.assetCode === "USDC") ||
     contracts.find((c) => c.status === "active") ||
     null;
+  const usdcActive = contracts.some((c) => c.status === "active" && c.assetCode === "USDC");
+  const xlmActive = contracts.some((c) => c.status === "active" && c.assetCode === "XLM");
   return {
     networkPassphrase: passphrase,
     asset: active?.assetCode || "XLM",
     usdcIssuer: issuer,
     usdcTokenContract,
     activeContractId: active?.contractId || "",
-    usdcActive: contracts.some((c) => c.status === "active" && c.assetCode === "USDC"),
-    xlmActive: contracts.some((c) => c.status === "active" && c.assetCode === "XLM"),
+    usdcActive,
+    xlmActive,
+    readiness: {
+      hasActiveContract: Boolean(active),
+      hasUsdcContract: usdcActive,
+      hasXlmContract: xlmActive,
+      hasAdminAddress: Boolean(process.env.VPAY_ADMIN_ADDRESS?.trim()),
+      hasCoordinatorSigner: Boolean(process.env.VPAY_COORDINATOR_SECRET?.trim()),
+    },
+    registryError,
     contracts,
   };
 }

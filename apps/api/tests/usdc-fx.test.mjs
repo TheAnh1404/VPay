@@ -1330,4 +1330,51 @@ test("USDC claim pre-checks recipient trustline/room/XLM, exposes unclaimed on d
   assert.ok(claimIntent.hash);
   assert.ok(chain);
 });
+
+test("/policy exposes readiness diagnostics when unconfigured or registry JSON is invalid", async () => {
+  const prevContracts = process.env.VPAY_ESCROW_CONTRACTS;
+  const prevUsdc = process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC;
+  const prevSingle = process.env.SOROBAN_ESCROW_CONTRACT_ID;
+  const prevAdmin = process.env.VPAY_ADMIN_ADDRESS;
+  const prevCoord = process.env.VPAY_COORDINATOR_SECRET;
+  try {
+    delete process.env.VPAY_ESCROW_CONTRACTS;
+    delete process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC;
+    delete process.env.SOROBAN_ESCROW_CONTRACT_ID;
+    delete process.env.VPAY_ADMIN_ADDRESS;
+    delete process.env.VPAY_COORDINATOR_SECRET;
+
+    const emptyRes = await http("policy", null);
+    assert.equal(emptyRes.status, 200);
+    const emptyPolicy = await emptyRes.json();
+    assert.equal(emptyPolicy.usdcActive, false);
+    assert.equal(emptyPolicy.xlmActive, false);
+    assert.equal(emptyPolicy.registryError, null);
+    assert.deepEqual(emptyPolicy.readiness, {
+      hasActiveContract: false,
+      hasUsdcContract: false,
+      hasXlmContract: false,
+      hasAdminAddress: false,
+      hasCoordinatorSigner: false,
+    });
+
+    process.env.VPAY_ESCROW_CONTRACTS = "{bad-json";
+    const errRes = await http("policy", null);
+    assert.equal(errRes.status, 200);
+    const errPolicy = await errRes.json();
+    assert.equal(errPolicy.contracts.length, 0);
+    assert.ok(typeof errPolicy.registryError === "string" && errPolicy.registryError.length > 0);
+  } finally {
+    if (prevContracts !== undefined) process.env.VPAY_ESCROW_CONTRACTS = prevContracts;
+    else delete process.env.VPAY_ESCROW_CONTRACTS;
+    if (prevUsdc !== undefined) process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC = prevUsdc;
+    else delete process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC;
+    if (prevSingle !== undefined) process.env.SOROBAN_ESCROW_CONTRACT_ID = prevSingle;
+    else delete process.env.SOROBAN_ESCROW_CONTRACT_ID;
+    if (prevAdmin !== undefined) process.env.VPAY_ADMIN_ADDRESS = prevAdmin;
+    else delete process.env.VPAY_ADMIN_ADDRESS;
+    if (prevCoord !== undefined) process.env.VPAY_COORDINATOR_SECRET = prevCoord;
+    else delete process.env.VPAY_COORDINATOR_SECRET;
+  }
+});
 });
