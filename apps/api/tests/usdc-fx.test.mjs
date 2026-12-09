@@ -548,7 +548,7 @@ test("VND_QUOTED quote lifecycle locks binding_hash, protects pending tx, and pr
   resetHorizonFetcher();
 });
 
-test("preflight enforces Buyer & Seller Circle USDC trustlines, balances, XLM reserves, and changeTrust flow", async () => {
+test("preflight enforces Buyer & Seller USDC trustlines, balances, XLM reserves, and changeTrust flow", async () => {
   const created = await create(seller, {
     requestId: secret(),
     title: "USDC Fixed Camera",
@@ -1071,7 +1071,7 @@ test("Soroban RPC client fails over sdk.rpc.Server calls to fallback URL and pre
   );
 });
 
-test("submitChangeTrust enforces Circle USDC issuer and positive trustline limit", async (t) => {
+test("submitChangeTrust enforces USDC issuer and positive trustline limit", async (t) => {
   const kp = sdk.Keypair.random();
   const c = await challenge(kp.publicKey());
   const sig = kp
@@ -1256,10 +1256,12 @@ test("USDC claim pre-checks recipient trustline/room/XLM, exposes unclaimed on d
   assert.equal(pfMissing.errorCode, "TRUSTLINE_MISSING_BUYER");
   assert.equal(pfMissing.requiredXlmStroops, "6001000");
 
-  // /wallet includes wrongIssuerUsdcCount, changeTrustReserveStroops, receivingRoomMinor, limitMinor
+  // /wallet includes address, exists, wrongIssuerUsdcCount, changeTrustReserveStroops, receivingRoomMinor, limitMinor
   const wRes = await http("wallet", buyer);
   assert.equal(wRes.status, 200);
   const wJson = await wRes.json();
+  assert.equal(wJson.address, buyer.address);
+  assert.equal(wJson.exists, true);
   assert.equal(wJson.wrongIssuerUsdcCount, 2);
   assert.equal(wJson.changeTrustReserveStroops, "5000000");
   assert.equal(wJson.balancesByAsset.USDC.receivingRoomMinor, "900000000000");

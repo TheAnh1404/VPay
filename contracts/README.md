@@ -1,10 +1,10 @@
-# Escrow Soroban (V2 · Circle USDC + Legacy XLM)
+# Escrow Soroban (V2 · USDC + Legacy XLM)
 
-Một instance quản lý nhiều escrow cho một tài sản SAC duy nhất (tách riêng instance Circle USDC và instance XLM legacy để cô lập thanh khoản và giữ đối soát các đơn XLM cũ). Constructor nhận địa chỉ Stellar Asset Contract (`token`), địa chỉ `coordinator` và địa chỉ `admin` (tất cả phải khác nhau và khác địa chỉ contract vault), đồng thời gia hạn instance TTL ngay khi triển khai. Config và trạng thái `paused` nằm trong instance storage. Mỗi escrow có một persistent entry riêng với khóa `BytesN<32>`. ID, digest, số tiền (7 chữ số thập phân SAC, `1 USDC = 10_000_000` đơn vị nhỏ nhất), địa chỉ, thời hạn và kết quả tài chính nằm trên chain. Tệp và nội dung khiếu nại nằm trong DB có phân quyền.
+Một instance quản lý nhiều escrow cho một tài sản SAC duy nhất (tách riêng instance USDC và instance XLM legacy để cô lập thanh khoản và giữ đối soát các đơn XLM cũ). Constructor nhận địa chỉ Stellar Asset Contract (`token`), địa chỉ `coordinator` và địa chỉ `admin` (tất cả phải khác nhau và khác địa chỉ contract vault), đồng thời gia hạn instance TTL ngay khi triển khai. Config và trạng thái `paused` nằm trong instance storage. Mỗi escrow có một persistent entry riêng với khóa `BytesN<32>`. ID, digest, số tiền (7 chữ số thập phân SAC, `1 USDC = 10_000_000` đơn vị nhỏ nhất), địa chỉ, thời hạn và kết quả tài chính nằm trên chain. Tệp và nội dung khiếu nại nằm trong DB có phân quyền.
 
-## Build và triển khai Testnet (Circle USDC SAC)
+## Build và triển khai Testnet (USDC SAC)
 
-Từ thư mục `contracts`, cài Rust với target `wasm32v1-none`. Chuẩn bị ba ví Testnet riêng cho deployer, coordinator và Admin. Cấp XLM thử nghiệm cho deployer và coordinator. Dùng [issuer Circle USDC trên Stellar Testnet](https://developers.circle.com/stablecoins/usdc-contract-addresses#testnet). Contract kiểm tra token có 7 chữ số thập phân ngay khi khởi tạo.
+Từ thư mục `contracts`, cài Rust với target `wasm32v1-none`. Chuẩn bị ba ví Testnet riêng cho deployer, coordinator và Admin. Cấp XLM thử nghiệm cho deployer và coordinator. Cấu hình `VPAY_USDC_ISSUER` trỏ tới issuer USDC trên Stellar Testnet. Contract kiểm tra token có 7 chữ số thập phân ngay khi khởi tạo.
 
 ```powershell
 rustup target add wasm32v1-none
@@ -23,11 +23,11 @@ npm --workspace=apps/api run smoke:testnet -- --check
 npm --workspace=apps/api run smoke:testnet -- vnd-quoted
 ```
 
-Lệnh triển khai xác minh RPC đang ở Testnet, đọc SAC Circle USDC (`decimals() == 7`) trên ledger, rồi triển khai và in ID escrow cùng `VPAY_TOKEN_SAC_ADDRESS` sau khi xác minh cấu hình, `version() == 2` và `is_paused() == false`. Chạy lại với cùng WASM và các ví sẽ tìm lại cùng instance nếu giao dịch trước đã được xác nhận.
+Lệnh triển khai xác minh RPC đang ở Testnet, đọc SAC USDC (`decimals() == 7`) trên ledger, rồi triển khai và in ID escrow cùng `VPAY_TOKEN_SAC_ADDRESS` sau khi xác minh cấu hình, `version() == 2` và `is_paused() == false`. Chạy lại với cùng WASM và các ví sẽ tìm lại cùng instance nếu giao dịch trước đã được xác nhận.
 
 Trong `apps/api/.env.local`, đặt `SOROBAN_ESCROW_CONTRACT_ID_USDC` bằng ID vừa triển khai. Nếu cần giữ đối soát cho hợp đồng XLM cũ, đặt thêm `SOROBAN_ESCROW_CONTRACT_ID_XLM_LEGACY`. Nếu đang dùng registry `VPAY_ESCROW_CONTRACTS`, thêm hợp đồng USDC vào registry với `status: "active"` vì registry có ưu tiên cao hơn các biến ID riêng.
 
-Sau khi khởi động lại API và worker, người bán có thể chọn **Ký quỹ trực tiếp bằng Circle USDC** hoặc **Niêm yết VND, ký quỹ USDC**. Cả ví người mua và người bán (`G...`) cần trustline Circle USDC hợp lệ và XLM để duy trì dự trữ, trả phí mạng. API đối chiếu passphrase, SAC, Admin và coordinator với thiết lập của hợp đồng trước khi chuẩn bị giao dịch.
+Sau khi khởi động lại API và worker, người bán có thể chọn **Ký quỹ trực tiếp bằng USDC** hoặc **Niêm yết VND, ký quỹ USDC**. Cả ví người mua và người bán (`G...`) cần trustline USDC hợp lệ và XLM để duy trì dự trữ, trả phí mạng. API đối chiếu passphrase, SAC, Admin và coordinator với thiết lập của hợp đồng trước khi chuẩn bị giao dịch.
 
 ## Điều kiện tài chính (V2)
 
@@ -41,7 +41,7 @@ Sau khi khởi động lại API và worker, người bán có thể chọn **K�
 | `incident` | Coordinator ghi nhận ngoại lệ giao nhận đã xác minh, báo cáo giao trễ quá cửa sổ hậu kiểm, hoặc nghĩa vụ hoàn quá hạn và chuyển hồ sơ sang phân xử. |
 | `assign` | Admin chỉ định hoặc thay Resolver cho hồ sơ đang tranh chấp. Contract kiểm tra phiên bản và loại trừ các bên xung đột (`admin`, `coordinator`, `token`, contract vault, `buyer`, `seller`). |
 | `decide` | Resolver được phân công ký đúng ID, revision, hash kết luận và số trả Buyer. Seller nhận phần còn lại. Kết luận cần trả hàng giữ toàn bộ số tiền trong contract. |
-| `claim(id, party)` | Pull-claim dự phòng khi thanh toán `pay()` trực tiếp qua SAC thất bại (ví dụ một bên đóng trustline USDC hoặc bị Circle đóng băng theo `AUTH_REVOCABLE`), tránh kẹt phần tiền của bên còn lại trong giao dịch `Split`. |
+| `claim(id, party)` | Pull-claim dự phòng khi thanh toán `pay()` trực tiếp qua SAC thất bại (ví dụ một bên đóng trustline USDC hoặc bị đóng băng theo `AUTH_REVOCABLE`), tránh kẹt phần tiền của bên còn lại trong giao dịch `Split`. |
 | `set_coordinator`, `set_paused` | Chỉ Admin gọi được để xoay vòng khóa coordinator hoặc tạm dừng `fund()` mới (không ảnh hưởng các escrow đang hoạt động). |
 | `get`, `settings`, `version`, `unclaimed`, `maintain` | Đọc escrow, config, phiên bản (`2`), số dư chờ nhận (`Unclaimed`) và gia hạn TTL (`maintain` yêu cầu `id` tồn tại). |
 

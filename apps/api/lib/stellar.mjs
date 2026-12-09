@@ -1,6 +1,6 @@
 import {
   ApiError,
-  DEFAULT_CIRCLE_TESTNET_USDC_ISSUER,
+  DEFAULT_TESTNET_USDC_ISSUER,
   insist,
   networkPassphrase,
   now,
@@ -62,7 +62,7 @@ export function horizonUrl() {
 
 export function usdcIssuer() {
   return (
-    process.env.VPAY_USDC_ISSUER?.trim() || DEFAULT_CIRCLE_TESTNET_USDC_ISSUER
+    process.env.VPAY_USDC_ISSUER?.trim() || DEFAULT_TESTNET_USDC_ISSUER
   );
 }
 
@@ -128,7 +128,7 @@ export async function getContractRegistry() {
       insist(
         assetType === "credit_alphanum4" && issuer === usdcIssuer(),
         503,
-        "Hợp đồng USDC phải dùng Circle USDC đã cấu hình",
+        "Hợp đồng USDC phải dùng USDC đã cấu hình",
       );
     }
     const expectedTokenId =
@@ -343,7 +343,7 @@ export async function prepareChangeTrust(
   insist(
     assetCode === "USDC" && assetIssuer === usdcIssuer(),
     400,
-    "Chỉ hỗ trợ kích hoạt trustline Circle USDC được cấu hình",
+    "Chỉ hỗ trợ kích hoạt trustline USDC được cấu hình",
     "ISSUER_MISMATCH",
   );
   const acctInfo = await fetchHorizonAccount(address, assetIssuer);
@@ -416,7 +416,7 @@ export async function submitChangeTrust(actor, hash, signedXdr) {
         sdk.Keypair.fromPublicKey(actor).verify(tx.hash(), sig.signature()),
       ),
     400,
-    "Giao dịch changeTrust đã ký không khớp tài sản Circle USDC",
+    "Giao dịch changeTrust đã ký không khớp tài sản USDC đã cấu hình",
   );
 
   if (classicSubmitter) {

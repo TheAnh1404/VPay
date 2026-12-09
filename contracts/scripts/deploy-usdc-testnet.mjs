@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import env from "@next/env";
 import sdk from "@stellar/stellar-sdk";
-import { DEFAULT_CIRCLE_TESTNET_USDC_ISSUER, networkPassphrase } from "../../apps/api/lib/common.mjs";
+import { networkPassphrase } from "../../apps/api/lib/common.mjs";
 import { horizonUrl, rpcUrl, usdcIssuer } from "../../apps/api/lib/stellar.mjs";
 
 const apiEnvDir = fileURLToPath(new URL("../../apps/api", import.meta.url));
@@ -22,7 +22,7 @@ const wasmPathArg = cliArgs.find((arg) => !arg.startsWith("-"));
 
 const network = sdk.Networks.TESTNET;
 assert.equal(networkPassphrase(), network, "Cần cấu hình Stellar Testnet để triển khai");
-assert.equal(usdcIssuer(), DEFAULT_CIRCLE_TESTNET_USDC_ISSUER, "Cần dùng issuer Circle USDC Testnet");
+assert(sdk.StrKey.isValidEd25519PublicKey(usdcIssuer()), "Cần cấu hình VPAY_USDC_ISSUER hợp lệ");
 assert.equal(new URL(rpcUrl()).protocol, "https:", "Cần endpoint Stellar RPC HTTPS");
 assert.equal(new URL(horizonUrl()).protocol, "https:", "Cần endpoint Stellar Horizon HTTPS");
 
@@ -93,9 +93,9 @@ async function checkDeployerXlm(address) {
 
 assert.equal((await rpc("getNetwork")).passphrase, network, "RPC đang kết nối sai mạng");
 const tokenId = new sdk.Asset("USDC", usdcIssuer()).contractId(network);
-assert(await instance(tokenId), "Không tìm thấy Circle USDC SAC trên Stellar Testnet");
+assert(await instance(tokenId), "Không tìm thấy USDC SAC trên Stellar Testnet");
 const tokenDecimals = await simulateCall(tokenId, "decimals", sdk.Keypair.random().publicKey());
-assert.equal(Number(tokenDecimals), 7, `Circle USDC SAC phải có 7 chữ số thập phân, nhận được ${String(tokenDecimals)}`);
+assert.equal(Number(tokenDecimals), 7, `USDC SAC phải có 7 chữ số thập phân, nhận được ${String(tokenDecimals)}`);
 
 const deployerSecret = process.env.VPAY_TESTNET_DEPLOYER_SECRET?.trim() || "";
 const coordinatorSecret = process.env.VPAY_COORDINATOR_SECRET?.trim() || "";

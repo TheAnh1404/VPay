@@ -49,7 +49,7 @@ API ở `http://localhost:4000/api/v1`. Web proxy cùng origin để dùng cooki
 
 | Quyết định demo | Giá trị |
 | --- | --- |
-| Tài sản và phí | XLM hoặc Circle USDC tùy cấu hình contract Testnet. Với giá VND, người mua xem tỷ giá, chênh lệch và số USDC trước khi ký. Phí nền tảng bằng 0. Ví nguồn trả phí mạng bằng XLM. |
+| Tài sản và phí | XLM hoặc USDC tùy cấu hình contract Testnet. Với giá VND, người mua xem tỷ giá, chênh lệch và số USDC trước khi ký. Phí nền tảng bằng 0. Ví nguồn trả phí mạng bằng XLM. |
 | Giữ chỗ | Mặc định 15 phút, lời mời 7 ngày. Khi đã cấp quyền nạp, worker chỉ nhả Buyer sau khi đối soát Stellar. |
 | Giao nhận | Mặc định mô phỏng. Có thể cấu hình cầu nối HTTPS tới hãng vận chuyển để đăng ký vận đơn và nhận sự kiện đã xác minh. Hạn gửi mặc định 3 ngày. |
 | Hậu kiểm | Mặc định 72 giờ từ thời điểm giao được xác minh. Ledger chứa lệnh khiếu nại phải đóng trước hạn. Từ đúng hạn trở đi contract cho phép quyết toán theo thời gian. |

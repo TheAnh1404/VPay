@@ -114,7 +114,7 @@ async function ensureUsdcTrustlineAndFunds(keys, fundUsdc) {
   if (!isUsdc) return;
   assert(
     usdcIssuer,
-    "Set VPAY_USDC_ISSUER to verify Circle USDC trustline and balances",
+    "Set VPAY_USDC_ISSUER to verify USDC trustline and balances",
   );
   const usdc = new sdk.Asset("USDC", usdcIssuer);
   const acct = await horizon.loadAccount(keys.publicKey());
