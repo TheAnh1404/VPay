@@ -38,8 +38,8 @@ const FAQ_ITEMS: FaqItem[] = [
   },
 ];
 
-export function FaqAccordion() {
-  const [openId, setOpenId] = useState<string | null>(FAQ_ITEMS[0].id);
+export function FaqAccordion({ items = FAQ_ITEMS }: { items?: FaqItem[] }) {
+  const [openId, setOpenId] = useState<string | null>(items[0]?.id ?? null);
 
   const toggleItem = (id: string) => {
     setOpenId((prev) => (prev === id ? null : id));
@@ -47,7 +47,7 @@ export function FaqAccordion() {
 
   return (
     <div className="space-y-3">
-      {FAQ_ITEMS.map((item) => {
+      {items.map((item) => {
         const isOpen = openId === item.id;
         return (
           <div
@@ -57,6 +57,7 @@ export function FaqAccordion() {
             <button
               type="button"
               aria-expanded={isOpen}
+              aria-controls={`${item.id}-answer`}
               onClick={() => toggleItem(item.id)}
               className="flex w-full items-center justify-between gap-4 p-4 text-left text-sm font-semibold text-vpay-ink sm:p-5 sm:text-base"
             >
@@ -68,11 +69,9 @@ export function FaqAccordion() {
                 )}
               />
             </button>
-            {isOpen && (
-              <div className="border-t border-border/60 px-4 pb-4 pt-3 text-sm leading-relaxed text-vpay-muted sm:px-5 sm:pb-5">
-                {item.answer}
-              </div>
-            )}
+            <div id={`${item.id}-answer`} hidden={!isOpen} className="border-t border-border/60 px-4 pb-4 pt-3 text-sm leading-relaxed text-vpay-muted sm:px-5 sm:pb-5">
+              {item.answer}
+            </div>
           </div>
         );
       })}

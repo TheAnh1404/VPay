@@ -1,13 +1,8 @@
-import { Suspense } from "react";
-import { AuthSplitShell } from "@/components/features/auth/AuthSplitShell";
-import { LoginClient } from "@/components/features/auth/LoginClient";
+import type { Metadata } from "next";
+import { AccountAccessPage, type AccountAccessPageProps } from "@/components/features/auth/AccountAccessPage";
 
-export default function Page() {
-  return (
-    <AuthSplitShell>
-      <Suspense fallback={null}>
-        <LoginClient registering />
-      </Suspense>
-    </AuthSplitShell>
-  );
+export const metadata: Metadata = { title: "Tạo tài khoản" };
+
+export default function Page({ searchParams }: AccountAccessPageProps) {
+  return <AccountAccessPage searchParams={searchParams} registering />;
 }

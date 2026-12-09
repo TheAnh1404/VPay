@@ -1,4 +1,5 @@
-import { InviteEntry, PublicFrame } from "@/components/live/public";
+import { InviteEntry } from "@/components/features/public/InviteEntry";
+import { PublicFrame } from "@/components/live/public";
 import { Badge } from "@/components/ui/badge";
 
 export default function Page() {
