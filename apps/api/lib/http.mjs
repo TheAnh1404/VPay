@@ -123,6 +123,7 @@ export async function handle(req, rawPath = []) {
       });
     if (getLike && key === "health")
       return json({
+        ok: true,
         service: "VPay",
         network: networkName(),
         logistics: logisticsMode(),

@@ -1,3 +1,5 @@
+import { networkName } from "../lib/common.mjs";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -6,7 +8,7 @@ export function GET() {
     {
       service: "VPay API",
       ok: true,
-      network: "TESTNET",
+      network: networkName(),
       apiBase: "/api/v1",
       health: "/api/v1/health",
     },

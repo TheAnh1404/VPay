@@ -14,6 +14,7 @@
     "build:phased": "next build --experimental-build-mode compile && next build --experimental-build-mode generate-env",
     "start": "next start -p 4000",
     "worker": "node worker.mjs",
+    "worker:health": "node worker.mjs --healthcheck",
     "db:migrate": "node scripts/migrate.mjs",
     "deploy:usdc:testnet": "node ../../contracts/scripts/deploy-usdc-testnet.mjs",
     "smoke:testnet": "node ../../contracts/tests/testnet.mjs",

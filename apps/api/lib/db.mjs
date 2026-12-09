@@ -2,8 +2,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { now, secret } from "./common.mjs";
+
+const DEFAULT_SQLITE_PATH = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "data",
+  "vpay.sqlite",
+);
 
 // Parse PostgreSQL int8 (OID 20) as JS Number when within safe integer bounds
 // so COUNT(*) and Unix second timestamps match SQLite numeric types.
@@ -512,7 +520,7 @@ async function ensurePgMigrations(client) {
 }
 
 function sqliteDb() {
-  const path = process.env.VPAY_DB || resolve("data", "vpay.sqlite");
+  const path = process.env.VPAY_DB?.trim() || DEFAULT_SQLITE_PATH;
   if (sqliteDatabase && sqlitePath === path) return sqliteDatabase;
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const conn = new DatabaseSync(path);
