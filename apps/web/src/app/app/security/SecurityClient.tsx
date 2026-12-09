@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAccount } from "@/components/live/session";
 import { truncateMiddle } from "@/lib/formatters";
+import { PASSWORD_LENGTH_HINT, PASSWORD_MIN_LENGTH_PATTERN } from "@/lib/password";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { api } from "@/services/stellar.service";
@@ -240,21 +241,30 @@ export function SecurityClient() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Đổi mật khẩu</CardTitle>
-              <CardDescription>Mật khẩu mới cần từ 15 đến 128 ký tự.</CardDescription>
+              <CardDescription id="change-password-hint">{PASSWORD_LENGTH_HINT}</CardDescription>
             </CardHeader>
             <CardContent>
               <form className="space-y-3" onSubmit={(event) => void handlePasswordChange(event)}>
                 <div className="space-y-1">
                   <Label htmlFor="change-current">Mật khẩu hiện tại</Label>
-                  <Input id="change-current" name="currentPassword" type="password" autoComplete="current-password" maxLength={128} required />
+                  <Input id="change-current" name="currentPassword" type="password" autoComplete="current-password" required />
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="change-new">Mật khẩu mới</Label>
-                  <Input id="change-new" name="password" type="password" autoComplete="new-password" minLength={15} maxLength={128} required />
+                  <Input
+                    id="change-new"
+                    name="password"
+                    type="password"
+                    autoComplete="new-password"
+                    pattern={PASSWORD_MIN_LENGTH_PATTERN}
+                    title={PASSWORD_LENGTH_HINT}
+                    aria-describedby="change-password-hint"
+                    required
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="change-confirm">Nhập lại mật khẩu mới</Label>
-                  <Input id="change-confirm" name="confirmation" type="password" autoComplete="new-password" minLength={15} maxLength={128} required />
+                  <Input id="change-confirm" name="confirmation" type="password" autoComplete="new-password" required />
                 </div>
                 <Button type="submit" disabled={busy}>Lưu mật khẩu mới</Button>
               </form>

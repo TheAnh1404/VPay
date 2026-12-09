@@ -10,6 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePublicIdentity } from "@/components/live/session";
+import { PASSWORD_LENGTH_HINT, PASSWORD_MIN_LENGTH_PATTERN } from "@/lib/password";
 import { authDestination, authHref, VPAY_ROUTES } from "@/lib/routes";
 import { api } from "@/services/stellar.service";
 
@@ -104,17 +105,17 @@ export function LoginClient({ registering = false }: { registering?: boolean }) 
                   name="password"
                   type="password"
                   autoComplete={registering ? "new-password" : "current-password"}
-                  minLength={registering ? 15 : undefined}
-                  maxLength={256}
+                  pattern={registering ? PASSWORD_MIN_LENGTH_PATTERN : undefined}
+                  title={registering ? PASSWORD_LENGTH_HINT : undefined}
                   aria-describedby={registering ? "password-hint" : undefined}
                   required
                 />
-                {registering && <p id="password-hint" className="text-xs text-vpay-muted">Từ 15 đến 128 ký tự.</p>}
+                {registering && <p id="password-hint" className="text-xs text-vpay-muted">{PASSWORD_LENGTH_HINT}</p>}
               </div>
               {registering && (
                 <div className="space-y-1.5">
                   <Label htmlFor="auth-confirmation">Nhập lại mật khẩu</Label>
-                  <Input id="auth-confirmation" name="confirmation" type="password" autoComplete="new-password" maxLength={256} required />
+                  <Input id="auth-confirmation" name="confirmation" type="password" autoComplete="new-password" required />
                 </div>
               )}
               {registering && (

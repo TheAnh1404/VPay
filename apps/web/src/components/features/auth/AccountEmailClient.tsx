@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/services/stellar.service";
+import { PASSWORD_LENGTH_HINT, PASSWORD_MIN_LENGTH_PATTERN } from "@/lib/password";
 import { VPAY_ROUTES } from "@/lib/routes";
 
 export function AccountEmailClient({ mode }: { mode: "verify" | "reset" }) {
@@ -76,12 +77,21 @@ export function AccountEmailClient({ mode }: { mode: "verify" | "reset" }) {
                 <>
                   <div className="space-y-1.5">
                     <Label htmlFor="new-password">Mật khẩu mới</Label>
-                    <Input id="new-password" name="password" type="password" autoComplete="new-password" maxLength={256} required />
-                    <p className="text-xs text-vpay-muted">Từ 15 đến 128 ký tự.</p>
+                    <Input
+                      id="new-password"
+                      name="password"
+                      type="password"
+                      autoComplete="new-password"
+                      pattern={PASSWORD_MIN_LENGTH_PATTERN}
+                      title={PASSWORD_LENGTH_HINT}
+                      aria-describedby="new-password-hint"
+                      required
+                    />
+                    <p id="new-password-hint" className="text-xs text-vpay-muted">{PASSWORD_LENGTH_HINT}</p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="confirm-password">Nhập lại mật khẩu</Label>
-                    <Input id="confirm-password" name="confirmation" type="password" autoComplete="new-password" maxLength={256} required />
+                    <Input id="confirm-password" name="confirmation" type="password" autoComplete="new-password" required />
                   </div>
                 </>
               ) : (

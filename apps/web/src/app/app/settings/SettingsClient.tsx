@@ -141,7 +141,7 @@ export function SettingsClient() {
               </div>
               <div className="space-y-1">
                 <Label htmlFor="profile-email-password">Mật khẩu hiện tại</Label>
-                <Input id="profile-email-password" name="password" type="password" autoComplete="current-password" maxLength={128} required />
+                <Input id="profile-email-password" name="password" type="password" autoComplete="current-password" required />
               </div>
               <Button type="submit" variant="outline" disabled={changingEmail}>Gửi liên kết xác nhận</Button>
             </form>
