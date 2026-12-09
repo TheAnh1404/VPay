@@ -1,0 +1,48 @@
+name: Soroban Contracts Build & Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - ".github/workflows/soroban-contracts.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & wasm32v1-none target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            contracts/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('contracts/Cargo.lock') }}
+
+      - name: Run Soroban contract unit tests
+        run: cargo test --workspace --locked
+
+      - name: Build release WASM (wasm32v1-none)
+        run: cargo build --target wasm32v1-none --release --locked
+
+      - name: Upload vpay_escrow.wasm artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpay-escrow-wasm
+          path: contracts/target/wasm32v1-none/release/vpay_escrow.wasm
+          if-no-files-found: error
