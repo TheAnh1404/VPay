@@ -8,9 +8,14 @@ import sdk from "@stellar/stellar-sdk";
 import { networkPassphrase } from "../../apps/api/lib/common.mjs";
 import { horizonUrl, resolveContractConfig, rpcUrl } from "../../apps/api/lib/stellar.mjs";
 
-env.loadEnvConfig(process.cwd());
 const apiEnvDir = fileURLToPath(new URL("../../apps/api", import.meta.url));
-if (apiEnvDir !== process.cwd()) env.loadEnvConfig(apiEnvDir);
+const cwdEnv = env.loadEnvConfig(process.cwd(), undefined, console, true).parsedEnv;
+if (apiEnvDir !== process.cwd()) {
+  const apiEnv = env.loadEnvConfig(apiEnvDir, undefined, console, true).parsedEnv;
+  for (const [k, v] of Object.entries({ ...apiEnv, ...cwdEnv })) {
+    if (process.env[k] === undefined || process.env[k] === "") process.env[k] = v;
+  }
+}
 
 const cliArgs = process.argv.slice(2);
 const checkOnly = cliArgs.includes("--check") || cliArgs.includes("--dry-run");
