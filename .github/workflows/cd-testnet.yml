@@ -1,0 +1,194 @@
+name: Deploy & Smoke Test (Stellar Testnet)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preflight check only (--check) without broadcasting Testnet transactions"
+        type: boolean
+        required: true
+        default: true
+      run_smoke:
+        description: "Run Testnet acceptance smoke suite against deployed escrow"
+        type: boolean
+        required: true
+        default: false
+      smoke_scenario:
+        description: "Smoke test scenario to run when run_smoke is true"
+        type: choice
+        required: true
+        default: release
+        options:
+          - release
+          - vnd-quoted
+          - expiry
+          - cancel
+          - split
+          - refund
+          - return
+          - return-dispute
+      wasm_artifact_run_id:
+        description: "Optional soroban-contracts.yml run ID to download vpay-escrow-wasm instead of building"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cd-testnet
+  cancel-in-progress: false
+
+jobs:
+  deploy-and-smoke:
+    name: Testnet Deploy & Smoke Verification
+    runs-on: ubuntu-latest
+    environment: testnet
+    env:
+      VPAY_ORIGIN: ${{ secrets.VPAY_ORIGIN || 'http://localhost:3000' }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      VPAY_DB: /tmp/vpay-cd-testnet.sqlite
+      STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+      STELLAR_RPC_URL: ${{ vars.STELLAR_RPC_URL || 'https://soroban-testnet.stellar.org' }}
+      STELLAR_RPC_FALLBACK_URL: ${{ vars.STELLAR_RPC_FALLBACK_URL || '' }}
+      STELLAR_HORIZON_URL: ${{ vars.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org' }}
+      VPAY_USDC_ISSUER: ${{ vars.VPAY_USDC_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' }}
+      VPAY_ADMIN_ADDRESS: ${{ secrets.VPAY_ADMIN_ADDRESS }}
+      VPAY_COORDINATOR_SECRET: ${{ secrets.VPAY_COORDINATOR_SECRET }}
+      VPAY_TESTNET_DEPLOYER_SECRET: ${{ secrets.VPAY_TESTNET_DEPLOYER_SECRET }}
+      SOROBAN_ESCROW_CONTRACT_ID_USDC: ${{ secrets.SOROBAN_ESCROW_CONTRACT_ID_USDC }}
+      VPAY_LOGISTICS_SECRET: ${{ secrets.VPAY_LOGISTICS_SECRET }}
+      VPAY_WORKER_SECRET: ${{ secrets.VPAY_WORKER_SECRET }}
+      VPAY_QUOTE_SECRET: ${{ secrets.VPAY_QUOTE_SECRET }}
+      VPAY_SMOKE_ADMIN_SECRET: ${{ secrets.VPAY_SMOKE_ADMIN_SECRET }}
+      VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET: ${{ secrets.VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET }}
+      VPAY_LOCAL_API: "http://127.0.0.1:4000"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Validate required Testnet configuration
+        shell: bash
+        run: |
+          if [ -z "${VPAY_ADMIN_ADDRESS}" ] || [ -z "${VPAY_COORDINATOR_SECRET}" ]; then
+            echo "::error::Missing required GitHub Environment secrets: VPAY_ADMIN_ADDRESS and VPAY_COORDINATOR_SECRET."
+            exit 1
+          fi
+          if [ "${{ inputs.dry_run }}" != "true" ] && [ -z "${VPAY_TESTNET_DEPLOYER_SECRET}" ]; then
+            echo "::error::VPAY_TESTNET_DEPLOYER_SECRET is required when dry_run is false."
+            exit 1
+          fi
+
+      - name: Download vpay_escrow.wasm artifact (if run ID provided)
+        if: inputs.dry_run == false && inputs.wasm_artifact_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: vpay-escrow-wasm
+          run-id: ${{ inputs.wasm_artifact_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: contracts/target/wasm32v1-none/release
+
+      - name: Install Rust toolchain (when building WASM from source)
+        if: inputs.dry_run == false && inputs.wasm_artifact_run_id == ''
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88.0"
+          targets: wasm32v1-none
+
+      - name: Cache Cargo dependencies (when building WASM from source)
+        if: inputs.dry_run == false && inputs.wasm_artifact_run_id == ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-1.88.0-${{ hashFiles('contracts/Cargo.lock') }}
+
+      - name: Build vpay_escrow.wasm (when building from source)
+        if: inputs.dry_run == false && inputs.wasm_artifact_run_id == ''
+        working-directory: contracts
+        env:
+          RUSTUP_TOOLCHAIN: "1.88.0"
+          RUST_BACKTRACE: "1"
+        run: cargo build --workspace --locked --target wasm32v1-none --release
+
+      - name: Verify or deploy USDC escrow contract on Stellar Testnet
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm --workspace=apps/api run deploy:usdc:testnet -- --check
+          else
+            OUTPUT=$(npm --workspace=apps/api run deploy:usdc:testnet)
+            echo "$OUTPUT"
+            CONTRACT_ID=$(printf '%s\n' "$OUTPUT" | awk -F= '/^SOROBAN_ESCROW_CONTRACT_ID_USDC=/{print $2}' | tail -n1)
+            TOKEN_SAC=$(printf '%s\n' "$OUTPUT" | awk -F= '/^VPAY_TOKEN_SAC_ADDRESS=/{print $2}' | tail -n1)
+            if [ -n "$CONTRACT_ID" ]; then
+              echo "SOROBAN_ESCROW_CONTRACT_ID_USDC=$CONTRACT_ID" >> "$GITHUB_ENV"
+              echo "contract_id=$CONTRACT_ID" >> "$GITHUB_OUTPUT"
+            fi
+            if [ -n "$TOKEN_SAC" ]; then
+              echo "VPAY_TOKEN_SAC_ADDRESS=$TOKEN_SAC" >> "$GITHUB_ENV"
+              echo "token_sac=$TOKEN_SAC" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Build API for Testnet smoke verification
+        if: inputs.run_smoke == true
+        run: npm run build:api
+
+      - name: Run Testnet smoke verification
+        if: inputs.run_smoke == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_PID=""
+          WORKER_PID=""
+          cleanup() {
+            if [ -n "$WORKER_PID" ]; then kill "$WORKER_PID" 2>/dev/null || true; fi
+            if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; fi
+            wait 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          PORT=4000 HOSTNAME=127.0.0.1 npm --workspace=apps/api run start > /tmp/vpay-api.log 2>&1 &
+          API_PID=$!
+          npm run worker:api > /tmp/vpay-worker.log 2>&1 &
+          WORKER_PID=$!
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4000/api/v1/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4000/api/v1/health
+
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm --workspace=apps/api run smoke:testnet -- "${{ inputs.smoke_scenario }}" --check
+          else
+            npm --workspace=apps/api run smoke:testnet -- "${{ inputs.smoke_scenario }}"
+          fi
+
+      - name: Dump API & worker logs on failure
+        if: failure() && inputs.run_smoke == true
+        shell: bash
+        run: |
+          echo "=== API Log ==="
+          cat /tmp/vpay-api.log 2>/dev/null || true
+          echo "=== Worker Log ==="
+          cat /tmp/vpay-worker.log 2>/dev/null || true

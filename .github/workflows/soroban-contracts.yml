@@ -6,38 +6,64 @@ on:
     paths:
       - "contracts/**"
       - ".github/workflows/soroban-contracts.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - ".github/workflows/soroban-contracts.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
+    name: Build & Test Soroban Escrow Contract
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: contracts
+    env:
+      RUSTUP_TOOLCHAIN: "1.88.0"
+      RUST_BACKTRACE: "1"
+      CARGO_TERM_COLOR: always
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain & wasm32v1-none target
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust 1.88.0 toolchain & wasm32v1-none target
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.88.0"
           targets: wasm32v1-none
+
+      - name: Print Rust toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+          rustup target list --installed
 
       - name: Cache Cargo dependencies
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('contracts/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-1.88.0-${{ hashFiles('contracts/Cargo.lock') }}
 
       - name: Run Soroban contract unit tests
         run: cargo test --workspace --locked
 
       - name: Build release WASM (wasm32v1-none)
-        run: cargo build --target wasm32v1-none --release --locked
+        run: cargo build --workspace --locked --target wasm32v1-none --release
+
+      - name: Verify WASM artifact size
+        run: ls -lh target/wasm32v1-none/release/vpay_escrow.wasm
 
       - name: Upload vpay_escrow.wasm artifact
         uses: actions/upload-artifact@v4

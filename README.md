@@ -61,6 +61,34 @@ API ở `http://localhost:4000/api/v1`. Web proxy cùng origin để dùng cooki
 
 Các thời hạn ngoài 72 giờ và mô hình quyền là giả định để chạy thử DEC-01, DEC-03 đến DEC-10. Admin có thể tạo phiên bản chính sách cho điều khoản mới. Mỗi lần chỉnh giao dịch trước thanh toán tạo phiên bản và yêu cầu chấp nhận lại.
 
+## Chạy bằng Docker Compose
+
+Hệ thống hỗ trợ chạy đầy đủ `postgres`, `api` (port `4000`), `worker` (đối soát nền) và `web` (port `3000`, proxy `/api/v1/*` nội bộ tới `http://api:4000` qua `VPAY_API_ORIGIN`) bằng image multi-stage non-root:
+
+```powershell
+# Chế độ mặc định dùng PostgreSQL (khuyến nghị khi tách container api và worker)
+docker compose up --build -d
+
+# Kiểm tra trạng thái và healthcheck các container
+docker compose ps
+```
+
+Để bật giao dịch Testnet thực trong container, tạo file `.env` ở thư mục gốc (hoặc truyền biến môi trường) với các giá trị từ [apps/api/.env.example](apps/api/.env.example) như `VPAY_ADMIN_ADDRESS`, `VPAY_COORDINATOR_SECRET`, `SOROBAN_ESCROW_CONTRACT_ID_USDC`, `VPAY_QUOTE_SECRET`, `VPAY_LOGISTICS_SECRET`, `VPAY_WORKER_SECRET` (không commit file `.env`).
+
+Nếu muốn chạy **SQLite dùng chung** giữa `api` và `worker` (không khởi chạy `postgres`), đặt `DATABASE_URL=""` và mount chung volume `/data` (`/data/vpay.sqlite`):
+
+```powershell
+$env:DATABASE_URL = ""
+docker compose up --build -d --no-deps api worker web
+```
+
+## CI/CD (GitHub Actions)
+
+- **[ci.yml](.github/workflows/ci.yml)**: Chạy trên mỗi `push` / `pull_request` vào `main` (`test:api`, `build:api`, kiểm tra cú pháp script Node, `typecheck:web`, `lint:web`, `build:web`, `docker compose config -q` và build kiểm chứng cả hai Dockerfile).
+- **[soroban-contracts.yml](.github/workflows/soroban-contracts.yml)**: Chạy unit test Soroban (`cargo test --workspace --locked`), build `vpay_escrow.wasm` (`wasm32v1-none --release --locked`) và upload artifact `vpay-escrow-wasm`.
+- **[cd-testnet.yml](.github/workflows/cd-testnet.yml)**: Workflow `workflow_dispatch` dùng GitHub Environment `testnet` để chạy preflight (`--check`), triển khai `vpay_escrow.wasm` lên Stellar Testnet (`deploy:usdc:testnet`), và tùy chọn chạy `smoke:testnet` theo kịch bản (`release`, `vnd-quoted`, `expiry`, `cancel`, `split`, `refund`, `return`, `return-dispute`).
+  - Secrets tối thiểu trong Environment `testnet`: `VPAY_ADMIN_ADDRESS`, `VPAY_COORDINATOR_SECRET`, `VPAY_TESTNET_DEPLOYER_SECRET` (khi `dry_run=false`), và tùy chọn `SOROBAN_ESCROW_CONTRACT_ID_USDC`, `VPAY_LOGISTICS_SECRET`, `VPAY_WORKER_SECRET`, `VPAY_QUOTE_SECRET`, `VPAY_SMOKE_ADMIN_SECRET`, `VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET`, `DATABASE_URL`.
+
 ## Tài liệu triển khai
 
 - [Build, triển khai và vận hành contract](contracts/README.md)

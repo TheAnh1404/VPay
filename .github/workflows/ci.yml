@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run API unit & integration tests
+        run: npm run test:api
+
+      - name: Build API
+        run: npm run build:api
+
+      - name: Syntax-check runtime & contract Node scripts
+        run: |
+          node --check apps/api/worker.mjs
+          node --check apps/api/scripts/migrate.mjs
+          node --check contracts/scripts/deploy-usdc-testnet.mjs
+          node --check contracts/tests/testnet.mjs
+
+  web:
+    name: Web Typecheck, Lint & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck Web
+        run: npm run typecheck:web
+
+      - name: Lint Web
+        run: npm run lint:web
+
+      - name: Build Web
+        run: npm run build:web
+
+  docker:
+    name: Docker Compose & Image Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config -q
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API/Worker Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          load: true
+          tags: vpay-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build Web Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: false
+          load: true
+          tags: vpay-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Smoke-check built container layouts
+        run: |
+          docker run --rm --entrypoint node vpay-api:ci --check apps/api/worker.mjs
+          docker run --rm --entrypoint node vpay-api:ci --check apps/api/scripts/migrate.mjs
+          docker run --rm --entrypoint test vpay-api:ci -f apps/api/server.js
+          docker run --rm --entrypoint test vpay-web:ci -f apps/web/server.js

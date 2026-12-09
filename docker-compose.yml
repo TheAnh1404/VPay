@@ -1,0 +1,140 @@
+name: vpay
+
+x-api-environment: &api-environment
+  NODE_ENV: production
+  VPAY_ORIGIN: ${VPAY_ORIGIN:-http://localhost:3000}
+  # PostgreSQL is the recommended multi-container store for api + worker.
+  # Set DATABASE_URL="" (empty) and run `docker compose up -d --no-deps api worker web` to use shared SQLite (/data/vpay.sqlite).
+  DATABASE_URL: ${DATABASE_URL-postgres://vpay:vpay@postgres:5432/vpay}
+  VPAY_DB: ${VPAY_DB:-/data/vpay.sqlite}
+  STELLAR_NETWORK_PASSPHRASE: ${STELLAR_NETWORK_PASSPHRASE:-Test SDF Network ; September 2015}
+  STELLAR_RPC_URL: ${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}
+  STELLAR_RPC_FALLBACK_URL: ${STELLAR_RPC_FALLBACK_URL:-}
+  STELLAR_HORIZON_URL: ${STELLAR_HORIZON_URL:-https://horizon-testnet.stellar.org}
+  VPAY_USDC_ISSUER: ${VPAY_USDC_ISSUER:-GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5}
+  MAX_TX_FEE_STROOPS: ${MAX_TX_FEE_STROOPS:-2000000}
+  SOROBAN_ESCROW_CONTRACT_ID_USDC: ${SOROBAN_ESCROW_CONTRACT_ID_USDC:-}
+  SOROBAN_ESCROW_CONTRACT_ID_XLM_LEGACY: ${SOROBAN_ESCROW_CONTRACT_ID_XLM_LEGACY:-}
+  SOROBAN_ESCROW_CONTRACT_ID: ${SOROBAN_ESCROW_CONTRACT_ID:-}
+  VPAY_ESCROW_ASSET: ${VPAY_ESCROW_ASSET:-}
+  VPAY_ESCROW_CONTRACTS: ${VPAY_ESCROW_CONTRACTS:-}
+  VPAY_ADMIN_ADDRESS: ${VPAY_ADMIN_ADDRESS:-}
+  VPAY_COORDINATOR_SECRET: ${VPAY_COORDINATOR_SECRET:-}
+  VPAY_COORDINATOR_MIN_XLM_STROOPS: ${VPAY_COORDINATOR_MIN_XLM_STROOPS:-50000000}
+  VPAY_FX_MODE: ${VPAY_FX_MODE:-demo}
+  VPAY_FX_DEMO_RATE: ${VPAY_FX_DEMO_RATE:-25450}
+  VPAY_FX_SPREAD_BPS: ${VPAY_FX_SPREAD_BPS:-50}
+  VPAY_FX_MAX_SLIPPAGE_BPS: ${VPAY_FX_MAX_SLIPPAGE_BPS:-200}
+  VPAY_QUOTE_TTL_SECONDS: ${VPAY_QUOTE_TTL_SECONDS:-120}
+  VPAY_FX_MAX_STALE_SECONDS: ${VPAY_FX_MAX_STALE_SECONDS:-30}
+  VPAY_FX_MAX_UPSTREAM_AGE_SECONDS: ${VPAY_FX_MAX_UPSTREAM_AGE_SECONDS:-86400}
+  VPAY_FX_MAX_DEVIATION_BPS: ${VPAY_FX_MAX_DEVIATION_BPS:-150}
+  VPAY_QUOTE_SECRET: ${VPAY_QUOTE_SECRET:-}
+  VPAY_LOGISTICS_SECRET: ${VPAY_LOGISTICS_SECRET:-}
+  VPAY_WORKER_SECRET: ${VPAY_WORKER_SECRET:-}
+  VPAY_MAIL_RELAY_URL: ${VPAY_MAIL_RELAY_URL:-}
+  VPAY_MAIL_RELAY_TOKEN: ${VPAY_MAIL_RELAY_TOKEN:-}
+  VPAY_IDENTITY_RELAY_URL: ${VPAY_IDENTITY_RELAY_URL:-}
+  VPAY_IDENTITY_RELAY_TOKEN: ${VPAY_IDENTITY_RELAY_TOKEN:-}
+  VPAY_IDENTITY_HOSTED_ORIGIN: ${VPAY_IDENTITY_HOSTED_ORIGIN:-}
+  VPAY_EMAIL_TOKEN_SECRET: ${VPAY_EMAIL_TOKEN_SECRET:-}
+  VPAY_CARRIER_RELAY_URL: ${VPAY_CARRIER_RELAY_URL:-}
+  VPAY_CARRIER_RELAY_TOKEN: ${VPAY_CARRIER_RELAY_TOKEN:-}
+  VPAY_CARRIER_WEBHOOK_SECRET: ${VPAY_CARRIER_WEBHOOK_SECRET:-}
+  VPAY_CARRIER_BOOKING_URL: ${VPAY_CARRIER_BOOKING_URL:-}
+  VPAY_MUTUAL_SETTLEMENT: ${VPAY_MUTUAL_SETTLEMENT:-0}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vpay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vpay}
+      POSTGRES_DB: ${POSTGRES_DB:-vpay}
+    volumes:
+      - vpay_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-vpay} -d $${POSTGRES_DB:-vpay}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${VPAY_API_PORT:-4000}:4000"
+    volumes:
+      - vpay_data:/data
+    environment:
+      <<: *api-environment
+      PORT: "4000"
+      HOSTNAME: "0.0.0.0"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["node", "apps/api/worker.mjs"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    volumes:
+      - vpay_data:/data
+    environment:
+      <<: *api-environment
+      VPAY_WORKER_POLL_MS: ${VPAY_WORKER_POLL_MS:-10000}
+      VPAY_WORKER_HEARTBEAT_FILE: /tmp/vpay-worker-heartbeat.json
+    healthcheck:
+      test: ["CMD", "node", "apps/api/worker.mjs", "--healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_STELLAR_NETWORK: ${NEXT_PUBLIC_STELLAR_NETWORK:-TESTNET}
+        NEXT_PUBLIC_SOROBAN_ESCROW_CONTRACT_ID: ${NEXT_PUBLIC_SOROBAN_ESCROW_CONTRACT_ID:-}
+        NEXT_PUBLIC_VARIAL_SDK_URL: ${NEXT_PUBLIC_VARIAL_SDK_URL:-}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${VPAY_WEB_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      VPAY_API_ORIGIN: ${VPAY_API_ORIGIN:-http://api:4000}
+      VPAY_ORIGIN: ${VPAY_ORIGIN:-http://localhost:3000}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  vpay_pgdata:
+  vpay_data:

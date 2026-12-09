@@ -1,0 +1,42 @@
+# Git & CI
+.git
+.gitignore
+.github
+
+# Dependencies & caches
+node_modules
+**/node_modules
+.npm-cache
+coverage
+.pnp
+.pnp.js
+
+# Next.js & TypeScript build outputs
+**/.next
+**/.next-dev
+**/out
+**/dist
+**/build
+**/*.tsbuildinfo
+**/next-env.d.ts
+
+# Rust / Soroban targets
+contracts/target
+**/*.rs.bk
+
+# Secrets, local env files, and local runtime data
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+apps/api/data
+**/*.sqlite*
+
+# Design & local artifacts
+.stitch-ref
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
