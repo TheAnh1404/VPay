@@ -15,6 +15,7 @@
     "start": "next start -p 4000",
     "worker": "node worker.mjs",
     "db:migrate": "node scripts/migrate.mjs",
+    "deploy:usdc:testnet": "node ../../contracts/scripts/deploy-usdc-testnet.mjs",
     "smoke:testnet": "node ../../contracts/tests/testnet.mjs",
     "test": "node --test --test-isolation=none tests/*.test.mjs"
   },

@@ -5,6 +5,8 @@ node_modules/
 
 # Next.js / Build outputs
 .next/
+.next-dev/
+next-env.d.ts
 out/
 dist/
 build/

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
@@ -120,10 +120,11 @@ function inspectEnvironment() {
   );
   if (
     !apiEnvInfo.env.SOROBAN_ESCROW_CONTRACT_ID?.trim() &&
+    !apiEnvInfo.env.SOROBAN_ESCROW_CONTRACT_ID_USDC?.trim() &&
     !apiEnvInfo.env.VPAY_ESCROW_CONTRACTS?.trim()
   ) {
     missingApiVars.unshift([
-      "SOROBAN_ESCROW_CONTRACT_ID / VPAY_ESCROW_CONTRACTS",
+      "SOROBAN_ESCROW_CONTRACT_ID_USDC / SOROBAN_ESCROW_CONTRACT_ID / VPAY_ESCROW_CONTRACTS",
       "Soroban Testnet contract calls",
     ]);
   }
@@ -331,15 +332,6 @@ async function main() {
       `Port(s) already in use: ${busyPorts.join(", ")}. Stop the existing process(es) before running npm run dev:all.`,
     );
     process.exit(1);
-  }
-
-  // Clear stale .next build/dev artifacts only when neither server is running so a prior
-  // `npm run build` cannot leave mismatched chunks for `next dev`.
-  for (const dir of [apiDir, webDir]) {
-    const nextDir = path.join(dir, ".next");
-    if (existsSync(nextDir)) {
-      rmSync(nextDir, { recursive: true, force: true });
-    }
   }
 
   logInfo("dev:all", `Starting API on http://localhost:${API_PORT}...`);
