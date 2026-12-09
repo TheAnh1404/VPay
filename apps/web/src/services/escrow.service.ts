@@ -441,11 +441,15 @@ export const escrowService = {
 
   getDeal: (id: string) => api<LiveOrder>(`transactions/${enc(id)}`),
 
-  createQuote: (id: string, body?: { version?: number; hash?: string }) =>
+  createQuote: (id: string, body?: { version?: number; hash?: string; walletAddress?: string }) =>
     api<QuoteDTO>(`transactions/${enc(id)}/quotes`, body ?? {}),
 
-  getPreflight: (id: string) =>
-    api<PreflightResult>(`transactions/${enc(id)}/preflight`),
+  getPreflight: (id: string, walletAddress?: string) =>
+    api<PreflightResult>(
+      walletAddress
+        ? `transactions/${enc(id)}/preflight?walletAddress=${enc(walletAddress)}`
+        : `transactions/${enc(id)}/preflight`
+    ),
 
   updateDealTerms: (id: string, input: UpdateLiveTermsInput) =>
     api<{ id: string; phase: EscrowPhase }>(
@@ -453,22 +457,35 @@ export const escrowService = {
       input
     ),
 
-  getSellerInvite: (id: string) =>
-    api<{ invitation: string | null; expiresAt: number; requiresOriginalLink?: boolean }>(`transactions/${enc(id)}/invite`),
+  getSellerInvite: (id: string, walletAddress?: string) =>
+    api<{ invitation: string | null; expiresAt: number; requiresOriginalLink?: boolean }>(
+      walletAddress
+        ? `transactions/${enc(id)}/invite?walletAddress=${enc(walletAddress)}`
+        : `transactions/${enc(id)}/invite`
+    ),
 
-  restoreSellerInvite: (id: string, invitation: string) =>
-    api<{ invitation: string }>(`transactions/${enc(id)}/invite/restore`, { invitation }),
+  restoreSellerInvite: (id: string, invitation: string, walletAddress?: string) =>
+    api<{ invitation: string }>(`transactions/${enc(id)}/invite/restore`, {
+      invitation,
+      ...(walletAddress ? { walletAddress } : {}),
+    }),
 
-  rotateInvite: (id: string, targetEmail?: string) =>
-    api<{ invitation: string }>(`transactions/${enc(id)}/invite`, { targetEmail }),
+  rotateInvite: (id: string, targetEmail?: string, walletAddress?: string) =>
+    api<{ invitation: string }>(`transactions/${enc(id)}/invite`, {
+      targetEmail,
+      ...(walletAddress ? { walletAddress } : {}),
+    }),
 
-  leaveDeal: (id: string) =>
-    api<{ id: string; phase: EscrowPhase }>(`transactions/${enc(id)}/leave`, {}),
+  leaveDeal: (id: string, walletAddress?: string) =>
+    api<{ id: string; phase: EscrowPhase }>(
+      `transactions/${enc(id)}/leave`,
+      walletAddress ? { walletAddress } : {}
+    ),
 
-  cancelDeal: (id: string) =>
+  cancelDeal: (id: string, walletAddress?: string) =>
     api<{ id: string; phase: EscrowPhase }>(
       `transactions/${enc(id)}/cancel`,
-      {}
+      walletAddress ? { walletAddress } : {}
     ),
 
   prepareAction: (id: string, command: PrepareActionCommand) =>
@@ -480,8 +497,11 @@ export const escrowService = {
   invokeAction: (id: string, address: string, command: PrepareActionCommand) =>
     stellarService.invoke(id, address, command),
 
-  reconcileDeal: (id: string) =>
-    api<LiveOrder>(`transactions/${enc(id)}/reconcile`, {}),
+  reconcileDeal: (id: string, walletAddress?: string) =>
+    api<LiveOrder>(
+      `transactions/${enc(id)}/reconcile`,
+      walletAddress ? { walletAddress } : {}
+    ),
 
   declareShipment: (
     id: string,

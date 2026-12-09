@@ -42,7 +42,7 @@ import {
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
-import type { LiveOrder } from "@/types/vpay";
+import type { LiveOrder, PricingMode } from "@/types/vpay";
 
 interface TransactionCancelViewProps {
   txId: string;
@@ -65,7 +65,8 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
   // Editable terms state (seller in AwaitingBuyer | Reserved)
   const [showTermsEditor, setShowTermsEditor] = useState(false);
   const [title, setTitle] = useState("");
-  const [amountXlm, setAmountXlm] = useState("");
+  const [editPricingMode, setEditPricingMode] = useState<PricingMode>("USDC_FIXED");
+  const [amountInput, setAmountInput] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [condition, setCondition] = useState("");
   const [description, setDescription] = useState("");
@@ -103,9 +104,16 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
       const data = await escrowService.getDeal(txId);
       setOrder(data);
       setTitle(data.terms.title);
-      const mode = data.pricingMode || data.terms.pricingMode;
-      setAmountXlm(
-        mode === "VND_QUOTED"
+      const rawMode = data.pricingMode || data.terms.pricingMode;
+      const resolvedMode: PricingMode =
+        rawMode === "VND_QUOTED"
+          ? "VND_QUOTED"
+          : getDealAsset(data) === "USDC"
+            ? "USDC_FIXED"
+            : "XLM_FIXED";
+      setEditPricingMode(resolvedMode);
+      setAmountInput(
+        resolvedMode === "VND_QUOTED"
           ? data.quotedVnd || data.terms.amountVnd || ""
           : formatBaseUnitsInput(getDealPrincipalMinor(data))
       );
@@ -145,7 +153,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     setActionError("");
     setNotice("");
     try {
-      await escrowService.cancelDeal(order.id);
+      await escrowService.cancelDeal(order.id, wallet);
       await loadDeal();
       setNotice("Giao dịch đã được hủy thành công (Cancelled).");
     } catch (err) {
@@ -169,7 +177,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     setBusy(true);
     setActionError("");
     try {
-      await escrowService.leaveDeal(order.id);
+      await escrowService.leaveDeal(order.id, wallet);
       router.replace(VPAY_ROUTES.APP_TRANSACTIONS());
     } catch (err) {
       setActionError(
@@ -215,14 +223,13 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     setActionError("");
     setNotice("");
     const assetCode = getDealAsset(order);
-    const mode = order.pricingMode || order.terms.pricingMode;
-    const isVndMode = mode === "VND_QUOTED";
+    const isVndMode = editPricingMode === "VND_QUOTED";
     let parsedValue = "0";
     try {
       if (isVndMode) {
-        parsedValue = parseVndInteger(amountXlm);
+        parsedValue = parseVndInteger(amountInput);
       } else {
-        parsedValue = parseAssetToBaseUnits(amountXlm, assetCode);
+        parsedValue = parseAssetToBaseUnits(amountInput, assetCode);
         if (BigInt(parsedValue) <= 0n) {
           throw new Error(`Giá trị phải lớn hơn 0 ${assetCode}.`);
         }
@@ -247,6 +254,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     setBusy(true);
     try {
       await escrowService.updateDealTerms(order.id, {
+        walletAddress: wallet,
         version: order.version,
         title: title.trim(),
         description: description.trim(),
@@ -254,11 +262,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
         condition: condition.trim(),
         commitments: commitments.trim(),
         returnTerms: returnTerms.trim(),
-        pricingMode: isVndMode
-          ? "VND_QUOTED"
-          : assetCode === "USDC"
-            ? "USDC_FIXED"
-            : "XLM_FIXED",
+        pricingMode: editPricingMode,
         escrowAsset: assetCode,
         ...(isVndMode ? { amountVnd: parsedValue } : { amount: parsedValue }),
         inspection: inspectionSec,
@@ -449,17 +453,54 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                 />
               </div>
 
+              {getDealAsset(order) === "USDC" && (
+                <div className="space-y-2">
+                  <Label>Chế độ định giá (Circle USDC)</Label>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          mode: "USDC_FIXED" as const,
+                          label: "Cố định bằng USDC",
+                        },
+                        {
+                          mode: "VND_QUOTED" as const,
+                          label: "Niêm yết VND (khóa USDC khi mua)",
+                        },
+                      ]
+                    ).map((opt) => (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => {
+                          setEditPricingMode(opt.mode);
+                          setAmountInput("");
+                        }}
+                        className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                          editPricingMode === opt.mode
+                            ? "border-primary bg-surface-lowest text-vpay-ink ring-1 ring-primary/20"
+                            : "border-border bg-surface-low/50 text-vpay-muted hover:text-vpay-ink"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="edit-amount">
-                    {(order.pricingMode || order.terms.pricingMode) === "VND_QUOTED"
+                    {editPricingMode === "VND_QUOTED"
                       ? "Giá trị niêm yết (VND)"
                       : `Giá trị (${getDealAsset(order)})`}
                   </Label>
                   <Input
                     id="edit-amount"
-                    value={amountXlm}
-                    onChange={(e) => setAmountXlm(e.target.value)}
+                    inputMode={editPricingMode === "VND_QUOTED" ? "numeric" : "decimal"}
+                    value={amountInput}
+                    onChange={(e) => setAmountInput(e.target.value)}
                     className="font-mono-tabular"
                     required
                   />

@@ -237,7 +237,7 @@ export function SellerOrdersView() {
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="emerald" className="gap-1.5">
             <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
-            Stellar Testnet • Phí nền tảng 0 XLM
+            Stellar Testnet • Phí nền tảng 0%
           </Badge>
           <span className="text-xs text-vpay-muted">
             {orders.length} đơn hàng bạn là Người bán

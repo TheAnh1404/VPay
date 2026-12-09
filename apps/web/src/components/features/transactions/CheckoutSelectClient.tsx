@@ -89,10 +89,10 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   );
   const autoQuotedDealRef = useRef<string | null>(null);
 
-  const loadPreflight = useCallback(async (id: string) => {
+  const loadPreflight = useCallback(async (id: string, walletAddress?: string) => {
     setPreflightLoading(true);
     try {
-      const pf = await escrowService.getPreflight(id);
+      const pf = await escrowService.getPreflight(id, walletAddress);
       setPreflight(pf);
       return pf;
     } catch {
@@ -111,7 +111,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       const data = await escrowService.getDeal(txId);
       setDeal(data);
       if (["Reserved", "Processing"].includes(data.phase)) {
-        void loadPreflight(data.id);
+        void loadPreflight(data.id, walletForDeal(session.user, data));
       }
     } catch (err) {
       setDeal(null);
@@ -124,7 +124,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [signedIn, txId, loadPreflight]);
+  }, [signedIn, txId, loadPreflight, session.user]);
 
   useEffect(() => {
     if (signedIn) {
@@ -162,6 +162,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         const quote = await escrowService.createQuote(deal.id, {
           version: deal.version,
           hash: deal.hash,
+          walletAddress: wallet,
         });
         if (
           !isAuto &&
@@ -175,7 +176,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         }
         const [updatedDeal] = await Promise.all([
           escrowService.getDeal(deal.id),
-          loadPreflight(deal.id),
+          loadPreflight(deal.id, wallet),
         ]);
         setDeal(updatedDeal);
       } catch (err) {
@@ -188,7 +189,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         setQuoting(false);
       }
     },
-    [deal, hasPendingFund, activeQuote?.roundedUsdcMinor, loadPreflight]
+    [deal, hasPendingFund, activeQuote?.roundedUsdcMinor, loadPreflight, wallet]
   );
 
   // Auto-generate initial quote for VND_QUOTED when buyer arrives in Reserved without active quote
@@ -237,14 +238,14 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     setErrorGuidance(null);
     setReconciling(true);
     try {
-      const updated = await escrowService.reconcileDeal(deal.id);
+      const updated = await escrowService.reconcileDeal(deal.id, wallet);
       setDeal(updated);
       if (fundingState(updated) === "confirmed") {
         router.push(VPAY_ROUTES.CHECKOUT_SUCCESS(updated.id));
         return;
       }
       if (["Reserved", "Processing"].includes(updated.phase)) {
-        await loadPreflight(updated.id);
+        await loadPreflight(updated.id, wallet);
       }
     } catch (err) {
       setErrorGuidance(
@@ -253,7 +254,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     } finally {
       setReconciling(false);
     }
-  }, [deal, router, loadPreflight]);
+  }, [deal, router, loadPreflight, wallet]);
 
   // Auto-poll reconcile while Processing / pending fund tx is in-flight
   const pendingDealId = deal?.id;
@@ -266,7 +267,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         await new Promise((r) => setTimeout(r, delay));
         if (cancelled) return;
         try {
-          const updated = await escrowService.reconcileDeal(targetId);
+          const updated = await escrowService.reconcileDeal(targetId, wallet);
           if (cancelled) return;
           setDeal(updated);
           if (fundingState(updated) === "confirmed") {
@@ -281,7 +282,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                 ["Prepared", "Submitted", "RecoveryRequired"].includes(r.status)
             );
           if (!stillPending) {
-            await loadPreflight(updated.id);
+            await loadPreflight(updated.id, wallet);
             return;
           }
         } catch {
@@ -293,7 +294,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     return () => {
       cancelled = true;
     };
-  }, [pendingDealId, hasPendingFund, router, loadPreflight]);
+  }, [pendingDealId, hasPendingFund, router, loadPreflight, wallet]);
 
   const handleEnableTrustline = async () => {
     if (!deal || !wallet || deal.buyer !== wallet) return;
@@ -305,7 +306,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         preflight?.escrowIssuer || deal.escrowIssuer || undefined
       );
       await new Promise((r) => setTimeout(r, 1500));
-      await loadPreflight(deal.id);
+      await loadPreflight(deal.id, wallet);
     } catch (err) {
       setErrorGuidance(
         classifyWeb3Error(err, "Không thể kích hoạt trustline USDC Circle.")
@@ -330,11 +331,11 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         setSubmittedHash(res.hash);
       }
 
-      let current = await escrowService.reconcileDeal(deal.id);
+      let current = await escrowService.reconcileDeal(deal.id, wallet);
       for (const delay of [1500, 2500, 4000, 6000]) {
         if (current.phase !== "Processing") break;
         await new Promise((r) => setTimeout(r, delay));
-        current = await escrowService.reconcileDeal(deal.id);
+        current = await escrowService.reconcileDeal(deal.id, wallet);
       }
       setDeal(current);
 
@@ -342,7 +343,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         router.push(VPAY_ROUTES.CHECKOUT_SUCCESS(current.id));
         return;
       }
-      await loadPreflight(current.id);
+      await loadPreflight(current.id, wallet);
     } catch (err) {
       setErrorGuidance(
         classifyWeb3Error(err, "Không thể ký hoặc gửi giao dịch nạp ký quỹ.")
@@ -358,7 +359,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     setErrorGuidance(null);
     setLeaving(true);
     try {
-      await escrowService.leaveDeal(deal.id);
+      await escrowService.leaveDeal(deal.id, wallet);
       router.push(VPAY_ROUTES.APP_TRANSACTIONS());
     } catch (err) {
       setErrorGuidance(
@@ -417,7 +418,10 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   }
 
   const assetCode = getDealAsset(deal);
-  const principalMinor = getDealPrincipalMinor(deal);
+  const principalMinor =
+    (isVndQuoted && activeQuote?.roundedUsdcMinor) ||
+    preflight?.requiredAmountMinor ||
+    getDealPrincipalMinor(deal);
   const vndInfo = getDealVndInfo(deal);
   const isBuyer = Boolean(wallet && deal.buyer === wallet);
   const alreadyFunded = fundingState(deal) === "confirmed";
@@ -515,10 +519,18 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
               <CardHeader className="border-b border-border pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <WalletCards className="h-4 w-4 text-vpay-emerald" />
-                  Ký lệnh fund khóa {assetCode} trên Stellar
+                  {assetCode === "USDC"
+                    ? "Thanh toán ký quỹ bằng Circle USDC"
+                    : "Thanh toán ký quỹ bằng XLM"}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
+                {assetCode === "USDC" && !isVndQuoted && (
+                  <p className="text-sm text-vpay-muted">
+                    Bạn sẽ ký nạp đúng số USDC trong điều khoản bằng Varial.
+                    Phí mạng Stellar trả riêng bằng XLM.
+                  </p>
+                )}
                 {/* Reservation & Quote Timers */}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-border bg-surface-low p-4">
@@ -618,12 +630,15 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                   <Alert variant="info">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <AlertTitle>
-                      Đang có giao dịch nạp ký quỹ chờ xác nhận trên Stellar
+                      {latestFundReceipt?.status === "Prepared"
+                        ? "Đã tạo lệnh nạp ký quỹ — Chờ chữ ký hoặc hết hạn"
+                        : "Đang có giao dịch nạp ký quỹ chờ xác nhận trên Stellar"}
                     </AlertTitle>
                     <AlertDescription className="mt-1 space-y-2 text-xs">
                       <p>
-                        Nút ký đã được khóa tự động để tránh nạp trùng 2 lần. Hệ thống
-                        đang tự động đối soát sổ cái Soroban.
+                        {latestFundReceipt?.status === "Prepared"
+                          ? "Lệnh đã được chuẩn bị trên hệ thống (nút ký tạm khóa để tránh nạp trùng). Nếu bạn đã đóng ví Varial chưa ký, hãy chờ hết hạn lệnh và bấm Đối soát Stellar."
+                          : "Nút ký đã được khóa tự động để tránh nạp trùng 2 lần. Hệ thống đang tự động đối soát sổ cái Soroban."}
                       </p>
                       {(submittedHash || latestFundReceipt?.hash) && (
                         <StellarTxBadge
@@ -687,7 +702,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                     <button
                       type="button"
                       disabled={preflightLoading}
-                      onClick={() => void loadPreflight(deal.id)}
+                      onClick={() => void loadPreflight(deal.id, wallet)}
                       className="inline-flex items-center gap-1 font-semibold text-vpay-emerald hover:underline disabled:opacity-50"
                     >
                       <RefreshCw
@@ -730,26 +745,39 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                             </div>
                             {(!preflight.buyer.hasTrustline ||
                               !preflight.buyer.trustlineAuthorized) && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="accent"
-                                disabled={enablingTrustline || hasPendingFund}
-                                onClick={() => void handleEnableTrustline()}
-                              >
-                                {enablingTrustline ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  "Kích hoạt USDC (+0,5 XLM dự trữ)"
+                              <div className="flex flex-wrap items-center gap-2">
+                                {preflight.buyer.exists &&
+                                  BigInt(preflight.buyer.xlmSpendableStroops || "0") >=
+                                    BigInt(preflight.changeTrustReserveStroops || "5000000") + 1000n && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="accent"
+                                    disabled={enablingTrustline || hasPendingFund}
+                                    onClick={() => void handleEnableTrustline()}
+                                  >
+                                    {enablingTrustline ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      "Kích hoạt USDC (+0,5 XLM dự trữ)"
+                                    )}
+                                  </Button>
                                 )}
-                              </Button>
+                                <Link
+                                  href="/testnet"
+                                  className="font-semibold text-vpay-emerald hover:underline"
+                                >
+                                  Hướng dẫn Testnet
+                                </Link>
+                              </div>
                             )}
                           </div>
 
                           {/* 2. Seller Trustline */}
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2">
                             <div className="flex items-center gap-2">
-                              {preflight.seller.hasTrustline &&
+                              {preflight.seller.exists &&
+                              preflight.seller.hasTrustline &&
                               preflight.seller.trustlineAuthorized &&
                               preflight.errorCode !== "TRUSTLINE_LIMIT_SELLER" ? (
                                 <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
@@ -761,10 +789,14 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                                   Trustline USDC Circle (Người bán)
                                 </div>
                                 <div className="text-[11px] text-vpay-muted">
-                                  {preflight.seller.hasTrustline &&
-                                  preflight.seller.trustlineAuthorized
-                                    ? "Người bán sẵn sàng nhận giải ngân USDC"
-                                    : "Người bán chưa bật trustline USDC Circle — tạm khóa nạp để bảo vệ bạn"}
+                                  {!preflight.seller.exists
+                                    ? "Ví người bán chưa được kích hoạt trên Stellar Testnet"
+                                    : preflight.errorCode === "TRUSTLINE_LIMIT_SELLER"
+                                      ? `Hạn mức nhận còn lại của người bán (${formatAssetFromBaseUnits(preflight.seller.usdcReceivingRoomMinor, "USDC", { showUnit: true })}) nhỏ hơn số ký quỹ`
+                                      : preflight.seller.hasTrustline &&
+                                          preflight.seller.trustlineAuthorized
+                                        ? "Người bán sẵn sàng nhận giải ngân USDC"
+                                        : "Người bán chưa bật trustline USDC Circle — tạm khóa nạp để bảo vệ bạn"}
                                 </div>
                               </div>
                             </div>
@@ -828,22 +860,45 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                               XLM cho dự trữ &amp; phí mạng Soroban
                             </div>
                             <div className="font-mono-tabular text-[11px] text-vpay-muted">
-                              Khả dụng:{" "}
-                              {formatAssetFromBaseUnits(
-                                preflight.buyer.xlmSpendableStroops,
-                                "XLM",
-                                { showUnit: true }
-                              )}{" "}
-                              (Dự trữ tối thiểu:{" "}
-                              {formatAssetFromBaseUnits(
-                                preflight.buyer.xlmMinReserveStroops,
-                                "XLM",
-                                { showUnit: true }
+                              {!preflight.buyer.exists ? (
+                                "Ví chưa được kích hoạt trên Stellar Testnet"
+                              ) : (
+                                <>
+                                  Khả dụng:{" "}
+                                  {formatAssetFromBaseUnits(
+                                    preflight.buyer.xlmSpendableStroops,
+                                    "XLM",
+                                    { showUnit: true }
+                                  )}{" "}
+                                  (Dự trữ tối thiểu:{" "}
+                                  {formatAssetFromBaseUnits(
+                                    preflight.buyer.xlmMinReserveStroops,
+                                    "XLM",
+                                    { showUnit: true }
+                                  )}
+                                  {preflight.requiredXlmStroops
+                                    ? ` • Cần tối thiểu: ${formatAssetFromBaseUnits(preflight.requiredXlmStroops, "XLM", { showUnit: true })}`
+                                    : ""}
+                                  )
+                                </>
                               )}
-                              )
                             </div>
                           </div>
                         </div>
+                        {(preflight.errorCode === "INSUFFICIENT_XLM_RESERVE_OR_FEE" ||
+                          preflight.errorCode === "ACCOUNT_NOT_FOUND_BUYER") &&
+                          wallet &&
+                          deal.terms.network !== "PUBLIC" && (
+                            <a
+                              href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(wallet)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-vpay-emerald hover:underline"
+                            >
+                              Nạp XLM Testnet (Friendbot)
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
                       </div>
 
                       {!preflight.ok && preflight.message && (
@@ -1025,20 +1080,23 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                     </span>
                   </div>
 
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-vpay-muted">
-                      {isVndQuoted ? "Giá niêm yết (VND)" : "Giá quy đổi (tham khảo)"}
-                    </span>
-                    <span className="font-mono-tabular font-semibold text-vpay-ink">
-                      {vndInfo.vndAmount
-                        ? formatVndInteger(vndInfo.vndAmount)
-                        : "—"}
-                    </span>
-                  </div>
+                  {vndInfo.vndAmount && (
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-vpay-muted">
+                        {isVndQuoted ? "Giá niêm yết (VND)" : "Quy đổi VND tham khảo"}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-vpay-ink">
+                        {formatVndInteger(vndInfo.vndAmount)}
+                      </span>
+                    </div>
+                  )}
                   {activeQuote && !quoteCountdown.expired && (
                     <div className="rounded-lg bg-surface-low px-2.5 py-1.5 text-[11px] text-vpay-muted">
                       <p>Tỷ giá: 1 USDC = {activeQuote.fxRateDisplay} ₫</p>
                       <p>Chênh lệch đã tính vào số USDC: {(activeQuote.spreadBps / 100).toLocaleString("vi-VN")}%</p>
+                      {activeQuote.sources?.length > 0 && (
+                        <p>Nguồn tỷ giá: {activeQuote.sources.map((s) => s.name).join(", ")}</p>
+                      )}
                       <p>Hiệu lực đến {formatUnixTimestampVi(activeQuote.expiresAt)}</p>
                     </div>
                   )}

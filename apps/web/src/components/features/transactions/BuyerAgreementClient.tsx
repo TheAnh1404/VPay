@@ -115,7 +115,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
     if (!invite) return;
     if (!agreeTerms || !agreeInspection) {
       setErrorMsg(
-        "Vui lòng đánh dấu đồng ý cả hai mục xác nhận thỏa thuận trước khi chuyển sang bước ký nạp XLM."
+        `Vui lòng đánh dấu đồng ý cả hai mục xác nhận thỏa thuận trước khi chuyển sang bước ký nạp ${getDealAsset(invite)}.`
       );
       return;
     }
@@ -281,7 +281,9 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                     <span className="text-vpay-muted">1. Ký quỹ Soroban ({assetCode}):</span>
                     <div className="mt-1 font-mono-tabular text-sm font-bold text-vpay-ink">
                       {isVndQuoted && principalMinor === "0"
-                        ? "Khóa tỷ giá khi checkout"
+                        ? invite.indicativeFx?.indicativeUsdcMinor
+                          ? `~${formatAssetFromBaseUnits(invite.indicativeFx.indicativeUsdcMinor, assetCode, { showUnit: true })}`
+                          : "Khóa tỷ giá khi checkout"
                         : formatAssetFromBaseUnits(principalMinor, assetCode, {
                             showUnit: true,
                           })}
@@ -398,7 +400,9 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                         {formatVndInteger(vndInfo.vndAmount)}
                       </div>
                       <div className="text-[11px] text-vpay-muted">
-                        Khóa {assetCode} ở bước tiếp theo
+                        {invite.indicativeFx?.indicativeUsdcMinor
+                          ? `≈ ${formatAssetFromBaseUnits(invite.indicativeFx.indicativeUsdcMinor, assetCode, { showUnit: true })} • Khóa khi checkout`
+                          : `Khóa ${assetCode} ở bước tiếp theo`}
                       </div>
                     </div>
                   ) : (

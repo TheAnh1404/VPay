@@ -114,7 +114,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
     setActionError("");
     setActionNotice("");
     try {
-      const updated = await escrowService.reconcileDeal(order.id);
+      const updated = await escrowService.reconcileDeal(order.id, walletForDeal(user, order));
       setOrder(updated);
       setActionNotice("Đã đối soát trạng thái mới nhất từ sổ cái Stellar Testnet.");
     } catch (err) {
@@ -244,10 +244,31 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
         <Alert variant="warning">
           <AlertTriangle className="h-5 w-5" />
           <AlertTitle className="font-bold">
-            Chưa khóa XLM trên hợp đồng Soroban — Không gửi hàng ở giai đoạn này
+            Chưa khóa {getDealAsset(order)} trên hợp đồng Soroban — Không gửi hàng ở giai đoạn này
           </AlertTitle>
           <AlertDescription className="mt-1 text-xs leading-relaxed">
             {getDealNextStepMessage(order, walletForDeal(user, order))}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Unclaimed Pull Payout Banner */}
+      {((isBuyer && BigInt(order.financial.buyerUnclaimedMinor ?? "0") > 0n) ||
+        (isSeller && BigInt(order.financial.sellerUnclaimedMinor ?? "0") > 0n)) && (
+        <Alert variant="emerald">
+          <Wallet className="h-5 w-5" />
+          <AlertTitle className="font-bold">
+            Bạn có khoản {getDealAsset(order)} đang chờ ký nhận từ hợp đồng Soroban
+          </AlertTitle>
+          <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span>
+              Do giới hạn chuyển trực tiếp hoặc trustline tại thời điểm quyết toán, khoản tiền được giữ an toàn trên hợp đồng để bạn ký nhận (claim).
+            </span>
+            <Button asChild size="sm" variant="accent">
+              <Link href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)}>
+                Ký nhận tiền ngay
+              </Link>
+            </Button>
           </AlertDescription>
         </Alert>
       )}

@@ -29,6 +29,9 @@ import { StepWizard, type WizardStep } from "@/components/shared/StepWizard";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { saveInviteToken } from "@/components/features/transactions/transaction-helpers";
 import {
+  computeCeilBaseUnitsFromVnd,
+  computeVndFromBaseUnits,
+  formatAssetFromBaseUnits,
   formatDurationVi,
   formatVndInteger,
   parseAssetToBaseUnits,
@@ -38,6 +41,7 @@ import {
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import type {
+  CreateLiveDealInput,
   EscrowAsset,
   LivePolicy,
   LiveWalletOverview,
@@ -65,9 +69,11 @@ export function SellerCreateWizard() {
 
   const [policy, setPolicy] = useState<LivePolicy | null>(null);
   const [wallet, setWallet] = useState<LiveWalletOverview | null>(null);
-  const [chosenWallet, setChosenWallet] = useState<string>();
+  const [chosenWallet, setChosenWallet] = useState<string | undefined>(
+    () => user?.address ?? user?.wallets?.[0] ?? undefined
+  );
   const [choosingWallet, setChoosingWallet] = useState(false);
-  const payoutWallet = user?.email ? chosenWallet : user?.address ?? undefined;
+  const payoutWallet = user?.email ? (chosenWallet ?? user?.wallets?.[0]) : user?.address ?? undefined;
   const [policyLoading, setPolicyLoading] = useState(true);
   const [policyError, setPolicyError] = useState("");
   const [enablingTrustline, setEnablingTrustline] = useState(false);
@@ -79,8 +85,7 @@ export function SellerCreateWizard() {
 
   // Step 1 fields
   const [title, setTitle] = useState("");
-  const [pricingMode, setPricingMode] = useState<PricingMode>("VND_QUOTED");
-  const [escrowAsset, setEscrowAsset] = useState<EscrowAsset>("USDC");
+  const [selectedPricingMode, setPricingMode] = useState<PricingMode>();
   const [amountAssetInput, setAmountAssetInput] = useState("100");
   const [amountVndInput, setAmountVndInput] = useState("2500000");
   const [quantity, setQuantity] = useState(1);
@@ -104,19 +109,10 @@ export function SellerCreateWizard() {
     try {
       const [p, w] = await Promise.all([
         escrowService.getPolicy(),
-        user?.address ? escrowService.getWallet(user.address).catch(() => null) : null,
+        payoutWallet ? escrowService.getWallet(payoutWallet).catch(() => null) : null,
       ]);
       setPolicy(p);
       setWallet(w);
-      const activeContracts = (p.contracts ?? []).filter(
-        (c) => c.status === "active"
-      );
-      const hasActiveUsdc =
-        activeContracts.some((c) => c.assetCode === "USDC") ||
-        p.asset === "USDC";
-      const defaultAsset: EscrowAsset = hasActiveUsdc ? "USDC" : "XLM";
-      setEscrowAsset(defaultAsset);
-      setPricingMode(defaultAsset === "USDC" ? "VND_QUOTED" : "XLM_FIXED");
       if (p.inspection > 0) setInspectionSec(p.inspection);
       if (p.ship_window > 0) setShipWindowSec(p.ship_window);
     } catch (err) {
@@ -126,11 +122,27 @@ export function SellerCreateWizard() {
     } finally {
       setPolicyLoading(false);
     }
-  }, [user?.address]);
+  }, [payoutWallet]);
 
   useEffect(() => {
     void loadPolicy();
   }, [loadPolicy]);
+
+  const activeAssets = policy?.contracts?.length
+    ? policy.contracts.filter((contract) => contract.status === "active").map((contract) => contract.assetCode)
+    : policy?.usdcActive
+      ? ["USDC"]
+      : policy?.asset === "USDC" && policy.activeContractId
+        ? ["USDC"]
+        : policy?.xlmActive === false
+          ? []
+          : ["XLM"];
+  const usdcAvailable = Boolean(policy?.usdcActive ?? activeAssets.includes("USDC"));
+  const xlmAvailable = Boolean(policy?.xlmActive ?? activeAssets.includes("XLM"));
+  const usesXlm = !usdcAvailable || (xlmAvailable && selectedPricingMode === "XLM_FIXED");
+  const pricingMode = usesXlm ? "XLM_FIXED"
+    : selectedPricingMode === "VND_QUOTED" ? "VND_QUOTED" : "USDC_FIXED";
+  const escrowAsset: EscrowAsset = usesXlm ? "XLM" : "USDC";
 
   const parsedMinor = useMemo(() => {
     if (pricingMode === "VND_QUOTED") return null;
@@ -151,18 +163,38 @@ export function SellerCreateWizard() {
     }
   }, [amountVndInput, pricingMode]);
 
-  const activeAssets = useMemo<EscrowAsset[]>(() => {
-    const active = (policy?.contracts ?? [])
-      .filter((c) => c.status === "active")
-      .map((c) => c.assetCode);
-    if (active.length > 0) return Array.from(new Set(active));
-    return policy?.asset === "USDC" ? ["USDC"] : ["XLM"];
-  }, [policy]);
-
   const sellerMissingUsdcTrustline =
     escrowAsset === "USDC" &&
     wallet !== null &&
     (!wallet.usdcTrustlineExists || wallet.usdcTrustlineAuthorized === false);
+
+  const sellerTrustlineMinXlm =
+    BigInt(wallet?.changeTrustReserveStroops ?? "5000000") + 1000n;
+  const sellerInsufficientXlmForTrustline =
+    sellerMissingUsdcTrustline &&
+    wallet?.xlmSpendableStroops !== undefined &&
+    BigInt(wallet.xlmSpendableStroops || "0") < sellerTrustlineMinXlm;
+
+  const indicativeFx = policy?.fx;
+  const indicativePreviewText = useMemo(() => {
+    if (!indicativeFx?.vndPerUsdc || escrowAsset !== "USDC") return null;
+    const num = indicativeFx.fxRateNum || indicativeFx.vndPerUsdc.replace(/[^\d]/g, "");
+    const den = indicativeFx.fxRateDen || "1";
+    if (!num) return null;
+    if (pricingMode === "VND_QUOTED" && parsedVnd) {
+      const estMinor = computeCeilBaseUnitsFromVnd(parsedVnd, num, den);
+      if (estMinor !== "0") {
+        return `Ước tính hiện tại: ~${formatAssetFromBaseUnits(estMinor, "USDC", { showUnit: true })} (1 USDC ≈ ${indicativeFx.vndPerUsdc} ₫)`;
+      }
+    }
+    if (pricingMode === "USDC_FIXED" && parsedMinor) {
+      const estVnd = computeVndFromBaseUnits(parsedMinor, num, den);
+      if (estVnd !== "0") {
+        return `Quy đổi tham khảo: ≈ ${formatVndInteger(estVnd)} (1 USDC ≈ ${indicativeFx.vndPerUsdc} ₫)`;
+      }
+    }
+    return null;
+  }, [indicativeFx, escrowAsset, pricingMode, parsedVnd, parsedMinor]);
 
   const handleChooseWallet = async () => {
     if (!session) return;
@@ -263,7 +295,7 @@ export function SellerCreateWizard() {
 
     setSubmitting(true);
     try {
-      const payload = {
+      const payload: Omit<CreateLiveDealInput, "requestId"> = {
         walletAddress: payoutWallet,
         title: title.trim(),
         description: description.trim(),
@@ -316,6 +348,16 @@ export function SellerCreateWizard() {
         variant="error"
         title="Không tải được cấu hình chính sách ký quỹ"
         description={policyError}
+        onAction={() => void loadPolicy()}
+      />
+    );
+  }
+
+  if (!usdcAvailable && !xlmAvailable) {
+    return (
+      <StateDisplay
+        variant="error"
+        title="Chưa có tài sản ký quỹ cho giao dịch mới"
         onAction={() => void loadPolicy()}
       />
     );
@@ -376,23 +418,42 @@ export function SellerCreateWizard() {
                 {truncateMiddle(policy?.usdcIssuer || "", 6, 4)}
               </code>
               ), ví của bạn cần bật trustline USDC (khóa dự trữ +0,5 XLM).
+              {sellerInsufficientXlmForTrustline &&
+                " Ví hiện chưa đủ 0,5 XLM khả dụng để bật trustline — hãy nạp XLM Testnet trước."}
             </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="accent"
-              disabled={enablingTrustline}
-              onClick={() => void handleEnableTrustline()}
-            >
-              {enablingTrustline ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Đang mở Varial...
-                </>
-              ) : (
-                "Kích hoạt USDC Circle (1-click)"
+            <div className="flex flex-wrap items-center gap-2">
+              {!sellerInsufficientXlmForTrustline && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="accent"
+                  disabled={enablingTrustline}
+                  onClick={() => void handleEnableTrustline()}
+                >
+                  {enablingTrustline ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Đang mở Varial...
+                    </>
+                  ) : (
+                    "Kích hoạt USDC Circle (1-click)"
+                  )}
+                </Button>
               )}
-            </Button>
+              {sellerInsufficientXlmForTrustline && payoutWallet && (
+                <a
+                  href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(payoutWallet)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-vpay-emerald underline"
+                >
+                  Nạp XLM Testnet (Friendbot)
+                </a>
+              )}
+              <Link href="/testnet" className="font-semibold text-vpay-emerald underline">
+                Trợ giúp Testnet
+              </Link>
+            </div>
           </AlertDescription>
         </Alert>
       )}
@@ -443,55 +504,50 @@ export function SellerCreateWizard() {
                 <div className="space-y-2">
                   <Label>Chế độ định giá &amp; Tài sản ký quỹ</Label>
                   <div className="grid gap-3 sm:grid-cols-2">
-                    {activeAssets.includes("USDC") && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEscrowAsset("USDC");
-                            setPricingMode("VND_QUOTED");
-                          }}
-                          className={`rounded-xl border p-3.5 text-left transition-all ${
-                            pricingMode === "VND_QUOTED"
-                              ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
-                              : "border-border bg-surface-low/50 hover:bg-surface-lowest"
-                          }`}
-                        >
-                          <div className="text-xs font-bold text-vpay-ink">
-                            Niêm yết theo VND (Khóa USDC khi ký)
-                          </div>
-                          <div className="mt-1 text-[11px] text-vpay-muted">
-                            Nhập giá VND. Hệ thống chốt tỷ giá Circle USDC có thời hạn khi người mua thanh toán.
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEscrowAsset("USDC");
-                            setPricingMode("USDC_FIXED");
-                          }}
-                          className={`rounded-xl border p-3.5 text-left transition-all ${
-                            pricingMode === "USDC_FIXED"
-                              ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
-                              : "border-border bg-surface-low/50 hover:bg-surface-lowest"
-                          }`}
-                        >
-                          <div className="text-xs font-bold text-vpay-ink">
-                            Cố định bằng Circle USDC
-                          </div>
-                          <div className="mt-1 text-[11px] text-vpay-muted">
-                            Nhập chính xác số USDC (7 số lẻ). Hiển thị thêm giá VND tham khảo.
-                          </div>
-                        </button>
-                      </>
-                    )}
-                    {activeAssets.includes("XLM") && (
+                    <button
+                      type="button"
+                      disabled={!usdcAvailable}
+                      aria-pressed={pricingMode === "USDC_FIXED"}
+                      onClick={() => setPricingMode("USDC_FIXED")}
+                      className={`rounded-xl border p-3.5 text-left transition-all disabled:opacity-60 ${
+                        pricingMode === "USDC_FIXED"
+                          ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
+                          : "border-border bg-surface-low/50 enabled:hover:bg-surface-lowest"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-vpay-ink">
+                        Ký quỹ trực tiếp bằng Circle USDC
+                      </div>
+                      <div className="mt-1 text-[11px] text-vpay-muted">
+                        {usdcAvailable
+                          ? "Người mua nạp đúng số USDC bạn nhập. Phí mạng Stellar trả riêng bằng XLM."
+                          : "Hợp đồng ký quỹ USDC chưa được kích hoạt."}
+                      </div>
+                    </button>
+                    {usdcAvailable && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setEscrowAsset("XLM");
-                          setPricingMode("XLM_FIXED");
-                        }}
+                        aria-pressed={pricingMode === "VND_QUOTED"}
+                        onClick={() => setPricingMode("VND_QUOTED")}
+                        className={`rounded-xl border p-3.5 text-left transition-all ${
+                          pricingMode === "VND_QUOTED"
+                            ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
+                            : "border-border bg-surface-low/50 hover:bg-surface-lowest"
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-vpay-ink">
+                          Niêm yết VND, ký quỹ USDC
+                        </div>
+                        <div className="mt-1 text-[11px] text-vpay-muted">
+                          Hệ thống chốt tỷ giá Circle USDC khi người mua thanh toán.
+                        </div>
+                      </button>
+                    )}
+                    {xlmAvailable && (
+                      <button
+                        type="button"
+                        aria-pressed={pricingMode === "XLM_FIXED"}
+                        onClick={() => setPricingMode("XLM_FIXED")}
                         className={`rounded-xl border p-3.5 text-left transition-all ${
                           pricingMode === "XLM_FIXED"
                             ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
@@ -547,6 +603,11 @@ export function SellerCreateWizard() {
                           ? ` (hiệu lực ${policy.fx.quoteTtlSeconds}s, spread ${(policy.fx.spreadBps / 100).toFixed(2)}%).`
                           : "."}
                       </p>
+                      {indicativePreviewText && (
+                        <p className="font-mono-tabular text-[11px] font-semibold text-vpay-emerald-deep">
+                          {indicativePreviewText}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -556,6 +617,7 @@ export function SellerCreateWizard() {
                       </Label>
                       <Input
                         id="deal-amount"
+                        inputMode="decimal"
                         value={amountAssetInput}
                         onChange={(e) => setAmountAssetInput(e.target.value)}
                         placeholder="100"
@@ -573,6 +635,11 @@ export function SellerCreateWizard() {
                           </button>
                         ))}
                       </div>
+                      {indicativePreviewText && (
+                        <p className="font-mono-tabular text-[11px] font-semibold text-vpay-emerald-deep">
+                          {indicativePreviewText}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -811,11 +878,11 @@ export function SellerCreateWizard() {
                 {user?.email && (
                   <div className="space-y-2 rounded-lg border border-border p-4">
                     <p className="text-sm font-semibold">Ví nhận tiền của giao dịch</p>
-                    {chosenWallet && <p className="break-all font-mono text-xs">{chosenWallet}</p>}
+                    {payoutWallet && <p className="break-all font-mono text-xs">{payoutWallet}</p>}
                     <p className="text-xs text-vpay-muted">Chọn tài khoản trong Varial. Bạn có thể chọn ví khác cho giao dịch sau.</p>
                     <Button type="button" variant="outline" disabled={choosingWallet || submitting || enablingTrustline} onClick={() => void handleChooseWallet()}>
                       <WalletCards className="h-4 w-4" />
-                      {choosingWallet ? "Đang kết nối Varial…" : chosenWallet ? "Đổi ví nhận tiền" : "Chọn ví nhận tiền"}
+                      {choosingWallet ? "Đang kết nối Varial…" : payoutWallet ? "Đổi ví nhận tiền" : "Chọn ví nhận tiền"}
                     </Button>
                   </div>
                 )}

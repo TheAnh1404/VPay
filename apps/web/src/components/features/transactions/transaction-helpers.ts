@@ -270,23 +270,49 @@ export function classifyWeb3Error(
     switch (code) {
       case "TRUSTLINE_MISSING_BUYER":
       case "TRUSTLINE_UNAUTHORIZED_BUYER":
+      case "TRUSTLINE_LIMIT_BUYER":
         return {
           code,
-          title: "Ví người mua chưa kích hoạt USDC Circle",
+          title:
+            code === "TRUSTLINE_LIMIT_BUYER"
+              ? "Hạn mức nhận USDC của ví người mua không đủ"
+              : "Ví người mua chưa kích hoạt USDC Circle",
           message:
             err.message ||
-            "Tài khoản của bạn cần bật trustline USDC Circle (+0,5 XLM dự trữ tối thiểu) trước khi ký quỹ.",
-          recovery: "enable_trustline",
+            "Tài khoản của bạn cần bật trustline USDC Circle (+0,5 XLM dự trữ tối thiểu) trước khi giao dịch.",
+          recovery: code === "TRUSTLINE_LIMIT_BUYER" ? "none" : "enable_trustline",
         };
       case "TRUSTLINE_MISSING_SELLER":
       case "TRUSTLINE_UNAUTHORIZED_SELLER":
       case "TRUSTLINE_LIMIT_SELLER":
         return {
           code,
-          title: "Ví người bán chưa sẵn sàng nhận USDC Circle",
+          title:
+            code === "TRUSTLINE_LIMIT_SELLER"
+              ? "Hạn mức nhận USDC của người bán không đủ"
+              : "Ví người bán chưa sẵn sàng nhận USDC Circle",
           message:
             err.message ||
             "Người bán chưa kích hoạt trustline USDC Circle (hoặc hạn mức nhận không đủ). Không thể khóa ký quỹ để tránh kẹt giải ngân.",
+          recovery: "none",
+        };
+      case "ESCROW_CONTRACT_UNAVAILABLE":
+      case "LEGACY_CONTRACT_READ_ONLY":
+        return {
+          code,
+          title: "Hợp đồng ký quỹ chưa sẵn sàng cho giao dịch mới",
+          message:
+            err.message ||
+            "Hợp đồng Soroban của tài sản này chưa được kích hoạt hoặc chỉ hỗ trợ đối soát hợp đồng cũ.",
+          recovery: "none",
+        };
+      case "ACCOUNT_NOT_FOUND_SELLER":
+        return {
+          code,
+          title: "Ví người bán chưa được kích hoạt trên Stellar",
+          message:
+            err.message ||
+            "Ví người bán chưa tồn tại trên mạng Stellar Testnet. Hãy nạp XLM kích hoạt tài khoản trước.",
           recovery: "none",
         };
       case "ISSUER_MISMATCH":
@@ -349,6 +375,15 @@ export function classifyWeb3Error(
           code,
           title: "Đã hết thời gian giữ chỗ",
           message: err.message,
+          recovery: "reconcile",
+        };
+      case "RPC_TX_REJECTED":
+        return {
+          code,
+          title: "Mạng Stellar từ chối giao dịch",
+          message:
+            err.message ||
+            "Giao dịch bị Stellar RPC từ chối. Hãy kiểm tra lại trạng thái ví, trustline hoặc đối soát trước khi thử lại.",
           recovery: "reconcile",
         };
       default:
@@ -524,6 +559,17 @@ export function needsUserAction(
     };
   }
   if (isFinalEscrowPhase(deal.phase) && deal.phase !== "Cancelled") {
+    const hasUnclaimed =
+      (role === "BUYER" && BigInt(deal.buyerUnclaimedMinor ?? "0") > 0n) ||
+      (role === "SELLER" && BigInt(deal.sellerUnclaimedMinor ?? "0") > 0n);
+    if (hasUnclaimed) {
+      return {
+        urgent: true,
+        label: `Có khoản ${getDealAsset(deal)} đang chờ ký nhận từ hợp đồng`,
+        href: VPAY_ROUTES.APP_FINANCE_DETAIL(id),
+        ctaLabel: "Nhận tiền ngay",
+      };
+    }
     return {
       urgent: false,
       label: "Đã tất toán trên Stellar Testnet",
@@ -1050,16 +1096,16 @@ export function getFinancialBreakdown(tx: EscrowTransaction) {
     sellerFeeShare: 0,
     buyerTotalPayable: tx.amountVnd,
     sellerNetPayout: tx.amountVnd,
-    feePayerLabel: "Phí nền tảng 0 XLM (Testnet)",
+    feePayerLabel: "Phí nền tảng 0% (Testnet)",
   };
 }
 
 export function getPaymentMethodLabel(method: EscrowTransaction["paymentMethod"]) {
   switch (method) {
     case "VIETQR_VND":
-      return "XLM trên Stellar Testnet";
+      return "VND quy đổi USDC trên Stellar Testnet";
     case "STELLAR_USDC":
-      return "XLM trên Stellar Testnet";
+      return "Circle USDC trên Stellar Testnet";
     case "STELLAR_XLM":
       return "XLM trên Stellar Testnet";
   }

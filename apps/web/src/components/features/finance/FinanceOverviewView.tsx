@@ -66,6 +66,7 @@ export function FinanceOverviewView() {
   const [refreshing, setRefreshing] = useState(false);
   const [enablingTrustline, setEnablingTrustline] = useState(false);
   const [trustlineMessage, setTrustlineMessage] = useState("");
+  const [trustlineError, setTrustlineError] = useState("");
 
   const [actionFilter, setActionFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -86,7 +87,7 @@ export function FinanceOverviewView() {
       setError(
         err instanceof Error
           ? err.message
-          : "Không thể tải thông tin ví và lịch sử lệnh XLM."
+          : "Không thể tải thông tin ví và lịch sử lệnh USDC / XLM."
       );
     } finally {
       setLoading(false);
@@ -117,13 +118,13 @@ export function FinanceOverviewView() {
     if (!address || !wallet) return;
     setEnablingTrustline(true);
     setTrustlineMessage("");
-    setError("");
+    setTrustlineError("");
     try {
       await escrowService.enableUsdcTrustline(address, wallet.usdcIssuer);
       setTrustlineMessage("Đã kích hoạt trustline USDC Circle thành công.");
       await loadFinance(true);
     } catch (err) {
-      setTrustlineMessage(
+      setTrustlineError(
         err instanceof Error
           ? err.message
           : "Không thể kích hoạt trustline USDC Circle."
@@ -195,6 +196,17 @@ export function FinanceOverviewView() {
                 showNetwork
               />
               <div className="space-y-2">
+                {wallet.balancesByAsset?.USDC && (
+                  <div className="font-mono-tabular text-[11px] text-vpay-muted">
+                    Khả dụng:{" "}
+                    {formatAssetFromBaseUnits(
+                      wallet.balancesByAsset.USDC.spendableMinor,
+                      "USDC",
+                      { showUnit: true }
+                    )}
+                    {wallet.usdcIssuer && ` • Issuer: ${truncateMiddle(wallet.usdcIssuer, 6, 4)}`}
+                  </div>
+                )}
                 <Badge
                   variant={
                     wallet.usdcTrustlineExists && wallet.usdcTrustlineAuthorized
@@ -207,25 +219,50 @@ export function FinanceOverviewView() {
                     ? "Trustline USDC đã bật"
                     : "Chưa bật Trustline USDC"}
                 </Badge>
+                {Boolean(wallet.wrongIssuerUsdcCount && wallet.wrongIssuerUsdcCount > 0) && (
+                  <p className="text-[11px] font-medium text-vpay-danger">
+                    Phát hiện {wallet.wrongIssuerUsdcCount} token USDC khác issuer Circle (không hợp lệ).
+                  </p>
+                )}
                 {(!wallet.usdcTrustlineExists ||
                   wallet.usdcTrustlineAuthorized === false) &&
                   address && (
-                    <div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="accent"
-                        disabled={enablingTrustline}
-                        onClick={() => void handleEnableTrustline()}
-                      >
-                        {enablingTrustline
-                          ? "Đang mở Varial..."
-                          : "Kích hoạt USDC (+0,5 XLM dự trữ)"}
-                      </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {BigInt(wallet.xlmSpendableStroops ?? "0") >=
+                        BigInt(wallet.changeTrustReserveStroops ?? "5000000") + 1000n ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="accent"
+                          disabled={enablingTrustline}
+                          onClick={() => void handleEnableTrustline()}
+                        >
+                          {enablingTrustline
+                            ? "Đang mở Varial..."
+                            : "Kích hoạt USDC (+0,5 XLM dự trữ)"}
+                        </Button>
+                      ) : (
+                        <a
+                          href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(address)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-semibold text-vpay-emerald underline"
+                        >
+                          Cần ≥ 0,5 XLM khả dụng — Nạp Friendbot
+                        </a>
+                      )}
+                      <Link href="/testnet" className="text-xs font-semibold text-vpay-emerald underline">
+                        Trợ giúp Testnet
+                      </Link>
                     </div>
                   )}
                 {trustlineMessage && (
-                  <p className="text-[11px] text-vpay-muted">{trustlineMessage}</p>
+                  <p className="text-[11px] font-medium text-vpay-emerald-deep">{trustlineMessage}</p>
+                )}
+                {trustlineError && (
+                  <Alert variant="destructive" className="py-2">
+                    <AlertDescription className="text-[11px]">{trustlineError}</AlertDescription>
+                  </Alert>
                 )}
               </div>
             </CardContent>
@@ -400,7 +437,7 @@ export function FinanceOverviewView() {
                 variant="empty"
                 compact
                 title="Chưa có lệnh tài chính nào"
-                description="Các giao dịch nạp ký quỹ hoặc giải ngân XLM sẽ hiển thị tại đây cùng biên nhận Stellar Testnet."
+                description="Các giao dịch nạp ký quỹ hoặc giải ngân USDC / XLM sẽ hiển thị tại đây cùng biên nhận Stellar Testnet."
                 actionLabel="Xem giao dịch của bạn"
                 actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
               />

@@ -45,6 +45,14 @@ export function PricingCalculator() {
   }, [rawAmount, assetCode]);
 
   const feePercent = policy.fee ?? "0";
+  const indicativeFxNum =
+    assetCode === "USDC" && policy.fx?.vndPerUsdc
+      ? policy.fx.fxRateNum || policy.fx.vndPerUsdc.replace(/[^\d]/g, "")
+      : null;
+  const indicativeFxDen =
+    assetCode === "USDC" && policy.fx?.fxRateNum
+      ? policy.fx.fxRateDen || "1"
+      : "1";
 
   return (
     <Card className="overflow-hidden rounded-2xl border-border bg-surface-lowest shadow-elevated">
@@ -192,6 +200,8 @@ export function PricingCalculator() {
                 <EscrowAmount
                   amount={parsed.minor}
                   asset={assetCode}
+                  indicativeFxRate={indicativeFxNum}
+                  indicativeFxDen={indicativeFxDen}
                   size="lg"
                   className="mt-1 [&>span]:text-white"
                 />
@@ -204,6 +214,8 @@ export function PricingCalculator() {
                 <EscrowAmount
                   amount={parsed.minor}
                   asset={assetCode}
+                  indicativeFxRate={indicativeFxNum}
+                  indicativeFxDen={indicativeFxDen}
                   size="lg"
                   className="mt-1 [&>span]:text-white"
                 />

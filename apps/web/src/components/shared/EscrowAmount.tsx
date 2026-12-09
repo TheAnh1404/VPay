@@ -15,8 +15,10 @@ export interface EscrowAmountProps {
   unit?: "base" | "decimal";
   /** Explicit VND integer string (locked quote or backend-provided VND value). */
   vndAmount?: string | number | bigint | null;
-  /** Optional indicative FX rate (VND per 1 asset) when `vndAmount` is omitted. */
+  /** Optional indicative FX rate (VND per 1 asset, numerator) when `vndAmount` is omitted. */
   indicativeFxRate?: string | null;
+  /** Optional denominator for `indicativeFxRate` (defaults to "1"). */
+  indicativeFxDen?: string | null;
   /** Distinguish locked VND quote vs indicative market conversion. */
   vndLabelMode?: "locked" | "indicative";
   /** Optional XLM network fee in stroops to show as a separate 3rd line. */
@@ -40,6 +42,7 @@ export function EscrowAmount({
   unit = "base",
   vndAmount,
   indicativeFxRate,
+  indicativeFxDen = "1",
   vndLabelMode = "indicative",
   networkFeeStroops,
   showNetwork = false,
@@ -61,7 +64,7 @@ export function EscrowAmount({
   if (vndAmount !== undefined && vndAmount !== null && String(vndAmount) !== "") {
     resolvedVnd = formatVndInteger(vndAmount);
   } else if (unit === "base" && indicativeFxRate && assetCode === "USDC") {
-    const est = computeVndFromBaseUnits(amount, indicativeFxRate, 1n);
+    const est = computeVndFromBaseUnits(amount, indicativeFxRate, indicativeFxDen || "1");
     if (est !== "0") resolvedVnd = formatVndInteger(est);
   }
 

@@ -30,10 +30,13 @@ import {
   getReceiptActionLabel,
 } from "@/components/features/finance/finance-helpers";
 import {
+  classifyWeb3Error,
   getDealVndInfo,
   getLiveLabel,
   shortenAddress,
+  type Web3ErrorGuidance,
 } from "@/components/features/transactions/transaction-helpers";
+import { walletForDeal } from "@/lib/wallet";
 import {
   formatUnixTimestampVi,
   formatVndInteger,
@@ -55,8 +58,11 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
   const [error, setError] = useState("");
   const [reconciling, setReconciling] = useState(false);
   const [claiming, setClaiming] = useState(false);
+  const [enablingTrustline, setEnablingTrustline] = useState(false);
+  const [claimAddress, setClaimAddress] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [actionError, setActionError] = useState("");
+  const [claimGuidance, setClaimGuidance] = useState<Web3ErrorGuidance | null>(null);
 
   const loadDeal = useCallback(async () => {
     setError("");
@@ -83,8 +89,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
     if (!order) return;
     setReconciling(true);
     setActionError("");
+    setClaimGuidance(null);
     try {
-      const updated = await escrowService.reconcileDeal(order.id);
+      const updated = await escrowService.reconcileDeal(order.id, walletForDeal(user, order));
       setOrder(updated);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Chưa đối soát được với Stellar.");
@@ -93,17 +100,36 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
     }
   };
 
+  const handleEnableTrustline = async (address: string) => {
+    if (!order) return;
+    setEnablingTrustline(true);
+    setActionError("");
+    setClaimGuidance(null);
+    try {
+      await escrowService.enableUsdcTrustline(address, order.escrowIssuer || undefined);
+      setStatusMessage("Đã kích hoạt trustline USDC Circle thành công. Bạn có thể ký nhận tiền ngay.");
+    } catch (err) {
+      setClaimGuidance(classifyWeb3Error(err, "Không thể kích hoạt trustline USDC Circle."));
+    } finally {
+      setEnablingTrustline(false);
+    }
+  };
+
   const handleClaim = async (address: string) => {
     if (!order) return;
     setClaiming(true);
+    setClaimAddress(address);
     setActionError("");
+    setClaimGuidance(null);
     setStatusMessage("");
     try {
       await escrowService.invokeAction(order.id, address, { action: "claim" });
       setStatusMessage("Lệnh nhận tiền đang được đối soát với Stellar. Dùng nút Đối soát Stellar để kiểm tra lại.");
-      setOrder(await escrowService.reconcileDeal(order.id));
+      setOrder(await escrowService.reconcileDeal(order.id, address));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Chưa hoàn tất thao tác nhận tiền.");
+      const guidance = classifyWeb3Error(err, "Chưa hoàn tất thao tác nhận tiền.");
+      setClaimGuidance(guidance);
+      setActionError(guidance.message);
     } finally {
       setClaiming(false);
     }
@@ -176,7 +202,40 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
         </div>
       </div>
 
-      {actionError && <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert>}
+      {claimGuidance ? (
+        <Alert variant="destructive">
+          <AlertDescription className="space-y-2">
+            <p className="font-semibold">{claimGuidance.title}</p>
+            <p>{claimGuidance.message}</p>
+            <div className="flex flex-wrap gap-2">
+              {claimGuidance.recovery === "enable_trustline" && claimAddress && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={enablingTrustline}
+                  onClick={() => void handleEnableTrustline(claimAddress)}
+                >
+                  {enablingTrustline ? "Đang mở Varial..." : "Kích hoạt USDC Circle"}
+                </Button>
+              )}
+              {claimGuidance.recovery === "reconcile" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={reconciling}
+                  onClick={() => void handleReconcile()}
+                >
+                  Đối soát Stellar ngay
+                </Button>
+              )}
+            </div>
+          </AlertDescription>
+        </Alert>
+      ) : (
+        actionError && <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert>
+      )}
       {statusMessage && <Alert><AlertDescription>{statusMessage}</AlertDescription></Alert>}
       {needsPayoutCheck && (
         <Alert>

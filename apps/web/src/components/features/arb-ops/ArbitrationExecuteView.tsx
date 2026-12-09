@@ -164,7 +164,7 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
     setNeedsReauth(false);
 
     if (!computedShares?.valid) {
-      setSubmitError(computedShares?.error ?? "Số XLM không hợp lệ.");
+      setSubmitError(computedShares?.error ?? `Số ${assetCode} không hợp lệ.`);
       return;
     }
 
@@ -426,7 +426,7 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
                   rows={4}
                   value={rationale}
                   onChange={(e) => setRationale(e.target.value)}
-                  placeholder="Ghi rõ lý do, chứng cứ SHA-256 đã thẩm định và cơ sở phân bổ XLM..."
+                  placeholder={`Ghi rõ lý do, chứng cứ SHA-256 đã thẩm định và cơ sở phân bổ ${assetCode}...`}
                   required
                 />
               </div>

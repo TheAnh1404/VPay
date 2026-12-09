@@ -318,7 +318,9 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                 </span>
                 <span className="font-mono-tabular font-semibold text-vpay-ink">
                   {isVndQuoted && principalMinor === "0"
-                    ? "Khóa tỷ giá khi checkout"
+                    ? invite.indicativeFx?.indicativeUsdcMinor
+                      ? `~${formatAssetFromBaseUnits(invite.indicativeFx.indicativeUsdcMinor, assetCode, { showUnit: true })} (khóa khi checkout)`
+                      : "Khóa tỷ giá khi checkout"
                     : formatAssetFromBaseUnits(principalMinor, assetCode, {
                         showUnit: true,
                       })}
@@ -365,7 +367,9 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
                       {formatVndInteger(vndInfo.vndAmount)}
                     </div>
                     <div className="text-[11px] text-vpay-muted">
-                      Khóa số {assetCode} ở bước thanh toán
+                      {invite.indicativeFx?.indicativeUsdcMinor
+                        ? `≈ ${formatAssetFromBaseUnits(invite.indicativeFx.indicativeUsdcMinor, assetCode, { showUnit: true })} • Khóa khi checkout`
+                        : `Khóa số ${assetCode} ở bước thanh toán`}
                     </div>
                   </div>
                 ) : (

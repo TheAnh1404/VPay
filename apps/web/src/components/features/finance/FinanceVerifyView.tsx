@@ -164,7 +164,7 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
         </AlertTitle>
         <AlertDescription className="text-xs text-vpay-muted">
           Hợp đồng thông minh Soroban trên Stellar Testnet chỉ lưu trữ thông số
-          ký quỹ công khai (Contract ID, Terms Hash, XLM stroops, Ledger, Tx
+          ký quỹ công khai (Contract ID, Terms Hash, số đơn vị tài sản 10⁻⁷, Ledger, Tx
           Hash). Mô tả sản phẩm và tệp chứng cứ không đưa lên sổ cái công khai.
         </AlertDescription>
       </Alert>

@@ -331,7 +331,7 @@ export function UnifiedTransactionsView({
                 variant="empty"
                 compact
                 title="Không tìm thấy giao dịch phù hợp"
-                description="Thử xóa bộ lọc trạng thái, khoảng ngày hoặc tạo giao dịch ký quỹ XLM mới."
+                description="Thử xóa bộ lọc trạng thái, khoảng ngày hoặc tạo giao dịch ký quỹ USDC / XLM mới."
                 actionLabel="Đặt lại bộ lọc"
                 onAction={() => {
                   setPhaseFilter("ALL");
@@ -353,7 +353,7 @@ export function UnifiedTransactionsView({
                     <TableHead>Vai trò</TableHead>
                     <TableHead>Trạng thái</TableHead>
                     <TableHead>Hạn xử lý</TableHead>
-                    <TableHead className="text-right">Giá trị XLM</TableHead>
+                    <TableHead className="text-right">Giá trị ký quỹ</TableHead>
                     <TableHead className="text-right">Hành động</TableHead>
                   </TableRow>
                 </TableHeader>

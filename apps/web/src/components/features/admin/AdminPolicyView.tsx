@@ -39,7 +39,7 @@ const POLICY_FIELDS: Array<{
   {
     key: "reserve",
     label: "Thời hạn giữ chỗ (reserve)",
-    helper: "Tối thiểu 60 giây. Thời gian người mua khóa chỗ trước khi ký nạp XLM.",
+    helper: "Tối thiểu 60 giây. Thời gian người mua khóa chỗ trước khi ký nạp USDC / XLM.",
     min: 60,
   },
   {

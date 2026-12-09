@@ -42,10 +42,10 @@ const ROLE_PERSPECTIVES = [
     id: "buyer",
     label: "Góc nhìn Người mua",
     icon: ShoppingBag,
-    headline: "Ký nạp XLM bằng Varial, bảo vệ trọn cửa sổ hậu kiểm",
+    headline: "Ký nạp USDC / XLM bằng Varial, bảo vệ trọn cửa sổ hậu kiểm",
     points: [
       "Xem trước toàn bộ điều khoản, cam kết và hạn trả hàng trước khi giữ chỗ.",
-      "XLM khóa trong Soroban Smart Contract — người bán không thể tự ý rút trước khi giao.",
+      "Circle USDC / XLM khóa trong Soroban Smart Contract — người bán không thể tự ý rút trước khi giao.",
       "Có đủ thời gian hậu kiểm thực tế để xác nhận hài lòng hoặc mở khiếu nại on-chain.",
       "Có thể yêu cầu hủy (request_cancel) nếu người bán chưa bàn giao hàng cho vận chuyển.",
     ],
@@ -56,12 +56,12 @@ const ROLE_PERSPECTIVES = [
     id: "seller",
     label: "Góc nhìn Người bán",
     icon: Store,
-    headline: "Chỉ gửi hàng khi XLM đã khóa on-chain, quyết toán minh bạch",
+    headline: "Chỉ gửi hàng khi tiền đã khóa on-chain, quyết toán minh bạch",
     points: [
-      "Tạo điều khoản chuẩn hóa và phát hành liên kết mời 64 ký tự duy nhất.",
+      "Tạo điều khoản chuẩn hóa theo Circle USDC hoặc VND quy đổi USDC và phát hành liên kết mời.",
       "Chỉ khai báo vận đơn gửi hàng sau khi contract xác nhận trạng thái Funded.",
       "Mọi mốc giao hàng và đếm ngược hậu kiểm được đồng bộ tự động qua worker.",
-      "Nếu hết hạn hậu kiểm không có khiếu nại, tiền XLM được giải ngân tự động.",
+      "Nếu hết hạn hậu kiểm không có khiếu nại, tiền ký quỹ được giải ngân tự động.",
     ],
     ctaLabel: "Tạo giao dịch Người bán",
     ctaHref: VPAY_ROUTES.APP_TX_NEW,
@@ -93,7 +93,7 @@ export function HowItWorksInteractive() {
       actor: "Người bán",
       title: "Thiết lập điều khoản & Tạo liên kết mời",
       summary:
-        "Người bán đăng nhập bằng ví Varial (SEP-53), khai báo sản phẩm, giá trị XLM, cam kết tình trạng và chính sách trả hàng để nhận mã mời bảo mật.",
+        "Người bán khai báo sản phẩm, giá trị Circle USDC hoặc VND quy đổi USDC, cam kết tình trạng và chính sách trả hàng để nhận mã mời bảo mật.",
       protectionHighlight:
         "Mọi điều khoản được băm SHA-256 gắn với phiên bản v1 — chống sửa đổi lén sau khi người mua xem.",
       stellarAction: "POST /api/v1/transactions (version + terms hash)",
@@ -114,11 +114,11 @@ export function HowItWorksInteractive() {
       step: 3,
       code: "BƯỚC 03 • FUNDED",
       actor: "Người mua & Varial",
-      title: "Ký lệnh fund khóa XLM trên hợp đồng Soroban",
+      title: "Ký lệnh fund khóa tài sản trên hợp đồng Soroban",
       summary:
-        "Backend chuẩn bị giao dịch Soroban có chữ ký điều phối viên; người mua ký xác nhận bằng ví Varial trên Stellar Testnet để khóa XLM vào contract.",
+        "Backend chuẩn bị giao dịch Soroban có chữ ký điều phối viên; người mua ký xác nhận bằng ví Varial trên Stellar Testnet để khóa USDC / XLM vào contract.",
       protectionHighlight:
-        "XLM nằm tại địa chỉ hợp đồng thông minh Soroban — không bên nào có thể rút trái quy trình.",
+        "Tài sản ký quỹ nằm tại địa chỉ hợp đồng thông minh Soroban — không bên nào có thể rút trái quy trình.",
       stellarAction: "Soroban fund() + Coordinator Auth",
       icon: Lock,
     },
@@ -138,7 +138,7 @@ export function HowItWorksInteractive() {
       step: 5,
       code: "BƯỚC 05 • RELEASED / DISPUTED",
       actor: "Người mua / Trọng tài",
-      title: "Giải ngân 100% XLM hoặc Phân xử tranh chấp",
+      title: "Giải ngân 100% hoặc Phân xử tranh chấp",
       summary:
         "Người mua hài lòng ký lệnh release để giải ngân ngay. Nếu hàng lỗi/sai cam kết, một bên ký dispute trước deadline để đóng băng và nộp chứng cứ SHA-256.",
       protectionHighlight:
@@ -161,7 +161,7 @@ export function HowItWorksInteractive() {
               Quy trình tương tác 5 bước
             </span>
             <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
-              Dòng XLM &amp; trạng thái hợp đồng Soroban qua từng giai đoạn
+              Dòng tiền &amp; trạng thái hợp đồng Soroban qua từng giai đoạn
             </h2>
           </div>
           <p className="text-sm text-vpay-muted">
@@ -271,7 +271,7 @@ export function HowItWorksInteractive() {
                     </code>
                   </div>
                   <p className="mt-2 text-xs text-vpay-muted">
-                    Tất cả giao dịch sử dụng XLM trên Stellar Testnet và chữ ký
+                    Tất cả giao dịch sử dụng Circle USDC / XLM trên Stellar Testnet và chữ ký
                     Varial SEP-53, giúp kiểm chứng độc lập trên Stellar Explorer.
                   </p>
                 </div>

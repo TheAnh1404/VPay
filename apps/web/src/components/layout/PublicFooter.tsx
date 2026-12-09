@@ -117,7 +117,15 @@ export function PublicFooter() {
                   href={VPAY_ROUTES.APP_FINANCE}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Ví & biên nhận Stellar
+                  Ví &amp; biên nhận Stellar
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/testnet"
+                  className="hover:text-vpay-emerald hover:underline"
+                >
+                  Chuẩn bị ví Testnet USDC
                 </Link>
               </li>
               <li>
@@ -176,7 +184,7 @@ export function PublicFooter() {
 
         <div className="flex flex-col items-start justify-between gap-3 text-xs text-vpay-muted sm:flex-row sm:items-center">
           <p>
-            © 2026 VPay Escrow. Giao thức ký quỹ XLM bảo vệ thanh toán hai chiều
+            © 2026 VPay Escrow. Giao thức ký quỹ USDC &amp; XLM bảo vệ thanh toán hai chiều
             trên Stellar Testnet.
           </p>
           <div className="flex flex-wrap items-center gap-4 font-mono-tabular">

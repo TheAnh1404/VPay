@@ -28,7 +28,7 @@ export const LIVE_LIFECYCLE_NORMAL_STEPS: EscrowLifecycleStep[] = [
     stepNumber: 1,
     id: "step-1-create",
     title: "Khởi tạo thỏa thuận ký quỹ",
-    subtitle: "Người bán thiết lập điều khoản, giá XLM và thời hạn hậu kiểm",
+    subtitle: "Người bán thiết lập điều khoản, giá trị ký quỹ và thời hạn hậu kiểm",
     actorLabel: "Người bán",
     escrowStatuses: ["AwaitingBuyer", "DRAFT", "PENDING_BUYER_JOIN"],
     stellarMethod: "create_escrow",
@@ -45,7 +45,7 @@ export const LIVE_LIFECYCLE_NORMAL_STEPS: EscrowLifecycleStep[] = [
     stepNumber: 3,
     id: "step-3-prepare",
     title: "Chuẩn bị lệnh Soroban & Ký nạp",
-    subtitle: "Backend tạo XDR; người mua ký nạp XLM bằng ví Varial",
+    subtitle: "Backend tạo XDR; người mua ký nạp USDC / XLM bằng ví Varial",
     actorLabel: "Người mua & Varial",
     escrowStatuses: ["Processing", "AWAITING_PAYMENT"],
     stellarMethod: "fund_escrow",
@@ -53,7 +53,7 @@ export const LIVE_LIFECYCLE_NORMAL_STEPS: EscrowLifecycleStep[] = [
   {
     stepNumber: 4,
     id: "step-4-funded",
-    title: "XLM đã khóa trên hợp đồng Soroban",
+    title: "Tài sản đã khóa trên hợp đồng Soroban",
     subtitle: "Sổ cái Stellar Testnet xác nhận số dư ký quỹ hợp lệ",
     actorLabel: "Soroban Contract",
     escrowStatuses: ["Funded", "ESCROW_LOCKED"],
@@ -95,7 +95,7 @@ export const LIVE_LIFECYCLE_NORMAL_STEPS: EscrowLifecycleStep[] = [
   {
     stepNumber: 9,
     id: "step-9-release",
-    title: "Quyết toán XLM on-chain",
+    title: "Quyết toán on-chain",
     subtitle: "Người mua ký release hoặc worker tất toán khi hết hạn hậu kiểm",
     actorLabel: "Soroban Contract",
     escrowStatuses: ["Released", "COMPLETED"],
@@ -142,7 +142,7 @@ export const LIVE_LIFECYCLE_BRANCHES: EscrowLifecycleBranch[] = [
     fromStepNumber: 4,
     title: "Yêu cầu hủy trước khi bàn giao (CancelPending)",
     triggerCondition: "Người mua ký request_cancel khi đang ở Funded; hoặc NoHandover",
-    outcome: "Nếu chưa bàn giao, contract hoàn 100% XLM về người mua (Refunded).",
+    outcome: "Nếu chưa bàn giao, contract hoàn 100% tiền ký quỹ về người mua (Refunded).",
     severity: "warning",
   },
   {
@@ -208,7 +208,7 @@ export const LIVE_LIFECYCLE_BRANCHES: EscrowLifecycleBranch[] = [
     fromStepNumber: 9,
     title: "Phán quyết: Giải ngân 100% Người bán",
     triggerCondition: "Trọng tài ký decide với buyerShare = 0 và needsReturn = false",
-    outcome: "Contract chuyển toàn bộ XLM cho người bán (Released).",
+    outcome: "Contract chuyển toàn bộ khoản ký quỹ cho người bán (Released).",
     severity: "emerald",
   },
   {
@@ -219,7 +219,7 @@ export const LIVE_LIFECYCLE_BRANCHES: EscrowLifecycleBranch[] = [
     fromStepNumber: 9,
     title: "Phán quyết: Chia tỷ lệ (Split)",
     triggerCondition: "Trọng tài ký decide với buyerShare > 0 và < tổng ký quỹ",
-    outcome: "Contract phân bổ XLM đồng thời cho cả hai bên (Split).",
+    outcome: "Contract phân bổ tài sản ký quỹ đồng thời cho cả hai bên (Split).",
     severity: "info",
   },
   {
@@ -230,7 +230,7 @@ export const LIVE_LIFECYCLE_BRANCHES: EscrowLifecycleBranch[] = [
     fromStepNumber: 9,
     title: "Phán quyết: Hoàn 100% Người mua",
     triggerCondition: "Trọng tài ký decide với buyerShare = tổng, needsReturn = false",
-    outcome: "Contract hoàn toàn bộ XLM cho người mua (Refunded).",
+    outcome: "Contract hoàn toàn bộ khoản ký quỹ cho người mua (Refunded).",
     severity: "danger",
   },
   {
@@ -263,7 +263,7 @@ export const LIVE_LIFECYCLE_BRANCHES: EscrowLifecycleBranch[] = [
     fromStepNumber: 9,
     title: "Tranh chấp hàng hoàn (ReturnDisputed)",
     triggerCondition: "Người bán khiếu nại hàng hoàn hoặc quá hạn return_window",
-    outcome: "Trọng tài ký decide lần cuối để phân bổ XLM trên Soroban.",
+    outcome: "Trọng tài ký decide lần cuối để phân bổ khoản ký quỹ trên Soroban.",
     severity: "danger",
   },
 ];
@@ -416,7 +416,7 @@ export function SharedTransactionTimeline({
             Bản đồ trạng thái giao dịch & xử lý ngoại lệ
           </h2>
           <p className="mt-0.5 text-xs text-vpay-muted">
-            XLM Testnet được khóa trên hợp đồng Soroban ở mọi điểm chuyển tiếp
+            Tài sản ký quỹ (Circle USDC / XLM Testnet) được khóa trên hợp đồng Soroban ở mọi điểm chuyển tiếp
             cho đến khi giải ngân, hoàn tiền hoặc phân chia.
           </p>
         </div>

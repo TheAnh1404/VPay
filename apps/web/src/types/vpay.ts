@@ -78,6 +78,7 @@ export type PreflightErrorCode =
   | "TRUSTLINE_LIMIT_SELLER"
   | "ISSUER_MISMATCH"
   | "INSUFFICIENT_USDC"
+  | "ESCROW_CONTRACT_UNAVAILABLE"
   | "INSUFFICIENT_XLM_RESERVE_OR_FEE";
 
 export interface ContractRegistryEntry {
@@ -119,6 +120,9 @@ export interface QuoteDTO {
 export interface IndicativeFx {
   vndPerUsdc: string;
   indicativeVnd: string | null;
+  indicativeUsdcMinor?: string | null;
+  fxRateNum?: string;
+  fxRateDen?: string;
   source: string;
   fetchedAt: number;
 }
@@ -211,6 +215,9 @@ export interface LiveDealSummary {
   amountMinor?: string | null;
   quotedVnd?: string | null;
   fundedAmountMinor?: string | null;
+  buyerUnclaimedMinor?: string | null;
+  sellerUnclaimedMinor?: string | null;
+  payoutCheckedLedger?: number | null;
   quoteId?: string | null;
   activeQuote?: QuoteDTO | null;
   indicativeFx?: IndicativeFx | null;
@@ -346,6 +353,8 @@ export interface AssetWalletBalance {
   decimalsDisplay?: number;
   trustlineExists?: boolean;
   trustlineAuthorized?: boolean;
+  limitMinor?: string;
+  receivingRoomMinor?: string;
   walletMinor: string;
   spendableMinor: string;
   minReserveMinor?: string;
@@ -363,6 +372,9 @@ export interface LiveWalletOverview {
   usdcIssuer?: string;
   usdcTrustlineExists?: boolean;
   usdcTrustlineAuthorized?: boolean;
+  wrongIssuerUsdcCount?: number;
+  changeTrustReserveStroops?: string;
+  estimatedFeeStroops?: string;
   walletBalanceUsdc?: string;
   walletBalanceUsdcMinor?: string;
   buyerLockedStroops: string;
@@ -389,6 +401,8 @@ export interface LivePolicy {
   review: number;
   usdcIssuer?: string;
   usdcTokenContract?: string;
+  usdcActive?: boolean;
+  xlmActive?: boolean;
   activeContractId?: string;
   contracts?: ContractRegistryEntry[];
   fx?: {
@@ -396,6 +410,11 @@ export interface LivePolicy {
     spreadBps: number;
     maxSlippageBps: number;
     mode: "live" | "demo" | string;
+    vndPerUsdc?: string;
+    fxRateNum?: string;
+    fxRateDen?: string;
+    fetchedAt?: number;
+    sources?: FxSourceQuote[];
   };
 }
 
@@ -455,6 +474,7 @@ export interface CreateLiveDealInput {
 }
 
 export interface UpdateLiveTermsInput {
+  walletAddress?: string;
   version: number;
   title: string;
   description: string;
@@ -530,6 +550,7 @@ export interface PreflightResult {
   quote: QuoteDTO | null;
   estimatedFeeStroops: string;
   changeTrustReserveStroops: string;
+  requiredXlmStroops?: string;
   buyer: {
     address: string | null;
     exists: boolean;
