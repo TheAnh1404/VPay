@@ -465,7 +465,9 @@ test("email links have a single purpose and reset revokes previous sessions", as
   await open();
   assert.equal(messages.length, 2);
   const token = tokenOf(messages[1]);
-  const newPassword = "new password for an existing account";
+  const character = "\u{1F31F}";
+  assert.equal((await http("auth/password/reset", null, { token, password: character.repeat(8) })).status, 400);
+  const newPassword = character.repeat(9);
   assert.equal((await http("auth/password/reset", null, { token, password: newPassword })).status, 200);
   assert.equal((await http("auth/password/reset", null, { token, password: newPassword })).status, 400);
   assert.equal((await http("me", session)).status, 401);
@@ -586,8 +588,9 @@ test("settlement waits for payout balances and only the recipient can claim pend
 });
 
 test("registration records consent and password changes revoke all previous email sessions", async () => {
-  const input = { email: "password-change@example.test", name: "Password Test", password: "original password for change test" };
+  const input = { email: "password-change@example.test", name: "Password Test", password: "abcdefghi" };
   assert.equal((await http("auth/register", null, input)).status, 400);
+  assert.equal((await http("auth/register", null, { ...input, acceptPolicy: true, password: "abcdefgh" })).status, 400);
   const signedUp = await http("auth/register", null, { ...input, acceptPolicy: true });
   assert.equal(signedUp.status, 201);
   const token = (res) => ({ token: res.headers.get("set-cookie").split(";")[0].split("=")[1] });
@@ -595,7 +598,8 @@ test("registration records consent and password changes revoke all previous emai
   const consent = await one("SELECT policy_version,policy_accepted_at FROM accounts WHERE email=?", input.email);
   assert.equal(consent.policy_version, "testnet-1");
   assert.ok(consent.policy_accepted_at > 0);
-  const password = "a different password for change test";
+  const password = "a".repeat(257);
+  assert.equal((await http("auth/password/change", previous, { currentPassword: input.password, password: "abcdefgh" })).status, 400);
   const invalid = await http("auth/password/change", previous, { currentPassword: password, password: input.password });
   assert.equal(invalid.status, 401);
   const changed = await http("auth/password/change", previous, { currentPassword: input.password, password });

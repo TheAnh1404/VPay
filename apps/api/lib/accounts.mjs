@@ -103,12 +103,11 @@ export function emailAddress(value) {
   return email;
 }
 
-function passwordValue(value, registering = false) {
-  const length = typeof value === "string" && value.length <= 256 ? [...value].length : 0;
+function passwordValue(value, settingPassword = false) {
   insist(
-    length >= 15 && length <= 128,
-    registering ? 400 : 401,
-    registering ? "Mật khẩu cần từ 15 đến 128 ký tự" : "Email hoặc mật khẩu không đúng",
+    typeof value === "string" && [...value].length >= 9,
+    settingPassword ? 400 : 401,
+    settingPassword ? "Mật khẩu cần ít nhất 9 ký tự" : "Email hoặc mật khẩu không đúng",
   );
   return value;
 }
