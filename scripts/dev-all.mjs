@@ -5,6 +5,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { enableWindowsJobCleanup } from "./dev-all-windows.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -177,7 +178,8 @@ function spawnNpmService(name, npmArgs, extraEnv = {}) {
   const child = spawn(command, args, {
     cwd: rootDir,
     env: { ...process.env, ...extraEnv },
-    detached: !isWindows,
+    // Keep npm's cmd.exe wrappers from exiting on the launcher's Ctrl+C.
+    detached: true,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -201,10 +203,13 @@ function killProcessTreeSync(child) {
     return;
   }
   if (isWindows) {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+    const result = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
       stdio: "ignore",
       windowsHide: true,
     });
+    if (result.status !== 0) {
+      logError("dev:all", `Could not stop the Windows process tree for PID ${child.pid}.`);
+    }
     return;
   }
   try {
@@ -223,14 +228,7 @@ async function killProcessTree(child) {
     return;
   }
   if (isWindows) {
-    await new Promise((resolve) => {
-      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killer.once("close", () => resolve());
-      killer.once("error", () => resolve());
-    });
+    killProcessTreeSync(child);
     return;
   }
 
@@ -282,6 +280,7 @@ async function waitForHttpOk(url, timeoutMs, shouldAbort) {
 
 const activeChildren = new Map();
 let shuttingDown = false;
+let windowsJobActive = false;
 
 async function shutdown(exitCode = 0, reason = null) {
   if (shuttingDown) return;
@@ -291,7 +290,9 @@ async function shutdown(exitCode = 0, reason = null) {
   }
   const children = [...activeChildren.values()];
   activeChildren.clear();
-  await Promise.all(children.map((child) => killProcessTree(child)));
+  if (!windowsJobActive) {
+    await Promise.all(children.map((child) => killProcessTree(child)));
+  }
   process.exit(exitCode);
 }
 
@@ -310,6 +311,7 @@ process.on("SIGHUP", () => {
   void shutdown(0, "Received SIGHUP, stopping services...");
 });
 process.on("exit", () => {
+  if (windowsJobActive) return;
   for (const child of activeChildren.values()) {
     killProcessTreeSync(child);
   }
@@ -332,6 +334,13 @@ async function main() {
       `Port(s) already in use: ${busyPorts.join(", ")}. Stop the existing process(es) before running npm run dev:all.`,
     );
     process.exit(1);
+  }
+
+  if (isWindows) {
+    windowsJobActive = enableWindowsJobCleanup();
+    if (!windowsJobActive) {
+      logError("dev:all", "Windows job setup failed. Falling back to taskkill on shutdown.");
+    }
   }
 
   logInfo("dev:all", `Starting API on http://localhost:${API_PORT}...`);
