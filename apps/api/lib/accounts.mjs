@@ -12,6 +12,7 @@ import {
 } from "./common.mjs";
 import { all, atomic, isPostgres, jsonText, log, one, run } from "./db.mjs";
 import { accountMailEnabled, accountMailId, queueAccountMail } from "./mail.mjs";
+import { sendDealInvitationNotification } from "./notifications.mjs";
 
 export const origin = () =>
   new URL(process.env.VPAY_ORIGIN || "http://localhost:3000").origin;
@@ -166,6 +167,19 @@ export async function registerAccount(body) {
     );
     insist(result.changes, 409, "Email này đã được đăng ký. Vui lòng đăng nhập.");
     if (accountMailEnabled()) await queueAccountMail(id, "verify");
+    const pendingInvites = await all(
+      "SELECT id, seller, invite_token FROM deals WHERE invite_email_hash=? AND phase='AwaitingBuyer' AND invite_until>? AND invite_token IS NOT NULL",
+      digest(email),
+      now(),
+    );
+    for (const dealInvite of pendingInvites) {
+      await sendDealInvitationNotification({
+        dealId: dealInvite.id,
+        sellerAddress: dealInvite.seller,
+        targetEmail: email,
+        token: dealInvite.invite_token,
+      });
+    }
     return issueSession(null, id);
   });
 }

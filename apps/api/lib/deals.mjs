@@ -11,6 +11,7 @@ import {
 } from "./common.mjs";
 import { canAdmin, emailAddress, ensureTradingAllowed, ownsWallet, privileged, walletScope } from "./accounts.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
+import { sendDealInvitationNotification } from "./notifications.mjs";
 import {
   computeIndicativeVnd,
   computeQuoteBindingHash,
@@ -781,7 +782,8 @@ export async function edit(user, id, action, b) {
         );
       } else if (action === "invite") {
         const token = secret();
-        const target = b.targetEmail ? digest(emailAddress(b.targetEmail)) : null;
+        const normalizedTargetEmail = b.targetEmail ? emailAddress(b.targetEmail) : null;
+        const target = normalizedTargetEmail ? digest(normalizedTargetEmail) : null;
         await run(
           "UPDATE quotes SET status='Superseded' WHERE deal=? AND status='Active'",
           id,
@@ -796,6 +798,14 @@ export async function edit(user, id, action, b) {
           id,
         );
         await log(id, user.address, "InviteRotated", { restricted: Boolean(target) });
+        if (normalizedTargetEmail) {
+          await sendDealInvitationNotification({
+            dealId: id,
+            sellerAddress: user.address,
+            targetEmail: normalizedTargetEmail,
+            token,
+          });
+        }
         return { invitation: token };
       } else {
         insist(b.version === d.version, 409, "Phiên bản cũ");
