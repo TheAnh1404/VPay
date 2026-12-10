@@ -3,6 +3,7 @@ import "./fonts/fonts.css";
 import "./globals.css";
 import "./live.css";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ToastProvider } from "@/components/ui/toast";
 
 export const metadata: Metadata = {
   title: {
@@ -33,7 +34,9 @@ export default function RootLayout({
   return (
     <html lang="vi">
       <body className="min-h-screen bg-surface font-sans text-vpay-ink antialiased selection:bg-vpay-lime selection:text-vpay-lime-ink">
-        <TooltipProvider delayDuration={150}>{children}</TooltipProvider>
+        <ToastProvider>
+          <TooltipProvider delayDuration={150}>{children}</TooltipProvider>
+        </ToastProvider>
       </body>
     </html>
   );

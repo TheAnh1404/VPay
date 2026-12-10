@@ -46,38 +46,39 @@ import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
-  formatActivitySummary,
   getDealActiveDeadline,
   getDealAsset,
   getDealPrincipalMinor,
   getDealRoleForAddress,
   getDealVndInfo,
-  getLiveLabel,
   isFinalEscrowPhase,
   needsUserAction,
-  shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
 import {
+  formatRelativeUnixVi,
   formatUnixTimestampVi,
   getUnixCountdownParts,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
+import { getNotificationIcon } from "@/components/features/notifications/notification-meta";
+import { useOptionalNotifications } from "@/components/features/notifications/NotificationProvider";
 import type {
-  LiveActivity,
   LiveDealSummary,
   LivePortfolio,
+  VPayNotification,
 } from "@/types/vpay";
 
 export function DashboardView() {
   const router = useRouter();
   const session = useOptionalAccount();
   const user = session?.user;
+  const notifCtx = useOptionalNotifications();
 
   const [portfolio, setPortfolio] = useState<LivePortfolio | null>(null);
   const [deals, setDeals] = useState<LiveDealSummary[]>([]);
-  const [notifications, setNotifications] = useState<LiveActivity[]>([]);
+  const [notifications, setNotifications] = useState<VPayNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -98,14 +99,14 @@ export function DashboardView() {
     setError("");
 
     try {
-      const [dash, dealList, notifs] = await Promise.all([
+      const [dash, dealList, inbox] = await Promise.all([
         escrowService.getDashboard(),
         escrowService.listDeals({ limit: 8 }),
-        escrowService.getNotifications(),
+        escrowService.getNotificationInbox({ limit: 5 }),
       ]);
       setPortfolio(dash);
       setDeals(dealList);
-      setNotifications(notifs.slice(0, 5));
+      setNotifications(inbox.items);
     } catch (err) {
       setError(
         err instanceof Error
@@ -652,6 +653,11 @@ export function DashboardView() {
               <CardTitle className="flex items-center gap-2 text-base">
                 <Bell className="h-4 w-4 text-vpay-ink" />
                 Thông báo gần đây
+                {(notifCtx?.unreadCount ?? 0) > 0 && (
+                  <Badge variant="emerald" className="font-mono-tabular text-[10px]">
+                    {notifCtx?.unreadCount} mới
+                  </Badge>
+                )}
               </CardTitle>
               <Link
                 href={VPAY_ROUTES.APP_NOTIFICATIONS}
@@ -661,42 +667,57 @@ export function DashboardView() {
               </Link>
             </CardHeader>
             <CardContent className="space-y-3 pt-4">
-              {notifications.length === 0 ? (
+              {(notifCtx?.recent.length ? notifCtx.recent.slice(0, 5) : notifications).length === 0 ? (
                 <p className="text-xs text-vpay-muted">
                   Chưa có thông báo hoạt động mới.
                 </p>
               ) : (
-                notifications.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-lg border border-border bg-surface-low/60 p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-vpay-ink">
-                        {getLiveLabel(item.kind)}
-                      </span>
-                      <span className="font-mono-tabular text-[11px] text-vpay-muted">
-                        {formatUnixTimestampVi(item.at)}
-                      </span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-vpay-muted">
-                      {formatActivitySummary(item)}
-                    </p>
-                    <div className="mt-2 flex items-center justify-between text-[11px]">
-                      <span className="font-mono-tabular text-vpay-muted">
-                        Bởi {shortenAddress(item.actor)}
-                      </span>
-                      {item.deal && (
-                        <Link
-                          href={VPAY_ROUTES.APP_TX_DETAIL(item.deal)}
-                          className="font-semibold text-vpay-emerald hover:underline"
+                (notifCtx?.recent.length ? notifCtx.recent.slice(0, 5) : notifications).map((item) => {
+                  const { icon: Icon, iconBgClass } = getNotificationIcon(item.category, item.kind);
+                  return (
+                    <Link
+                      key={item.id}
+                      href={item.href || VPAY_ROUTES.APP_NOTIFICATIONS}
+                      onClick={() => {
+                        if (!item.read) {
+                          setNotifications((prev) =>
+                            prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
+                          );
+                          void notifCtx?.markRead(item.id);
+                        }
+                      }}
+                      className={`block rounded-lg border p-3 text-xs transition-colors hover:bg-surface-low ${
+                        !item.read
+                          ? "border-vpay-emerald/30 bg-surface-low/60"
+                          : "border-border bg-surface-low/30"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${iconBgClass}`}
                         >
-                          Mở giao dịch →
-                        </Link>
-                      )}
-                    </div>
-                  </div>
-                ))
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-bold text-vpay-ink">
+                              {item.title}
+                            </span>
+                            {!item.read && (
+                              <span className="h-2 w-2 shrink-0 rounded-full bg-vpay-emerald" />
+                            )}
+                          </div>
+                          <p className="mt-1 line-clamp-2 text-vpay-muted">
+                            {item.message}
+                          </p>
+                          <div className="mt-1.5 font-mono-tabular text-[10px] text-vpay-muted">
+                            {formatRelativeUnixVi(item.createdAt)}
+                          </div>
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })
               )}
             </CardContent>
           </Card>

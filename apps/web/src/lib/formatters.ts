@@ -253,6 +253,30 @@ export function formatUnixTimestampVi(unixSeconds: number): string {
   return DATETIME_VI_FORMATTER.format(new Date(unixSeconds * 1000));
 }
 
+export function formatRelativeUnixVi(unixSeconds: number): string {
+  if (!unixSeconds || unixSeconds <= 0) return "—";
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
+  if (diffSec < 45) return "Vừa xong";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} phút trước`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} giờ trước`;
+  if (diffSec < 7 * 86400) return `${Math.floor(diffSec / 86400)} ngày trước`;
+  return formatUnixTimestampVi(unixSeconds);
+}
+
+export function getNotificationDateGroup(
+  unixSeconds: number
+): "Hôm nay" | "Hôm qua" | "7 ngày qua" | "Trước đó" {
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startYesterday = startToday - 86_400_000;
+  const startWeek = startToday - 6 * 86_400_000;
+  const ms = unixSeconds * 1000;
+  if (ms >= startToday) return "Hôm nay";
+  if (ms >= startYesterday) return "Hôm qua";
+  if (ms >= startWeek) return "7 ngày qua";
+  return "Trước đó";
+}
+
 export function formatDurationVi(seconds: number): string {
   if (!seconds || seconds <= 0) return "0 giây";
   if (seconds % 86400 === 0) return `${seconds / 86400} ngày`;

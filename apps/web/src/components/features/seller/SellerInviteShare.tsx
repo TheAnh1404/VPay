@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -17,6 +18,7 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  Send,
   ShieldCheck,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -43,6 +45,7 @@ import {
   formatUnixTimestampVi,
   truncateMiddle,
 } from "@/lib/formatters";
+import { useToast } from "@/components/ui/toast";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveOrder } from "@/types/vpay";
@@ -56,6 +59,7 @@ export function SellerInviteShare({
   txId,
   initialToken = "",
 }: SellerInviteShareProps) {
+  const { pushToast } = useToast();
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -64,6 +68,7 @@ export function SellerInviteShare({
   const [copied, setCopied] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [rotateError, setRotateError] = useState("");
+  const [rotateNotice, setRotateNotice] = useState("");
   const [targetEmail, setTargetEmail] = useState("");
 
   useEffect(() => {
@@ -126,20 +131,34 @@ export function SellerInviteShare({
   const handleRotateInvite = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!order) return;
+    const cleanedEmail = targetEmail.trim();
     if (
+      order.phase === "Reserved" &&
       !window.confirm(
-        "Tạo liên kết mời mới? Liên kết cũ và lượt giữ chỗ hiện tại của người mua (nếu có) sẽ hết hiệu lực."
+        "Người mua đang giữ chỗ giao dịch này. Tạo liên kết mời mới sẽ hủy giữ chỗ hiện tại và cấp lại liên kết mới. Tiếp tục?"
       )
     ) {
       return;
     }
     setRotating(true);
     setRotateError("");
+    setRotateNotice("");
     try {
-      const res = await escrowService.rotateInvite(order.id, targetEmail.trim());
+      const res = await escrowService.rotateInvite(order.id, cleanedEmail);
       setToken(res.invitation);
       saveInviteToken(order.seller, order.id, res.invitation);
       await loadDeal();
+      if (cleanedEmail) {
+        const msg = `Đã tạo liên kết mời riêng và gửi thông báo lời mời tới tài khoản có email ${cleanedEmail}.`;
+        setRotateNotice(msg);
+        pushToast({
+          title: "Đã gửi thông báo lời mời",
+          description: msg,
+          tone: "emerald",
+        });
+      } else {
+        setRotateNotice("Đã tạo liên kết mời công khai mới.");
+      }
     } catch (err) {
       setRotateError(
         err instanceof Error
@@ -321,12 +340,21 @@ export function SellerInviteShare({
               </Alert>
             )}
 
+            {rotateNotice && (
+              <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+                <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+                <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+                  {rotateNotice}
+                </AlertDescription>
+              </Alert>
+            )}
+
             <form className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4"
               onSubmit={(event) => void handleRotateInvite(event)}>
               <div className="flex items-center gap-2 text-xs text-vpay-muted">
                 <Clock className="h-4 w-4 shrink-0 text-amber-700" />
                 <span>
-                  Đổi liên kết sẽ hủy mã cũ và giải phóng lượt giữ chỗ hiện tại.
+                  Đổi liên kết sẽ hủy mã cũ và giải phóng lượt giữ chỗ hiện tại (nếu có).
                 </span>
               </div>
               {order.inviteRestricted && token && (
@@ -334,15 +362,39 @@ export function SellerInviteShare({
               )}
               {canRotate && (
                 <div className="flex w-full flex-wrap items-end gap-3">
-                  <div className="min-w-[200px] flex-1 space-y-1">
-                    <Label htmlFor="target-invite-email">Email người mua (tùy chọn)</Label>
-                    <Input id="target-invite-email" type="email" maxLength={254} value={targetEmail}
-                      onChange={(event) => setTargetEmail(event.target.value)} />
-                    <p className="text-xs text-vpay-muted">Để trống nếu lời mời dành cho bất kỳ ai có liên kết.</p>
+                  <div className="min-w-[220px] flex-1 space-y-1">
+                    <Label htmlFor="target-invite-email" className="flex items-center gap-1.5">
+                      <Bell className="h-3.5 w-3.5 text-vpay-emerald" />
+                      Email người mua (tùy chọn)
+                    </Label>
+                    <Input
+                      id="target-invite-email"
+                      type="email"
+                      maxLength={254}
+                      placeholder="vd: nguoimua@example.com"
+                      value={targetEmail}
+                      onChange={(event) => setTargetEmail(event.target.value)}
+                    />
+                    <p className="text-xs text-vpay-muted">
+                      Nhập email để gửi lời mời trực tiếp vào mục Thông báo của tài khoản đó (và email nếu đã bật). Để trống nếu lời mời dành cho bất kỳ ai có liên kết.
+                    </p>
                   </div>
-                  <Button type="submit" variant="outline" size="sm" disabled={rotating}>
-                    <RefreshCw className={`h-4 w-4 ${rotating ? "animate-spin" : ""}`} />
-                    {token ? "Đổi liên kết mời mới" : "Tạo liên kết mời mới"}
+                  <Button
+                    type="submit"
+                    variant={targetEmail.trim() ? "default" : "outline"}
+                    size="sm"
+                    disabled={rotating}
+                  >
+                    {targetEmail.trim() ? (
+                      <Send className={`h-4 w-4 ${rotating ? "animate-pulse" : ""}`} />
+                    ) : (
+                      <RefreshCw className={`h-4 w-4 ${rotating ? "animate-spin" : ""}`} />
+                    )}
+                    {targetEmail.trim()
+                      ? "Gửi lời mời vào thông báo"
+                      : token
+                        ? "Đổi liên kết mời mới"
+                        : "Tạo liên kết mời mới"}
                   </Button>
                 </div>
               )}

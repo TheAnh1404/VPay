@@ -1082,15 +1082,82 @@ export interface EscrowReceiptRecord {
   sha256Seal: string;
 }
 
+export type NotificationCategory =
+  | "ESCROW"
+  | "SHIPPING"
+  | "DISPUTE"
+  | "FINANCE"
+  | "SECURITY"
+  | "SYSTEM";
+
+export type NotificationPriority = "NORMAL" | "HIGH" | "URGENT";
+
 export interface VPayNotification {
   id: string;
-  category: "ESCROW" | "SHIPPING" | "DISPUTE" | "FINANCE" | "SECURITY";
+  deal: string | null;
+  category: NotificationCategory;
+  kind: string;
+  priority: NotificationPriority;
   title: string;
   message: string;
   href: string;
+  metadata?: Record<string, unknown>;
   read: boolean;
-  priority: "NORMAL" | "HIGH";
-  createdAt: string;
+  readAt: number | null;
+  createdAt: number;
+}
+
+export interface NotificationInboxResponse {
+  items: VPayNotification[];
+  unreadCount: number;
+  urgentCount: number;
+  total: number;
+  hasMore: boolean;
+}
+
+export interface NotificationUnreadSummary {
+  unreadCount: number;
+  urgentCount: number;
+}
+
+export interface NotificationPreferences {
+  updates: boolean;
+  deadlines: boolean;
+  emailVerified: boolean;
+  deliveryEnabled: boolean;
+  channels: {
+    email: boolean;
+    inAppToast: boolean;
+    browserPush: boolean;
+  };
+  categories: {
+    escrow: boolean;
+    shipping: boolean;
+    dispute: boolean;
+    deadlines: boolean;
+    security: boolean;
+  };
+}
+
+export interface MailDeliveryRow {
+  id: string;
+  deal?: string | null;
+  category?: string | null;
+  kind?: string | null;
+  purpose?: string | null;
+  phase?: string | null;
+  email?: string | null;
+  attempts: number;
+  sent_at: number | null;
+  next_attempt: number;
+  expires: number;
+  subject?: string | null;
+  last_error?: string | null;
+}
+
+export interface MailDeliveryOverview {
+  transactionMail: MailDeliveryRow[];
+  accountMail: MailDeliveryRow[];
 }
 
 export interface UserSettingsPreferences {

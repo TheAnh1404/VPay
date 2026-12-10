@@ -36,8 +36,28 @@ import {
   UserSignInGate,
 } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
+import { NotificationProvider, useOptionalNotifications } from "@/components/features/notifications/NotificationProvider";
+import { NotificationBellPopover } from "@/components/features/notifications/NotificationBellPopover";
 import type { UserRole } from "@/types/vpay";
 import { cn } from "@/lib/utils";
+
+function SidebarUnreadBadge({ active }: { active: boolean }) {
+  const ctx = useOptionalNotifications();
+  const count = ctx?.unreadCount ?? 0;
+  if (count <= 0) return null;
+  return (
+    <span
+      className={cn(
+        "ml-auto rounded-full px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold leading-none",
+        active
+          ? "bg-vpay-lime text-vpay-lime-ink"
+          : "bg-vpay-emerald/15 text-vpay-emerald"
+      )}
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -261,6 +281,7 @@ export function AppShell({
 
   return (
     <SessionProvider value={session}>
+      <NotificationProvider enabled={Boolean(user)}>
       <div className="min-h-screen bg-surface pb-20 text-vpay-ink lg:pb-0">
       <header className="sticky top-0 z-40 border-b border-border bg-surface-lowest/95 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -367,19 +388,10 @@ export function AppShell({
               )
             )}
 
-            <Button
-              variant="ghost"
-              size="icon"
-              asChild
-              className="relative h-9 w-9 text-vpay-muted hover:text-vpay-ink"
-            >
-              <Link
-                href={VPAY_ROUTES.APP_NOTIFICATIONS}
-                aria-label="Thông báo"
-              >
-                <Bell className="h-4 w-4" />
-              </Link>
-            </Button>
+            <NotificationBellPopover
+              inboxHref={VPAY_ROUTES.APP_NOTIFICATIONS}
+              settingsHref={VPAY_ROUTES.APP_SETTINGS}
+            />
 
             {user && (
               <Button type="button" variant="ghost" size="sm" onClick={handleSignOut} disabled={signingOut} aria-label="Đăng xuất">
@@ -425,6 +437,9 @@ export function AppShell({
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
+                    {item.href === VPAY_ROUTES.APP_NOTIFICATIONS && (
+                      <SidebarUnreadBadge active={active} />
+                    )}
                   </Link>
                 );
               })}
@@ -674,6 +689,7 @@ export function AppShell({
         </div>
       </nav>
     </div>
+      </NotificationProvider>
     </SessionProvider>
   );
 }

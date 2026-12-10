@@ -35,6 +35,10 @@ import type {
   LiveReceipt,
   LiveUser,
   LiveWalletOverview,
+  MailDeliveryOverview,
+  NotificationInboxResponse,
+  NotificationPreferences,
+  NotificationUnreadSummary,
   PostNoteInput,
   PreflightResult,
   PrepareActionCommand,
@@ -412,6 +416,64 @@ export const escrowService = {
     stellarService.enableUsdcTrustline(address, assetIssuer),
 
   getNotifications: () => api<LiveActivity[]>("notifications"),
+
+  getNotificationInbox: (params?: {
+    category?: string;
+    unreadOnly?: boolean;
+    priority?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.category && params.category !== "ALL") q.set("category", params.category);
+    if (params?.unreadOnly) q.set("unread", "1");
+    if (params?.priority && params.priority !== "ALL") q.set("priority", params.priority);
+    if (params?.q) q.set("q", params.q);
+    if (params?.limit !== undefined) q.set("limit", String(params.limit));
+    if (params?.offset !== undefined) q.set("offset", String(params.offset));
+    const qs = q.toString();
+    return api<NotificationInboxResponse>(qs ? `notifications/inbox?${qs}` : "notifications/inbox");
+  },
+
+  getUnreadNotificationCount: () =>
+    api<NotificationUnreadSummary>("notifications/unread-count"),
+
+  markNotificationRead: (id: string) =>
+    api<NotificationUnreadSummary>(`notifications/${enc(id)}/read`, {}),
+
+  markAllNotificationsRead: (category?: string) =>
+    api<NotificationUnreadSummary>("notifications/read-all", category && category !== "ALL" ? { category } : {}),
+
+  archiveNotification: (id: string) =>
+    api<NotificationUnreadSummary>(`notifications/${enc(id)}/archive`, {}),
+
+  getNotificationPreferences: () =>
+    api<NotificationPreferences>("notification-preferences"),
+
+  updateNotificationPreferences: (body: {
+    updates?: boolean;
+    deadlines?: boolean;
+    channels?: NotificationPreferences["channels"];
+    categories?: NotificationPreferences["categories"];
+  }) => api<NotificationPreferences>("notification-preferences", body),
+
+  sendTestNotificationEmail: () =>
+    api<{ ok: boolean; to: string }>("notifications/test-email", {}),
+
+  adminSendNotification: (body: {
+    scope: "target" | "all";
+    target?: string;
+    category: string;
+    priority: string;
+    title: string;
+    message: string;
+    href?: string;
+    sendEmail?: boolean;
+  }) => api<{ ok: boolean; sentCount: number; queuedEmails: number }>("admin/notifications/send", body),
+
+  adminGetMailDeliveries: () =>
+    api<MailDeliveryOverview>("admin/notifications/deliveries"),
 
   /* -------------------------------------------------------------------------
    * Deal Lifecycle & Soroban Signing

@@ -100,6 +100,7 @@ export const VPAY_ROUTES = {
   ARBITRATION_EXECUTE: (id: string) =>
     `/arbitration/cases/${encodeURIComponent(id)}/execute`,
   ARBITRATION_HISTORY: "/arbitration/history",
+  ARBITRATION_NOTIFICATIONS: "/arbitration/notifications",
 
   // Administration Portal (/admin/*)
   ADMIN_DASHBOARD: "/admin/dashboard",
@@ -115,6 +116,7 @@ export const VPAY_ROUTES = {
   ADMIN_SUPPORT: "/admin/support",
   ADMIN_REPORTS: "/admin/reports",
   ADMIN_POLICY: "/admin/policy",
+  ADMIN_NOTIFICATIONS: "/admin/notifications",
 } as const;
 
 const RETURN_ORIGIN = "https://vpay.invalid";

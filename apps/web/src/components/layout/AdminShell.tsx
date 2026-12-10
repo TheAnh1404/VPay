@@ -22,6 +22,7 @@ import {
   WalletCards,
   LogOut,
   HelpCircle,
+  Bell,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,8 @@ import {
   WalletGate,
 } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
+import { NotificationProvider } from "@/components/features/notifications/NotificationProvider";
+import { NotificationBellPopover } from "@/components/features/notifications/NotificationBellPopover";
 import { cn } from "@/lib/utils";
 
 export interface AdminShellProps {
@@ -111,6 +114,12 @@ const ADMIN_SIDEBAR_ITEMS = [
     icon: HelpCircle,
     basePath: "/admin/support",
   },
+  {
+    label: "Thông báo & Gửi tin",
+    href: VPAY_ROUTES.ADMIN_NOTIFICATIONS,
+    icon: Bell,
+    basePath: "/admin/notifications",
+  },
 ];
 
 export function AdminShell({
@@ -177,6 +186,7 @@ export function AdminShell({
 
   return (
     <SessionProvider value={session}>
+      <NotificationProvider enabled={Boolean(user && hasPortalAccess(user, "admin"))}>
       <div className="min-h-screen bg-surface text-vpay-ink">
       <header className="sticky top-0 z-40 border-b border-white/10 bg-primary text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -234,6 +244,12 @@ export function AdminShell({
                 {reauthBusy ? "Đang ký..." : "Xác thực lại"}
               </Button>
             )}
+
+            <NotificationBellPopover
+              inboxHref={VPAY_ROUTES.ADMIN_NOTIFICATIONS}
+              settingsHref={VPAY_ROUTES.APP_SETTINGS}
+              darkSurface
+            />
 
             <Button
               variant="outline"
@@ -356,6 +372,7 @@ export function AdminShell({
         </main>
       </div>
     </div>
+      </NotificationProvider>
     </SessionProvider>
   );
 }

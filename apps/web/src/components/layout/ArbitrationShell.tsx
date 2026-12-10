@@ -31,6 +31,8 @@ import {
   WalletGate,
 } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
+import { NotificationProvider } from "@/components/features/notifications/NotificationProvider";
+import { NotificationBellPopover } from "@/components/features/notifications/NotificationBellPopover";
 import { cn } from "@/lib/utils";
 
 interface ArbitrationShellProps {
@@ -64,7 +66,7 @@ const ARBITRATION_SIDEBAR_ITEMS = [
   },
   {
     label: "Thông báo",
-    href: VPAY_ROUTES.APP_NOTIFICATIONS,
+    href: VPAY_ROUTES.ARBITRATION_NOTIFICATIONS,
     icon: Bell,
   },
   {
@@ -137,6 +139,7 @@ export function ArbitrationShell({
 
   return (
     <SessionProvider value={session}>
+      <NotificationProvider enabled={Boolean(user && hasPortalAccess(user, "resolver"))}>
       <div className="min-h-screen bg-surface text-vpay-ink">
       <header className="sticky top-0 z-40 border-b border-white/10 bg-vpay-charcoal text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -194,6 +197,12 @@ export function ArbitrationShell({
                 {reauthBusy ? "Đang ký..." : "Xác thực lại"}
               </Button>
             )}
+
+            <NotificationBellPopover
+              inboxHref={VPAY_ROUTES.ARBITRATION_NOTIFICATIONS}
+              settingsHref={VPAY_ROUTES.APP_SETTINGS}
+              darkSurface
+            />
 
             <Button
               variant="outline"
@@ -333,6 +342,7 @@ export function ArbitrationShell({
         </main>
       </div>
     </div>
+      </NotificationProvider>
     </SessionProvider>
   );
 }

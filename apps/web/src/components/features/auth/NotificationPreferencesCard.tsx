@@ -1,80 +1,333 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Bell, CheckCircle2, Mail, Send, Sparkles } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { api } from "@/services/stellar.service";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
+import { escrowService } from "@/services/escrow.service";
+import type { NotificationPreferences } from "@/types/vpay";
 
-interface Preferences {
-  updates: boolean;
-  deadlines: boolean;
-  emailVerified: boolean;
-  deliveryEnabled: boolean;
-}
+const CATEGORY_ROWS: Array<{
+  key: keyof NotificationPreferences["categories"];
+  title: string;
+  description: string;
+}> = [
+  {
+    key: "escrow",
+    title: "Giao dịch & Ký quỹ Soroban",
+    description: "Khi có người giữ chỗ, xác nhận nạp ký quỹ, giải ngân hoặc hủy đơn.",
+  },
+  {
+    key: "shipping",
+    title: "Vận chuyển & Giao nhận",
+    description: "Khi tạo mã vận đơn, bàn giao hãng vận chuyển, giao hàng hoặc sự cố.",
+  },
+  {
+    key: "dispute",
+    title: "Khiếu nại & Thỏa thuận",
+    description: "Khi mở tranh chấp, có đề xuất thỏa thuận hoặc tài liệu chứng cứ mới.",
+  },
+  {
+    key: "deadlines",
+    title: "Nhắc thời hạn & Yêu cầu bằng chứng",
+    description: "Nhắc trước hạn hậu kiểm, hạn gửi hàng hoàn hoặc yêu cầu bổ sung từ Trọng tài.",
+  },
+  {
+    key: "security",
+    title: "Bảo mật & Trạng thái tài khoản",
+    description: "Cảnh báo thay đổi xác minh danh tính hoặc hạn chế giao dịch.",
+  },
+];
 
 export function NotificationPreferencesCard() {
-  const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [preferences, setPreferences] = useState<NotificationPreferences | null>(null);
   const [busy, setBusy] = useState(false);
+  const [testingMail, setTestingMail] = useState(false);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [browserPermission, setBrowserPermission] = useState<string>("default");
 
   useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setBrowserPermission(Notification.permission);
+    }
     let active = true;
-    api<Preferences>("notification-preferences")
-      .then((result) => { if (active) setPreferences(result); })
+    escrowService
+      .getNotificationPreferences()
+      .then((result) => {
+        if (active) setPreferences(result);
+      })
       .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Chưa tải được tùy chọn thông báo.");
+        if (active) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Chưa tải được tùy chọn thông báo."
+          );
+        }
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!preferences) return;
-    const data = new FormData(event.currentTarget);
+  const persist = async (next: NotificationPreferences) => {
     setBusy(true);
     setError("");
-    setSaved(false);
+    setNotice("");
     try {
-      setPreferences(await api<Preferences>("notification-preferences", {
-        updates: data.has("updates"),
-        deadlines: data.has("deadlines"),
-      }));
-      setSaved(true);
+      const updated = await escrowService.updateNotificationPreferences({
+        channels: next.channels,
+        categories: next.categories,
+      });
+      setPreferences(updated);
+      setNotice("Đã lưu tùy chọn thông báo.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Chưa lưu được tùy chọn thông báo.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Chưa lưu được tùy chọn thông báo."
+      );
     } finally {
       setBusy(false);
     }
-  }
+  };
 
-  const available = preferences?.emailVerified && preferences.deliveryEnabled;
+  const toggleChannel = async (
+    key: keyof NotificationPreferences["channels"],
+    checked: boolean
+  ) => {
+    if (!preferences) return;
+    if (key === "browserPush" && checked && typeof window !== "undefined" && "Notification" in window) {
+      const perm = await Notification.requestPermission();
+      setBrowserPermission(perm);
+      if (perm !== "granted") {
+        setError("Trình duyệt chưa cấp quyền hiển thị thông báo nổi.");
+        return;
+      }
+    }
+    const next: NotificationPreferences = {
+      ...preferences,
+      channels: {
+        ...preferences.channels,
+        [key]: checked,
+      },
+    };
+    await persist(next);
+  };
+
+  const toggleCategory = async (
+    key: keyof NotificationPreferences["categories"],
+    checked: boolean
+  ) => {
+    if (!preferences) return;
+    const next: NotificationPreferences = {
+      ...preferences,
+      categories: {
+        ...preferences.categories,
+        [key]: checked,
+      },
+    };
+    await persist(next);
+  };
+
+  const handleTestEmail = async () => {
+    setTestingMail(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await escrowService.sendTestNotificationEmail();
+      setNotice(`Đã gửi email kiểm tra tới ${res.to}. Vui lòng kiểm tra hộp thư.`);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Chưa thể gửi email kiểm tra."
+      );
+    } finally {
+      setTestingMail(false);
+    }
+  };
+
+  const emailAvailable = Boolean(
+    preferences?.emailVerified && preferences?.deliveryEnabled
+  );
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Thông báo qua email</CardTitle>
-        <CardDescription>Các thông báo nghiệp vụ cũng có trong mục Thông báo của VPay.</CardDescription>
+    <Card id="notifications">
+      <CardHeader className="border-b border-border pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Bell className="h-4 w-4 text-vpay-emerald" />
+              Kênh gửi &amp; Tùy chọn thông báo
+            </CardTitle>
+            <CardDescription className="mt-1">
+              Kiểm soát cách VPay gửi thông báo qua Email, thông báo nổi trong ứng dụng và trình duyệt.
+            </CardDescription>
+          </div>
+          {preferences && (
+            <Badge variant={emailAvailable ? "emerald" : "secondary"}>
+              {emailAvailable
+                ? "Email đã sẵn sàng"
+                : !preferences.deliveryEnabled
+                  ? "Mail relay chưa cấu hình"
+                  : "Email chưa xác minh"}
+            </Badge>
+          )}
+        </div>
       </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-        {saved && <p role="status" className="text-vpay-emerald">Đã lưu tùy chọn thông báo.</p>}
-        {preferences && !preferences.deliveryEnabled && <p>Dịch vụ email chưa được cấu hình.</p>}
-        {preferences?.deliveryEnabled && !preferences.emailVerified && <p>Hãy xác minh email để bật thông báo.</p>}
+
+      <CardContent className="space-y-6 pt-5 text-sm">
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription className="text-xs">{error}</AlertDescription>
+          </Alert>
+        )}
+        {notice && (
+          <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+            <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+            <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+              {notice}
+            </AlertDescription>
+          </Alert>
+        )}
+
         {preferences && (
-          <form className="space-y-3" onSubmit={(event) => void save(event)} onChange={() => setSaved(false)}>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" name="updates" defaultChecked={preferences.updates} disabled={!available && !preferences.updates} />
-              Cập nhật trạng thái giao dịch
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" name="deadlines" defaultChecked={preferences.deadlines} disabled={!available && !preferences.deadlines} />
-              Nhắc thời hạn và yêu cầu bổ sung bằng chứng
-            </label>
-            <Button type="submit" disabled={busy || (!available && !preferences.updates && !preferences.deadlines)} variant="outline">
-              Lưu tùy chọn
-            </Button>
-          </form>
+          <>
+            <div className="space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-vpay-muted">
+                1. Kênh nhận thông báo
+              </div>
+
+              <div className="divide-y divide-border rounded-xl border border-border bg-surface-low/40">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                  <div className="flex items-start gap-3">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-lowest text-vpay-ink shadow-sm">
+                      <Mail className="h-4 w-4 text-vpay-emerald" />
+                    </span>
+                    <div>
+                      <div className="font-semibold text-vpay-ink">
+                        Thông báo qua Email (HTML)
+                      </div>
+                      <p className="text-xs text-vpay-muted">
+                        {!preferences.deliveryEnabled
+                          ? "Máy chủ chưa cấu hình dịch vụ gửi email (VPAY_MAIL_RELAY_URL)."
+                          : !preferences.emailVerified
+                            ? "Hãy xác minh địa chỉ email ở trên trước khi bật gửi email tự động."
+                            : "Gửi email tóm tắt trạng thái giao dịch, vận đơn và nhắc thời hạn."}
+                      </p>
+                      {emailAvailable && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={testingMail}
+                          onClick={() => void handleTestEmail()}
+                          className="mt-2.5 h-7 text-xs"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {testingMail ? "Đang gửi..." : "Gửi email kiểm tra"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <Switch
+                    checked={preferences.channels.email}
+                    disabled={busy || (!emailAvailable && !preferences.channels.email)}
+                    onCheckedChange={(checked) => void toggleChannel("email", checked)}
+                    aria-label="Bật thông báo qua Email"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 p-4">
+                  <div className="flex items-start gap-3">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-lowest text-vpay-ink shadow-sm">
+                      <Sparkles className="h-4 w-4 text-vpay-emerald" />
+                    </span>
+                    <div>
+                      <div className="font-semibold text-vpay-ink">
+                        Thông báo nổi trong ứng dụng (Toast)
+                      </div>
+                      <p className="text-xs text-vpay-muted">
+                        Hiện thẻ thông báo tức thì ở góc màn hình khi đang mở VPay.
+                      </p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={preferences.channels.inAppToast}
+                    disabled={busy}
+                    onCheckedChange={(checked) => void toggleChannel("inAppToast", checked)}
+                    aria-label="Bật thông báo nổi trong ứng dụng"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 p-4">
+                  <div className="flex items-start gap-3">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-lowest text-vpay-ink shadow-sm">
+                      <Bell className="h-4 w-4 text-vpay-ink" />
+                    </span>
+                    <div>
+                      <div className="font-semibold text-vpay-ink">
+                        Thông báo trình duyệt khi chuyển tab
+                      </div>
+                      <p className="text-xs text-vpay-muted">
+                        Trạng thái quyền trình duyệt:{" "}
+                        <span className="font-mono-tabular font-semibold">
+                          {browserPermission === "granted"
+                            ? "Đã cấp quyền"
+                            : browserPermission === "denied"
+                              ? "Đã chặn"
+                              : "Chưa cấp quyền"}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={preferences.channels.browserPush}
+                    disabled={busy}
+                    onCheckedChange={(checked) => void toggleChannel("browserPush", checked)}
+                    aria-label="Bật thông báo trình duyệt"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-vpay-muted">
+                2. Danh mục sự kiện muốn nhận
+              </div>
+
+              <div className="divide-y divide-border rounded-xl border border-border">
+                {CATEGORY_ROWS.map((row) => (
+                  <div
+                    key={row.key}
+                    className="flex items-center justify-between gap-3 px-4 py-3.5"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-vpay-ink">
+                        {row.title}
+                      </div>
+                      <p className="text-xs text-vpay-muted">{row.description}</p>
+                    </div>
+                    <Switch
+                      checked={preferences.categories[row.key]}
+                      disabled={busy}
+                      onCheckedChange={(checked) => void toggleCategory(row.key, checked)}
+                      aria-label={row.title}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
         )}
       </CardContent>
     </Card>
