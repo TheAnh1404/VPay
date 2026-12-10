@@ -36,7 +36,18 @@ import {
 import { all, atomic, isPostgres, log, one, run } from "./db.mjs";
 import { adminIdentityChecks, identityStatus, refreshIdentityCheck, startIdentityCheck } from "./identity.mjs";
 import { createSupport, listSupport, updateSupport } from "./support.mjs";
-import { noticePreferences } from "./mail.mjs";
+import { noticePreferences, queueAdminNoticeMail, sendTestNotificationEmail } from "./mail.mjs";
+import {
+  archiveNotification,
+  getUnreadNotificationCount,
+  listMailDeliveries,
+  listNotificationInbox,
+  markAllNotificationsRead,
+  markNotificationRead,
+  notificationBus,
+  recipientKeyForUser,
+  sendAdminNotification,
+} from "./notifications.mjs";
 import { proposeSettlement, respondToProposal, settlementProposals } from "./agreements.mjs";
 import { bookCarrier, carrierBookingStatus, quoteCarrier } from "./carrier-booking.mjs";
 import {
@@ -293,6 +304,71 @@ export async function handle(req, rawPath = []) {
       return await readInviteProductFile(user, path[1], path[3]);
     if (!post && key === "dashboard") return json(await dashboard(user));
     if (!post && key === "seller/report") return json(await transactionReport(user, url.searchParams));
+    if (!post && key === "notifications/inbox") {
+      return json(await listNotificationInbox(user, url.searchParams));
+    }
+    if (!post && key === "notifications/unread-count") {
+      return json(await getUnreadNotificationCount(user));
+    }
+    if (!post && key === "notifications/stream") {
+      const encoder = new TextEncoder();
+      const recipientKey = recipientKeyForUser(user);
+      const walletKeys = (user.wallets ?? (user.address ? [user.address] : [])).map(
+        (w) => `notify:wallet:${w}`,
+      );
+      let cleanup = null;
+      const stream = new ReadableStream({
+        start(controller) {
+          const push = (event, data) => {
+            try {
+              controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+            } catch {}
+          };
+          const onItem = (item) => push("notification", item);
+          if (recipientKey) notificationBus.on(`notify:${recipientKey}`, onItem);
+          for (const wk of walletKeys) notificationBus.on(wk, onItem);
+          const ping = setInterval(() => {
+            try {
+              controller.enqueue(encoder.encode(`: ping ${now()}\n\n`));
+            } catch {}
+          }, 25000);
+          cleanup = () => {
+            clearInterval(ping);
+            if (recipientKey) notificationBus.off(`notify:${recipientKey}`, onItem);
+            for (const wk of walletKeys) notificationBus.off(wk, onItem);
+            try {
+              controller.close();
+            } catch {}
+          };
+          req.signal?.addEventListener("abort", cleanup, { once: true });
+          push("ready", { ok: true });
+        },
+        cancel() {
+          cleanup?.();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "private, no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
+    if (post && key === "notifications/read-all") {
+      return json(await markAllNotificationsRead(user, b));
+    }
+    if (post && key === "notifications/test-email") {
+      return json(await sendTestNotificationEmail(user, origin()));
+    }
+    if (post && path[0] === "notifications" && path.length === 3 && path[2] === "read") {
+      return json(await markNotificationRead(user, path[1]));
+    }
+    if (post && path[0] === "notifications" && path.length === 3 && path[2] === "archive") {
+      return json(await archiveNotification(user, path[1]));
+    }
     if (!post && (key === "notifications" || key === "wallet/history")) {
       const { where, args } = walletScope(user, "d.seller", "d.buyer");
       const recipient = walletScope(user, "e.actor");
@@ -456,6 +532,12 @@ export async function handle(req, rawPath = []) {
             .n,
           pilotFunnel: await pilotFunnel(),
         });
+      if (!post && key === "admin/notifications/deliveries") {
+        return json(await listMailDeliveries());
+      }
+      if (post && key === "admin/notifications/send") {
+        return json(await sendAdminNotification(user, b, queueAdminNoticeMail), 201);
+      }
       if (post && key === "admin/alerts") {
         privileged(user, true);
         const d = await deal(string(b.deal, 64)),

@@ -105,6 +105,30 @@ const INVITE_VIEWS_SCHEMA = `
   );
 `;
 
+const NOTIFICATIONS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS notifications(
+    id TEXT PRIMARY KEY,
+    recipient_key TEXT NOT NULL,
+    account_id TEXT,
+    wallet_address TEXT,
+    deal TEXT,
+    event_id BIGINT,
+    category TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'NORMAL',
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    href TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    read_at BIGINT,
+    archived_at BIGINT,
+    created_at BIGINT NOT NULL,
+    UNIQUE(event_id, recipient_key)
+  );
+  CREATE INDEX IF NOT EXISTS notifications_inbox ON notifications(recipient_key, archived_at, read_at, created_at DESC);
+  CREATE INDEX IF NOT EXISTS notifications_category ON notifications(recipient_key, category, created_at DESC);
+`;
+
 const SUPPORT_SCHEMA = `
   CREATE TABLE IF NOT EXISTS support_requests(
     id TEXT PRIMARY KEY,
@@ -228,6 +252,7 @@ const PG_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${NOTIFICATIONS_SCHEMA}
   ${SUPPORT_SCHEMA}
   ${SETTLEMENT_PROPOSAL_SCHEMA}
   ${CARRIER_BOOKING_SCHEMA}
@@ -372,6 +397,7 @@ const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS deal_seller ON deals(seller);
   CREATE INDEX IF NOT EXISTS deal_due ON deals(next_check);
   ${INVITE_VIEWS_SCHEMA}
+  ${NOTIFICATIONS_SCHEMA}
   ${SUPPORT_SCHEMA}
   ${SETTLEMENT_PROPOSAL_SCHEMA}
   ${CARRIER_BOOKING_SCHEMA}
@@ -474,10 +500,19 @@ const COLUMN_MIGRATIONS = {
     ["policy_version", "TEXT"],
     ["notify_updates", "INTEGER NOT NULL DEFAULT 0"],
     ["notify_deadlines", "INTEGER NOT NULL DEFAULT 0"],
+    ["notify_preferences", "TEXT"],
     ["trading_restricted", "INTEGER NOT NULL DEFAULT 0"],
   ],
   challenges: [["link_session", "TEXT"]],
-  account_mail: [["destination", "TEXT"]],
+  account_mail: [
+    ["destination", "TEXT"],
+    ["last_error", "TEXT"],
+  ],
+  transaction_mail: [
+    ["subject", "TEXT"],
+    ["payload_json", "TEXT"],
+    ["last_error", "TEXT"],
+  ],
   settlement_proposals: [["return_fee_payer", "TEXT"]],
   evidence: [["purpose", "TEXT NOT NULL DEFAULT 'evidence'"]],
   shipments: [
@@ -686,43 +721,28 @@ export async function atomic(fn) {
   }
 }
 
-const noticePhases = new Set([
-  "Funded", "Shipped", "Inspecting", "Disputed", "ReturnRequired", "ReturnInspect",
-  "ReturnDisputed", "Released", "Refunded", "Split", "CancelPending",
-]);
+let notificationDispatcherPromise = null;
+function loadNotificationDispatcher() {
+  return (notificationDispatcherPromise ??= import("./notifications.mjs"));
+}
 
 export async function log(deal, actor, kind, body = {}, scope = "parties") {
   const at = now();
   const insert = "INSERT INTO events(deal,actor,kind,body,scope,at) VALUES(?,?,?,?,?,?)";
   const args = [deal, actor, kind, JSON.stringify(body), scope, at];
-  const reminder = kind === "DeadlineReminder" && scope === "recipient";
-  const evidence = kind === "EvidenceRequest" && scope === "parties";
-  const update = kind === "EscrowConfirmed" && scope === "parties" &&
-    noticePhases.has(body.phase) && body.phase !== body.previousPhase;
-  if (!deal || !(reminder || evidence || update)) return run(insert, ...args);
-
   return atomic(async () => {
-    const { id } = await one(insert + " RETURNING id", ...args);
-    const row = await one("SELECT seller,buyer FROM deals WHERE id=?", deal);
-    if (!row) return;
-    const [first, second] = reminder ? [actor, null] : evidence
-      ? [body.target === "buyer" ? row.buyer : row.seller, null]
-      : [row.buyer, row.seller];
-    const category = reminder || evidence ? "deadline" : "update";
-    const preference = category === "deadline" ? "notify_deadlines" : "notify_updates";
-    const recipients = await all(
-      `SELECT DISTINCT a.id FROM accounts a JOIN account_wallets w ON w.account_id=a.id
-       WHERE w.address IN (?,?) AND a.email_verified_at IS NOT NULL AND a.${preference}=1`,
-      first, second,
-    );
-    const deadline = reminder ? body.deadline : evidence ? body.due : null;
-    const expires = Math.min(at + 86400, deadline ?? Infinity);
-    for (const recipient of recipients)
-      await run(
-        `INSERT INTO transaction_mail(id,event_id,account_id,deal,category,kind,phase,deadline,expires,next_attempt)
-         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id,account_id) DO NOTHING`,
-        secret(), id, recipient.id, deal, category, kind, body.phase ?? null, deadline, expires, at,
-      );
+    const inserted = await one(insert + " RETURNING id", ...args);
+    const { dispatchEventNotifications } = await loadNotificationDispatcher();
+    await dispatchEventNotifications({
+      eventId: inserted?.id ?? null,
+      deal,
+      actor,
+      kind,
+      body,
+      scope,
+      at,
+    });
+    return inserted;
   });
 }
 

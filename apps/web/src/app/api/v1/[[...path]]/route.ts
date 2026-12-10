@@ -165,6 +165,7 @@ async function proxy(
         body: hasBody && body && body.byteLength > 0 ? body : undefined,
         redirect: "manual",
         cache: "no-store",
+        signal: req.signal,
       });
       break;
     } catch (error) {
