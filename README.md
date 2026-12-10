@@ -1,99 +1,301 @@
-# VPay · Stellar Testnet
+# VPay — Stellar Soroban Escrow Platform
 
-VPay quản lý giao dịch hàng vật lý giữa hai bên. Người bán tạo điều khoản, người mua chấp nhận một phiên bản rồi ký quỹ trên Stellar Testnet bằng Varial. Khi hợp đồng USDC được kích hoạt, giao dịch có thể niêm yết VND và khóa số USDC theo báo giá. API và worker đối chiếu sổ cái để cập nhật thanh toán, hậu kiểm, khiếu nại, trả hàng và quyết toán.
+[![CI](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-339933?logo=node.js&logoColor=white)](package.json)
+[![Next.js](https://img.shields.io/badge/Next.js-15.5-000000?logo=next.js&logoColor=white)](apps/web/package.json)
+[![Rust](https://img.shields.io/badge/Rust-Soroban_SDK_22-000000?logo=rust&logoColor=white)](contracts/Cargo.toml)
+[![Stellar](https://img.shields.io/badge/Stellar-Testnet-7D00FF?logo=stellar&logoColor=white)](contracts/README.md)
 
-| Thành phần | Nơi triển khai |
+**VPay** is a two-party physical-goods escrow platform built on **Stellar Testnet** and **Soroban** smart contracts. Sellers create versioned trade terms and share invite links, buyers review terms and lock **USDC** (including VND-quoted FX rate locking) or **XLM** in on-chain escrow via the Varial (Freighter) wallet, and an automated worker reconciles ledger state, shipment milestones, disputes, conditional returns, and settlements.
+
+---
+
+## Overview
+
+Online peer-to-peer commerce for physical goods suffers from counterparty trust gaps: buyers risk paying before shipment, while sellers risk shipping without guaranteed settlement. VPay solves this by coordinating off-chain trade workflows with on-chain Soroban settlement rules:
+
+- **Sellers** draft immutable versioned terms, manage shipment tracking (simulated or HTTPS carrier relay), respond to cancellation/dispute requests, and view multi-wallet financial reports.
+- **Buyers** inspect terms and product attachments via tokenized invitations, optionally lock a VND-to-USDC FX quote, fund escrow through Varial SEP-53/XDR signing, track delivery, and confirm release or file disputes within the inspection window.
+- **Arbitrators (Resolvers)** review SHA-256-hashed evidence, issue evidence requests, evaluate mutual settlement proposals, and execute on-chain `decide` verdicts (`Refund`, `Release`, `Split`, or conditional `ReturnRequired`).
+- **Operators (Admins)** monitor ledger reconciliation, operational alerts, carrier exceptions, user restrictions, support tickets, and system notifications.
+
+---
+
+## Key Features
+
+- **Soroban V2 Escrow Smart Contract (`contracts/escrow`):**
+  - Supports Stellar Asset Contract (**USDC**, 7 decimals) and legacy **XLM** escrow instances with `AUTH_REVOCABLE`-safe pull-claim fallback (`claim`).
+  - Enforces deadline-based inspection windows, mutual/coordinator-verified cancellations, conditional return workflows, arbitrator assignment, and TTL maintenance (`maintain`).
+- **VND-Quoted FX Engine (`apps/api/lib/fx.mjs`):**
+  - Multi-source FX aggregation with `BigInt` ceiling rounding, spread/slippage guards, HMAC-signed short-lived quotes, and staleness protection.
+- **Dual-Auth & Multi-Wallet Accounts (`apps/api/lib/accounts.mjs`):**
+  - Email/password sessions (`scrypt` + `HttpOnly`, `SameSite=Strict` cookies) linked with one or more Varial wallets verified via **SEP-53** message signatures, alongside standalone wallet authentication for operators and resolvers.
+- **Real-Time Notifications & HTML Email Delivery (`apps/api/lib/notifications.mjs`, `apps/api/lib/mail.mjs`):**
+  - Per-recipient notification inbox with unread/urgent counters, category/priority filters, and targeted buyer invite notifications.
+  - Real-time **Server-Sent Events (SSE)** stream (`/api/v1/notifications/stream`) powering in-app toasts, header bell popovers across User/Arbitration/Admin portals, and optional browser notifications.
+  - Responsive HTML + plain-text transactional and account emails dispatched via configurable HTTPS mail relay with idempotency keys and exponential backoff retries.
+- **Logistics & Carrier Integration (`apps/api/lib/logistics.mjs`, `apps/api/lib/carrier-booking.mjs`):**
+  - Outbound and return shipment tracking with built-in simulator or HMAC-SHA256-signed HTTPS carrier relay and booking quote webhooks.
+- **Background Reconciliation Worker (`apps/api/worker.mjs`):**
+  - Polls Soroban RPC (`getTransaction` / `getLedgerEntries` with fallback RPC failover), settles expired inspection deadlines, escalates overdue reviews, processes carrier events, sends 24h deadline reminders, and delivers queued emails.
+
+---
+
+## Architecture & Tech Stack
+
+```mermaid
+flowchart LR
+  BuyerSeller["Web Portals<br/>(Next.js 15 / React 19 / Varial SDK)"] -->|"/api/v1/* (Same-Origin Proxy + SSE)"| WebProxy["apps/web<br/>App Router Proxy"]
+  WebProxy -->|"HTTP / SSE"| API["apps/api<br/>Node.js 24 Route Handlers"]
+  API <--> DB[("PostgreSQL 17<br/>or SQLite WAL")]
+  Worker["apps/api/worker.mjs<br/>Background Reconciler"] <--> DB
+  API -->|"Prepare / Submit XDR"| Stellar["Stellar Testnet<br/>Soroban RPC & Horizon"]
+  Worker -->|"Reconcile / Maintain / Settle"| Stellar
+  Worker -->|"HTTPS JSON + Idempotency"| Relays["Optional External Relays<br/>Mail / Identity / Carrier"]
+```
+
+| Layer | Technologies & Libraries |
 | --- | --- |
-| Backend Next.js App Router, Node.js 24, SQLite WAL | `apps/api/app/api/v1`, `apps/api/lib` |
-| Worker đối soát và lịch giải ngân | `apps/api/worker.mjs` |
-| Contract Soroban Rust và test với Stellar Asset Contract | `contracts/escrow` |
-| Giao diện Testnet | `apps/web/src/components/live`, các trang `/join`, `/app`, `/arbitration` và `/admin` |
+| **Frontend (`apps/web`)** | Next.js 15.5 (App Router), React 19, TypeScript 5.8, Tailwind CSS 3.4, Radix UI, Lucide React, `@stellar/varial-sdk` |
+| **Backend API & Worker (`apps/api`)** | Node.js `>=24` (ESM), Next.js 15.5 Route Handlers, `@stellar/stellar-sdk` 13.3, PostgreSQL (`pg` 8.23) & built-in `node:sqlite` (WAL) |
+| **Smart Contracts (`contracts/escrow`)** | Rust (Edition 2021, `wasm32v1-none`), `soroban-sdk` 22.0.0 |
+| **Infrastructure & CI/CD** | Docker multi-stage builds, Docker Compose (`postgres:17-alpine`), GitHub Actions |
 
-## Chạy local
+---
 
-Cài Node.js 24 trở lên. Từ thư mục gốc dùng PowerShell.
+## Project Structure
 
-```powershell
+```text
+VPay/
+├── .github/workflows/          # CI, Soroban contract build/test, and Testnet CD workflows
+├── apps/
+│   ├── api/                    # Backend REST/SSE API, business logic, DB layer & worker
+│   │   ├── app/api/v1/         # Catch-all Next.js Route Handler entrypoint
+│   │   ├── lib/                # Core modules (deals, payments, notifications, mail, fx, logistics, stellar, db)
+│   │   ├── scripts/            # Database migration runner (migrate.mjs)
+│   │   ├── tests/              # Node test runner suites (escrow, usdc-fx, notifications, varial)
+│   │   ├── Dockerfile          # Multi-stage container image for API & Worker
+│   │   └── worker.mjs          # Standalone background reconciliation & delivery worker
+│   └── web/                    # Frontend web application (User, Seller, Arbitrator & Admin portals)
+│       └── src/
+│           ├── app/            # App Router pages (/app, /arbitration, /admin, /join, /checkout) + /api/v1 proxy
+│           ├── components/     # UI primitives, layout shells & domain feature views
+│           ├── lib/            # BigInt asset/VND formatters, route helpers & wallet utilities
+│           ├── services/       # API & Varial wallet client services
+│           └── types/          # Shared TypeScript interfaces
+├── contracts/                  # Soroban smart contract workspace
+│   ├── escrow/src/             # Escrow contract source (lib.rs) and unit tests (test.rs)
+│   ├── scripts/                # Testnet USDC/SAC escrow deployment script
+│   └── tests/                  # End-to-end Testnet smoke scenarios
+├── scripts/                    # Monorepo dev orchestrator (dev-all.mjs & Windows job cleanup)
+├── docker-compose.yml          # Full-stack local orchestration (postgres, api, worker, web)
+└── package.json                # npm workspaces configuration & root scripts
+```
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- **Node.js** `>= 24.0.0` and **npm**
+- **Rust** toolchain (`1.88.0` in CI) with `wasm32v1-none` target *(only required for building/testing Soroban contracts)*
+- **Docker** & **Docker Compose** *(optional, for containerized deployment)*
+
+### Installation
+
+1. Clone the repository and install workspace dependencies:
+
+```bash
+git clone https://github.com/TheAnh1404/VPay.git
+cd VPay
 npm ci
-Copy-Item apps/api/.env.example apps/api/.env.local
-npm run test:api
-npm run typecheck:web
 ```
 
-Trên Windows, nếu môi trường chặn tiến trình con của Next.js với lỗi `spawn EPERM`, dùng chế độ build hai pha cho web.
+2. Create local environment files from the provided templates:
 
-```powershell
-$env:VPAY_BUILD_THREADS = '1'
-npm run build:phased --workspace=apps/web
+```bash
+cp apps/api/.env.example apps/api/.env.local
+cp apps/web/.env.example apps/web/.env.local
 ```
 
-Điền cấu hình Testnet sau khi triển khai contract theo hướng dẫn. Chạy toàn bộ API (`4000`), worker và web (`3000`) chỉ với một lệnh từ thư mục gốc (log gắn nhãn `[api]`, `[worker]`, `[web]`, nhấn `Ctrl+C` để dừng sạch cả cây tiến trình).
+### Configuration
 
-```powershell
+Configure `apps/api/.env.local` and `apps/web/.env.local` using safe placeholders below. Leave `DATABASE_URL` empty to use the built-in SQLite WAL database (`apps/api/data/vpay.sqlite`), or provide a PostgreSQL connection string for multi-container deployments.
+
+#### Backend & Worker (`apps/api/.env.local`)
+
+| Variable | Description | Example / Placeholder |
+| --- | --- | --- |
+| `VPAY_ORIGIN` | Public origin of the web app | `http://localhost:3000` |
+| `DATABASE_URL` | PostgreSQL DSN (empty uses local SQLite) | `postgres://user:password@localhost:5432/vpay` |
+| `VPAY_DB` | SQLite file path when `DATABASE_URL` is unset | `./data/vpay.sqlite` |
+| `STELLAR_NETWORK_PASSPHRASE` | Stellar network passphrase | `Test SDF Network ; September 2015` |
+| `STELLAR_RPC_URL` | Primary Soroban RPC endpoint | `https://soroban-testnet.stellar.org` |
+| `STELLAR_RPC_FALLBACK_URL` | Optional failover Soroban RPC URL | `https://your-fallback-rpc.example` |
+| `STELLAR_HORIZON_URL` | Stellar Horizon endpoint | `https://horizon-testnet.stellar.org` |
+| `VPAY_USDC_ISSUER` | Testnet USDC issuer public key (`G...`) | `YOUR_TESTNET_USDC_ISSUER_PUBLIC_KEY` |
+| `SOROBAN_ESCROW_CONTRACT_ID_USDC` | Deployed USDC Soroban escrow contract ID (`C...`) | `YOUR_USDC_ESCROW_CONTRACT_ID` |
+| `SOROBAN_ESCROW_CONTRACT_ID_XLM_LEGACY` | Optional legacy XLM contract ID for read-only reconciliation | `YOUR_LEGACY_XLM_CONTRACT_ID` |
+| `VPAY_ESCROW_CONTRACTS` | Optional JSON contract registry (overrides single IDs) | `[{"contractId":"C...","assetCode":"USDC",...}]` |
+| `VPAY_ADMIN_ADDRESS` | Admin Stellar public key (`G...`) | `YOUR_ADMIN_PUBLIC_KEY` |
+| `VPAY_COORDINATOR_SECRET` | Coordinator Stellar secret key (`S...`) | `YOUR_COORDINATOR_SECRET_KEY` |
+| `VPAY_FX_MODE` | FX rate mode (`demo` or live aggregator) | `demo` |
+| `VPAY_QUOTE_SECRET` | HMAC secret (`>= 32` chars) for quote signing | `YOUR_32_CHAR_RANDOM_QUOTE_SECRET` |
+| `VPAY_LOGISTICS_SECRET` | HMAC secret (`>= 32` chars) for logistics webhook | `YOUR_32_CHAR_RANDOM_LOGISTICS_SECRET` |
+| `VPAY_WORKER_SECRET` | Bearer secret (`>= 32` chars) for `POST /api/v1/worker/tick` | `YOUR_32_CHAR_RANDOM_WORKER_SECRET` |
+| `VPAY_MAIL_RELAY_URL` | Optional HTTPS mail relay endpoint | `https://mail-relay.example.com/send` |
+| `VPAY_MAIL_RELAY_TOKEN` | Bearer token (`>= 32` chars) for mail relay | `YOUR_32_CHAR_MAIL_RELAY_TOKEN` |
+| `VPAY_EMAIL_TOKEN_SECRET` | HMAC secret (`>= 32` chars) for email verification/reset links | `YOUR_32_CHAR_EMAIL_TOKEN_SECRET` |
+| `VPAY_IDENTITY_RELAY_URL` | Optional HTTPS KYC relay endpoint | `https://kyc-relay.example.com` |
+| `VPAY_IDENTITY_RELAY_TOKEN` | Bearer token (`>= 32` chars) for KYC relay | `YOUR_32_CHAR_IDENTITY_TOKEN` |
+| `VPAY_IDENTITY_HOSTED_ORIGIN` | Allowed HTTPS origin for hosted KYC flow | `https://kyc.example.com` |
+| `VPAY_CARRIER_RELAY_URL` | Optional HTTPS carrier relay URL | `https://carrier-relay.example.com` |
+| `VPAY_CARRIER_RELAY_TOKEN` | Bearer token for carrier relay | `YOUR_CARRIER_RELAY_TOKEN` |
+| `VPAY_CARRIER_WEBHOOK_SECRET` | HMAC secret (`>= 32` chars) for incoming carrier callbacks | `YOUR_32_CHAR_CARRIER_WEBHOOK_SECRET` |
+| `VPAY_CARRIER_BOOKING_URL` | Optional HTTPS carrier quote/booking endpoint | `https://carrier-booking.example.com` |
+| `VPAY_MUTUAL_SETTLEMENT` | Enable mutual dispute settlement proposals (`0` or `1`) | `0` |
+
+#### Frontend (`apps/web/.env.local`)
+
+| Variable | Description | Example / Placeholder |
+| --- | --- | --- |
+| `VPAY_API_ORIGIN` | Internal backend URL used by `/api/v1/*` proxy | `http://localhost:4000` |
+| `NEXT_PUBLIC_STELLAR_NETWORK` | Target Stellar network label | `TESTNET` |
+| `NEXT_PUBLIC_SOROBAN_ESCROW_CONTRACT_ID` | Optional client contract override | `YOUR_ESCROW_CONTRACT_ID` |
+| `NEXT_PUBLIC_VARIAL_SDK_URL` | Optional custom Varial SDK script URL | `https://unpkg.com/@stellar/varial-sdk@7.0.0/build/index.min.js` |
+
+### Running the Project
+
+#### Development Mode (Recommended)
+
+Start the API (`:4000`), background worker, and web frontend (`:3000`) together from the repository root:
+
+```bash
 npm run dev:all
 ```
 
-Hoặc chạy riêng ba tiến trình trong ba terminal từ thư mục gốc nếu cần tách log:
+Or run each process in a separate terminal:
 
-```powershell
+```bash
 npm run dev:api
 npm run worker:api
 npm run dev:web
 ```
 
-Mở `http://localhost:3000`. Tạo tài khoản tại `/register` và đăng nhập bằng email, mật khẩu để xem bảng điều khiển, lịch sử và lời mời. Người bán vào `/app/transactions/new`, nhập thông tin và chọn ví nhận tiền trong Varial ở bước cuối trước khi gửi liên kết `/join/<token>`. Người mua đọc điều khoản, chọn ví khi giữ chỗ rồi dùng ví đó để ký quỹ. Hai bên dùng ví Stellar Testnet riêng. Lời mời cũ `/testnet?invite=<token>` vẫn mở đúng điều khoản. Quản trị viên phân công tại `/admin/arbitration`. Người phân xử xem hồ sơ tại `/arbitration/cases`.
+#### Production Build
 
-API ở `http://localhost:4000/api/v1`. Web proxy cùng origin để dùng cookie HttpOnly. Chạy API và worker trên một máy với cùng file SQLite trên volume bền vững. Sao lưu nhất quán bằng cơ chế backup của SQLite. Bản demo hỗ trợ một worker, một coordinator và một Admin. Cấp quyền Resolver cho tài khoản đã đăng nhập qua API quản trị.
+```bash
+npm run build:api
+npm run build:web
+```
 
-## Lựa chọn triển khai P0
+> **Windows Note:** If Next.js encounters child-process `spawn EPERM` errors during `build:web`, run the two-phase build with a single worker thread:
+> ```powershell
+> $env:VPAY_BUILD_THREADS = '1'
+> npm run build:phased --workspace=apps/web
+> ```
 
-| Quyết định demo | Giá trị |
-| --- | --- |
-| Tài sản và phí | XLM hoặc USDC tùy cấu hình contract Testnet. Với giá VND, người mua xem tỷ giá, chênh lệch và số USDC trước khi ký. Phí nền tảng bằng 0. Ví nguồn trả phí mạng bằng XLM. |
-| Giữ chỗ | Mặc định 15 phút, lời mời 7 ngày. Khi đã cấp quyền nạp, worker chỉ nhả Buyer sau khi đối soát Stellar. |
-| Giao nhận | Mặc định mô phỏng. Có thể cấu hình cầu nối HTTPS tới hãng vận chuyển để đăng ký vận đơn và nhận sự kiện đã xác minh. Hạn gửi mặc định 3 ngày. |
-| Hậu kiểm | Mặc định 72 giờ từ thời điểm giao được xác minh. Ledger chứa lệnh khiếu nại phải đóng trước hạn. Từ đúng hạn trở đi contract cho phép quyết toán theo thời gian. |
-| Phân xử | Admin phân công một ví Resolver cho từng hồ sơ. Resolver ký kết luận với mã escrow và revision hiện hành. Buyer và Seller là các địa chỉ nhận duy nhất. |
-| Hoàn có điều kiện | Nếu cần hoàn hàng, kết luận chốt số tiền dự kiến và bắt đầu hạn mặc định 7 ngày để giao hoàn. Seller kiểm tra trong cùng khoảng hậu kiểm ghi ở điều khoản. Khiếu nại hàng hoàn mở lại phân xử. |
-| Quá hạn | SLA rà soát mặc định 48 giờ. Worker tạo ngoại lệ có chủ xử lý và hạn tiếp theo. Hàng hoàn quá hạn chuyển sang tái phân xử. |
-| Tài khoản | Một tài khoản email dùng cho cả hai vai trò và có thể chọn ví khác nhau cho từng đơn. Lịch sử hiển thị các đơn của mọi ví đã xác nhận. Xác minh email và đặt lại mật khẩu hoạt động khi cấu hình cầu nối gửi email và chạy worker. Tài khoản ví cũ vẫn truy cập qua trang khôi phục ví. |
-| P1 và P2 | Social login, ví nhúng, hội đồng nhiều thành viên, hãng vận chuyển thực, Anchor và thanh toán VND thuộc các giai đoạn tiếp theo. |
+#### Docker Compose
 
-Các thời hạn ngoài 72 giờ và mô hình quyền là giả định để chạy thử DEC-01, DEC-03 đến DEC-10. Admin có thể tạo phiên bản chính sách cho điều khoản mới. Mỗi lần chỉnh giao dịch trước thanh toán tạo phiên bản và yêu cầu chấp nhận lại.
+Run PostgreSQL, API, Worker, and Web via Docker Compose:
 
-## Chạy bằng Docker Compose
-
-Hệ thống hỗ trợ chạy đầy đủ `postgres`, `api` (port `4000`), `worker` (đối soát nền) và `web` (port `3000`, proxy `/api/v1/*` nội bộ tới `http://api:4000` qua `VPAY_API_ORIGIN`) bằng image multi-stage non-root:
-
-```powershell
-# Chế độ mặc định dùng PostgreSQL (khuyến nghị khi tách container api và worker)
+```bash
 docker compose up --build -d
-
-# Kiểm tra trạng thái và healthcheck các container
 docker compose ps
 ```
 
-Để bật giao dịch Testnet thực trong container, tạo file `.env` ở thư mục gốc (hoặc truyền biến môi trường) với các giá trị từ [apps/api/.env.example](apps/api/.env.example) như `VPAY_ADMIN_ADDRESS`, `VPAY_COORDINATOR_SECRET`, `SOROBAN_ESCROW_CONTRACT_ID_USDC`, `VPAY_QUOTE_SECRET`, `VPAY_LOGISTICS_SECRET`, `VPAY_WORKER_SECRET` (không commit file `.env`).
+To run with shared SQLite (`/data/vpay.sqlite`) without PostgreSQL:
 
-Nếu muốn chạy **SQLite dùng chung** giữa `api` và `worker` (không khởi chạy `postgres`), đặt `DATABASE_URL=""` và mount chung volume `/data` (`/data/vpay.sqlite`):
-
-```powershell
-$env:DATABASE_URL = ""
-docker compose up --build -d --no-deps api worker web
+```bash
+DATABASE_URL="" docker compose up --build -d --no-deps api worker web
 ```
 
-## CI/CD (GitHub Actions)
+---
 
-- **[ci.yml](.github/workflows/ci.yml)**: Chạy trên mỗi `push` / `pull_request` vào `main` (`test:api`, `build:api`, kiểm tra cú pháp script Node, `typecheck:web`, `lint:web`, `build:web`, `docker compose config -q` và build kiểm chứng cả hai Dockerfile).
-- **[soroban-contracts.yml](.github/workflows/soroban-contracts.yml)**: Chạy unit test Soroban (`cargo test --workspace --locked`), build `vpay_escrow.wasm` (`wasm32v1-none --release --locked`) và upload artifact `vpay-escrow-wasm`.
-- **[cd-testnet.yml](.github/workflows/cd-testnet.yml)**: Workflow `workflow_dispatch` dùng GitHub Environment `testnet` để chạy preflight (`--check`), triển khai `vpay_escrow.wasm` lên Stellar Testnet (`deploy:usdc:testnet`), và tùy chọn chạy `smoke:testnet` theo kịch bản (`release`, `vnd-quoted`, `expiry`, `cancel`, `split`, `refund`, `return`, `return-dispute`).
-  - Secrets tối thiểu trong Environment `testnet`: `VPAY_ADMIN_ADDRESS`, `VPAY_COORDINATOR_SECRET`, `VPAY_TESTNET_DEPLOYER_SECRET` (khi `dry_run=false`), và tùy chọn `SOROBAN_ESCROW_CONTRACT_ID_USDC`, `VPAY_LOGISTICS_SECRET`, `VPAY_WORKER_SECRET`, `VPAY_QUOTE_SECRET`, `VPAY_SMOKE_ADMIN_SECRET`, `VPAY_TESTNET_USDC_DISTRIBUTOR_SECRET`, `DATABASE_URL`.
+## Usage & Key Workflows
 
-## Tài liệu triển khai
+### API Endpoints (`/api/v1`)
 
-- [Build, triển khai và vận hành contract](contracts/README.md)
-- [API, mô phỏng hãng vận chuyển và đối soát](apps/api/README.md)
-- Stellar công bố Freighter đổi tên thành Varial và hướng dẫn tích hợp SDK. [Thông báo của Stellar](https://stellar.org/blog/foundation-news/freighter-is-now-varial) · [SDK Varial](https://github.com/stellar/freighter-developer-docs/blob/main/extension/installation.md)
-- Backend kiểm tra chữ ký đăng nhập theo SEP-53. [Đặc tả SEP-53](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0053.md)
-- Worker truy vấn biên nhận theo hash và giá trị contract data theo ledger. [getTransaction](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getTransaction) · [getLedgerEntries](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries)
-- API dùng Route Handlers trong App Router. [Tài liệu Next.js](https://nextjs.org/docs/app/getting-started/route-handlers)
+All frontend requests go through the same-origin proxy at `http://localhost:3000/api/v1/*` (forwarding to `http://localhost:4000/api/v1/*`) to preserve `HttpOnly` session cookies and SSE streams.
+
+- **Health & Policy:** `GET /api/v1/health`, `GET /api/v1/policy`
+- **Authentication & Wallets:** `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/wallet/challenge`, `POST /api/v1/auth/wallet/verify`, `GET /api/v1/me`
+- **Invites & Escrow Lifecycle:**
+  - `GET /api/v1/invites/:token`, `POST /api/v1/invites/:token/accept`
+  - `POST /api/v1/transactions`, `POST /api/v1/transactions/:id/invite`, `POST /api/v1/transactions/:id/quotes`
+  - `POST /api/v1/transactions/:id/prepare`, `POST /api/v1/transactions/:id/submit`, `POST /api/v1/transactions/:id/reconcile`
+  - `POST /api/v1/transactions/:id/shipment`, `POST /api/v1/transactions/:id/evidence`, `POST /api/v1/transactions/:id/notes`
+- **Notifications & Preferences:**
+  - `GET /api/v1/notifications/inbox`, `GET /api/v1/notifications/unread-count`, `GET /api/v1/notifications/stream` (SSE)
+  - `POST /api/v1/notifications/:id/read`, `POST /api/v1/notifications/read-all`, `POST /api/v1/notifications/test-email`
+  - `GET / POST /api/v1/notification-preferences`
+- **Admin & Worker:**
+  - `GET /api/v1/admin/dashboard`, `POST /api/v1/admin/alerts`, `POST /api/v1/admin/notifications/send`, `GET /api/v1/admin/notifications/deliveries`
+  - `POST /api/v1/worker/tick` (requires `Authorization: Bearer <VPAY_WORKER_SECRET>`)
+
+### Deploying & Smoke-Testing the Soroban Contract
+
+Build the contract and deploy to Stellar Testnet:
+
+```bash
+cd contracts
+rustup target add wasm32v1-none
+cargo build --workspace --locked --target wasm32v1-none --release
+cd ..
+npm --workspace=apps/api run deploy:usdc:testnet -- --check
+npm --workspace=apps/api run deploy:usdc:testnet
+```
+
+Run Testnet smoke scenarios (`release`, `vnd-quoted`, `expiry`, `cancel`, `split`, `refund`, `return`, `return-dispute`):
+
+```bash
+npm --workspace=apps/api run smoke:testnet -- vnd-quoted
+```
+
+---
+
+## Testing & Verification
+
+Run the API unit and integration test suites (uses isolated temporary SQLite databases and mocked Stellar/relay doubles):
+
+```bash
+npm run test:api
+```
+
+Run frontend static typechecking and linting:
+
+```bash
+npm run typecheck:web
+npm run lint:web
+```
+
+Run Soroban smart contract unit tests:
+
+```bash
+cd contracts
+cargo test --workspace --locked
+```
+
+Verify database migrations against your configured database:
+
+```bash
+npm --workspace=apps/api run db:migrate
+```
+
+---
+
+## Additional Documentation
+
+- [API, Relays, and Reconciliation Guide](apps/api/README.md)
+- [Soroban Escrow Contract Specification](contracts/README.md)
+
+---
+
+## Contributing & License
+
+1. Fork the repository and create a feature branch from `main`.
+2. Ensure `npm run test:api`, `npm run typecheck:web`, `npm run lint:web`, and `cargo test --workspace --locked` (when modifying `contracts/`) pass before opening a pull request.
+3. Never commit `.env*` files, private keys, or database snapshots.
+
+The Soroban contract workspace (`contracts/Cargo.toml`) is licensed under the **MIT** license; the root monorepo package is marked `"private": true` and does not currently include a standalone `LICENSE` file.
