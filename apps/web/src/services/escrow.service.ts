@@ -11,6 +11,7 @@ import type {
   ArbitrationCase,
   ArbitrationVerdict,
   CreateEscrowInput,
+  CreateJuryCaseInput,
   CreateLiveDealInput,
   DashboardStats,
   DealListFilter,
@@ -22,6 +23,15 @@ import type {
   EscrowStatus,
   EscrowTransaction,
   HealthInfo,
+  JurorProfileDTO,
+  JuryCaseStatusDTO,
+  JuryCourtroomDTO,
+  JuryEngagementKind,
+  JuryFeedPostDTO,
+  JuryFeedTab,
+  JuryHistoryItemDTO,
+  JuryInvitationDTO,
+  JurySide,
   LiveActivity,
   LiveAdminUser,
   LiveAlert,
@@ -843,5 +853,112 @@ export const escrowService = {
     });
     const updated = await escrowService.getDeal(params.caseId);
     return mapOrderToLegacyArbitration(updated);
+  },
+
+  /* -------------------------------------------------------------------------
+   * Decentralized 9-Juror Arbitration & Social Dispute Feed (/api/v1/jury/*)
+   * ----------------------------------------------------------------------- */
+  jury: {
+    getProfile: () => api<JurorProfileDTO>("jury/profile"),
+
+    setReady: (ready: boolean) =>
+      api<JurorProfileDTO>("jury/profile/ready", { ready }),
+
+    depositStake: (amountMinor: string, requestId = crypto.randomUUID()) =>
+      api<JurorProfileDTO>("jury/stake/deposit", { amountMinor, requestId }),
+
+    withdrawStake: (amountMinor: string, requestId = crypto.randomUUID()) =>
+      api<JurorProfileDTO>("jury/stake/withdraw", { amountMinor, requestId }),
+
+    getFeed: async (params?: {
+      tab?: JuryFeedTab;
+      q?: string;
+      limit?: number;
+      offset?: number;
+    }): Promise<{ items: JuryFeedPostDTO[]; total?: number }> => {
+      const qs = new URLSearchParams();
+      if (params?.tab) qs.set("tab", params.tab);
+      if (params?.q?.trim()) qs.set("q", params.q.trim());
+      if (params?.limit != null) qs.set("limit", String(params.limit));
+      if (params?.offset != null) qs.set("offset", String(params.offset));
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      const res = await api<
+        | JuryFeedPostDTO[]
+        | { items?: JuryFeedPostDTO[]; posts?: JuryFeedPostDTO[]; total?: number }
+      >(`jury/feed${suffix}`);
+      if (Array.isArray(res)) return { items: res, total: res.length };
+      const items = res.items ?? res.posts ?? [];
+      return { items, total: res.total ?? items.length };
+    },
+
+    engagePost: (postId: string, kind: JuryEngagementKind) =>
+      api<{
+        ok?: boolean;
+        bookmarkCount?: number;
+        helpfulCount?: number;
+        followCount?: number;
+        myEngagements?: JuryEngagementKind[];
+      }>(`jury/feed/${enc(postId)}/engage`, { kind }),
+
+    createCase: (input: CreateJuryCaseInput) =>
+      api<JuryCaseStatusDTO>("jury/cases", input),
+
+    getCaseStatus: (caseId: string) =>
+      api<JuryCaseStatusDTO>(`jury/cases/${enc(caseId)}/status`),
+
+    getInvitations: async (): Promise<JuryInvitationDTO[]> => {
+      const res = await api<
+        JuryInvitationDTO[] | { items?: JuryInvitationDTO[]; invitations?: JuryInvitationDTO[] }
+      >("jury/invitations");
+      if (Array.isArray(res)) return res;
+      return res.items ?? res.invitations ?? [];
+    },
+
+    acceptInvitation: (caseId: string) =>
+      api<{ ok?: boolean; caseId?: string; status?: string }>(
+        `jury/invitations/${enc(caseId)}/accept`,
+        {}
+      ),
+
+    declineInvitation: (caseId: string) =>
+      api<{ ok?: boolean }>(
+        `jury/invitations/${enc(caseId)}/decline`,
+        {}
+      ),
+
+    getCourtroom: (caseId: string) =>
+      api<JuryCourtroomDTO>(`jury/cases/${enc(caseId)}/courtroom`),
+
+    getJuryEvidenceUrl: (caseId: string, evidenceId: string) =>
+      `/api/v1/jury/cases/${enc(caseId)}/evidence/${enc(evidenceId)}`,
+
+    commitVote: (
+      caseId: string,
+      body: { commitmentHash: string; choice?: JurySide; salt?: string }
+    ) =>
+      api<{
+        ok?: boolean;
+        committedAt?: number;
+        commitmentHash?: string;
+        caseStatus?: string;
+        autoTallied?: boolean;
+      }>(`jury/cases/${enc(caseId)}/commit-vote`, body),
+
+    revealVote: (
+      caseId: string,
+      body?: { choice?: JurySide; salt?: string }
+    ) =>
+      api<{ ok?: boolean; status?: string; winnerSide?: JurySide | null }>(
+        `jury/cases/${enc(caseId)}/reveal`,
+        body ?? {}
+      ),
+
+    getHistory: async (): Promise<JuryHistoryItemDTO[]> => {
+      const res = await api<
+        JuryHistoryItemDTO[] | { items?: JuryHistoryItemDTO[]; history?: JuryHistoryItemDTO[] }
+      >("jury/history");
+      if (Array.isArray(res)) return res;
+      return res.items ?? res.history ?? [];
+    },
   },
 };

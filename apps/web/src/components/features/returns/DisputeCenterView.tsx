@@ -12,6 +12,7 @@ import {
   Scale,
   Search,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -230,6 +231,12 @@ export function DisputeCenterView() {
           >
             <RefreshCw className="h-4 w-4" />
             Làm mới
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href={VPAY_ROUTES.APP_JURY}>
+              <Users className="h-4 w-4 text-vpay-emerald" />
+              Hội đồng Cộng đồng
+            </Link>
           </Button>
           <Button variant="accent" asChild>
             <Link href={VPAY_ROUTES.APP_TRANSACTIONS()}>

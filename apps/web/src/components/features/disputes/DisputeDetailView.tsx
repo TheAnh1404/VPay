@@ -18,6 +18,7 @@ import {
   SendToBack,
   ShieldCheck,
   Truck,
+  Users,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +42,7 @@ import {
 } from "@/components/features/transactions/transaction-helpers";
 import { EvidencePreviewDialog } from "@/components/features/disputes/EvidencePreviewDialog";
 import { SettlementProposals } from "@/components/features/disputes/SettlementProposals";
+import { EscalateToJuryModal } from "@/components/features/jury/EscalateToJuryModal";
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import {
   extractDecisionSummary,
@@ -79,6 +81,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewItemId, setPreviewItemId] = useState<string | null>(null);
+  const [juryModalOpen, setJuryModalOpen] = useState(false);
 
   const notes = useMemo(() => (order ? extractDisputeNotes(order) : []), [order]);
   const decision = useMemo(
@@ -267,9 +270,28 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
                 </Link>
               </Button>
             )}
+
+            {(order.phase === "Disputed" || order.phase === "ReturnDisputed") &&
+              (isBuyer || isSeller) && (
+                <Button
+                  type="button"
+                  variant="emerald"
+                  size="sm"
+                  onClick={() => setJuryModalOpen(true)}
+                >
+                  <Users className="h-4 w-4" />
+                  Đưa ra Hội đồng 9 người
+                </Button>
+              )}
           </div>
         </CardContent>
       </Card>
+
+      <EscalateToJuryModal
+        open={juryModalOpen}
+        onOpenChange={setJuryModalOpen}
+        presetDealId={order.id}
+      />
 
       {/* Financial & Parties Snapshot */}
       <div className="grid gap-4 md:grid-cols-3">

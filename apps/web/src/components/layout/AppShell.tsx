@@ -19,6 +19,7 @@ import {
   Landmark,
   Shield,
   User,
+  Users,
   LogOut,
   WalletCards,
   Loader2,
@@ -99,6 +100,13 @@ const SIDEBAR_NAV_ITEMS = [
     href: VPAY_ROUTES.APP_DISPUTES,
     icon: AlertTriangle,
     matchPrefixes: ["/app/disputes"],
+    excludePrefixes: ["/app/disputes/feed"],
+  },
+  {
+    label: "Hội đồng Cộng đồng",
+    href: VPAY_ROUTES.APP_JURY,
+    icon: Users,
+    matchPrefixes: ["/app/jury", "/app/disputes/feed"],
   },
   {
     label: "Thông báo",
@@ -145,6 +153,13 @@ const MOBILE_BOTTOM_NAV_ITEMS = [
     href: VPAY_ROUTES.APP_DISPUTES,
     icon: AlertTriangle,
     matchPrefixes: ["/app/disputes"],
+    excludePrefixes: ["/app/disputes/feed"],
+  },
+  {
+    label: "Hội đồng Cộng đồng",
+    href: VPAY_ROUTES.APP_JURY,
+    icon: Users,
+    matchPrefixes: ["/app/jury", "/app/disputes/feed"],
   },
   {
     label: "Tài khoản",

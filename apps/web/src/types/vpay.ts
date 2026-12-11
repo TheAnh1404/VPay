@@ -1296,3 +1296,218 @@ export type StateDisplayVariant =
   | "not_found"
   | "403"
   | "404";
+
+/* ---------------------------------------------------------------------------
+ * Decentralized 9-Juror Arbitration & Social Dispute Feed DTOs (/api/v1/jury/*)
+ * ------------------------------------------------------------------------- */
+
+export type JuryCaseStatus =
+  | "Open"
+  | "Juror_Selection"
+  | "Voting_Hidden"
+  | "Tallying"
+  | "Resolved"
+  | "Timeout_Reassign";
+
+export type JurySide = "BUYER" | "SELLER";
+
+export type JuryAssignmentStatus =
+  | "INVITED"
+  | "ACCEPTED"
+  | "DECLINED"
+  | "EXPIRED"
+  | "COMMITTED"
+  | "TIMED_OUT"
+  | "SETTLED";
+
+export type JuryEngagementKind = "BOOKMARK" | "HELPFUL" | "FOLLOW";
+
+export type JuryFeedTab = "assigned" | "community" | "resolved";
+
+export interface JuryBlurredRegion {
+  x: number; // percentage 0..100
+  y: number; // percentage 0..100
+  w: number; // percentage 0..100
+  h: number; // percentage 0..100
+  kind: "FACE" | "PHONE" | "ADDRESS" | "ID_CARD" | "NAME" | string;
+}
+
+export interface JuryEvidenceRedactionMeta {
+  piiMaskedCount: number;
+  categories: string[];
+  blurredRegions: JuryBlurredRegion[];
+  watermark: string;
+}
+
+export interface JurorProfileDTO {
+  accountId?: string;
+  jurorAccountId?: string;
+  eligible: boolean;
+  eligibilityReasons: string[];
+  kycStatus: IdentityVerification["status"] | string;
+  completedDealsCount: number;
+  tradingRestricted: boolean;
+  isReady: boolean;
+  availableStakeMinor: string;
+  lockedStakeMinor: string;
+  totalEarnedMinor: string;
+  totalSlashedMinor: string;
+  reputationScore: number;
+  casesVoted: number;
+  casesMajority: number;
+  casesMissed: number;
+  fixedStakeMinor: string;
+  estimatedBaseRewardMinor: string;
+}
+
+export interface JuryInvitationDTO {
+  assignmentId: string;
+  caseId: string;
+  dealId: string;
+  category: string;
+  redactedTitle: string;
+  redactedSummary: string;
+  amountBand: string;
+  buyerAlias: string;
+  sellerAlias: string;
+  fixedStakeMinor: string;
+  estimatedFeeRewardMinor: string;
+  invitedAt: number;
+  inviteExpiresAt: number;
+  votingDeadline?: number;
+  round: number;
+}
+
+export interface JuryFeedPostDTO {
+  id: string;
+  caseId: string;
+  dealId?: string;
+  status: JuryCaseStatus;
+  category: string;
+  redactedTitle: string;
+  redactedSummary: string;
+  amountBand: string;
+  buyerAlias: string;
+  sellerAlias: string;
+  redactionMeta?: JuryEvidenceRedactionMeta;
+  createdAt: number;
+  resolvedAt?: number | null;
+  bookmarkCount: number;
+  helpfulCount: number;
+  followCount?: number;
+  myEngagements: JuryEngagementKind[];
+  // Assigned juror fields (only when tab === "assigned")
+  myAssignmentStatus?: JuryAssignmentStatus;
+  inviteExpiresAt?: number | null;
+  votingDeadline?: number | null;
+  fixedStakeMinor?: string;
+  estimatedFeeRewardMinor?: string;
+  // Resolved case study fields (only when status === "Resolved")
+  winnerSide?: JurySide | null;
+  buyerVotes?: number | null;
+  sellerVotes?: number | null;
+  outcomeLabel?: string | null;
+}
+
+export interface JuryCourtroomEvidenceDTO {
+  id: string;
+  name: string;
+  type: string;
+  hash: string;
+  submittedByRole: JurySide | "PARTY";
+  at: number;
+  redactionMeta: JuryEvidenceRedactionMeta;
+}
+
+export interface JuryCourtroomDTO {
+  accountId?: string;
+  jurorAccountId?: string;
+  caseId: string;
+  dealId: string;
+  status: JuryCaseStatus;
+  category: string;
+  redactedTitle: string;
+  redactedSummary: string;
+  redactedTerms: {
+    title: string;
+    amountBand: string;
+    quantity: number;
+    condition: string;
+    commitments: string;
+    returnTerms: string;
+  };
+  buyerAlias: string;
+  sellerAlias: string;
+  evidence: JuryCourtroomEvidenceDTO[];
+  watermarkText: string;
+  votingDeadline: number;
+  myAssignmentStatus: JuryAssignmentStatus;
+  myStakeLockedMinor: string;
+  estimatedBaseRewardMinor: string;
+  myCommit: {
+    committedAt: number;
+    commitmentHash: string;
+  } | null;
+  revealedOutcome?: {
+    winnerSide: JurySide;
+    buyerVotes: number;
+    sellerVotes: number;
+    myChoice?: JurySide | null;
+    myRewardMinor?: string;
+    mySlashedMinor?: string;
+    settlementAction?: string | null;
+    resolvedAt: number;
+  } | null;
+}
+
+export interface JuryCaseStatusDTO {
+  caseId: string;
+  dealId: string;
+  status: JuryCaseStatus;
+  category: string;
+  redactedTitle: string;
+  redactedSummary: string;
+  requiredJurors: number;
+  selectedCount: number;
+  committedCount: number;
+  selectionRound: number;
+  reassignCount: number;
+  inviteDeadline: number;
+  votingDeadline: number;
+  createdAt: number;
+  resolvedAt?: number | null;
+  winnerSide?: JurySide | null;
+  buyerVotes?: number | null;
+  sellerVotes?: number | null;
+  settlementAction?: "RELEASE_TO_SELLER" | "PENDING_RETURN" | "REFUND_TO_BUYER" | null;
+  settlementStatus?: "PENDING" | "APPLIED" | "PENDING_ONCHAIN_EXECUTION" | null;
+}
+
+export interface JuryHistoryItemDTO {
+  assignmentId: string;
+  caseId: string;
+  category: string;
+  redactedTitle: string;
+  amountBand: string;
+  status: JuryAssignmentStatus;
+  myChoice?: JurySide | null;
+  winnerSide?: JurySide | null;
+  voteSplit?: string | null;
+  isUnanimous?: boolean;
+  baseRewardMinor: string;
+  slashingBonusMinor: string;
+  totalEarnedMinor: string;
+  slashedMinor: string;
+  reputationDelta: number;
+  resolvedAt?: number | null;
+  settledAt?: number | null;
+}
+
+export interface CreateJuryCaseInput {
+  dealId: string;
+  reason: string;
+  summary: string;
+  category?: string;
+  evidenceIds?: string[];
+  requestId: string;
+}

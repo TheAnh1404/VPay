@@ -52,8 +52,12 @@ export const VPAY_ROUTES = {
   APP_DISPUTE_NEW: (txId: string) =>
     `/app/transactions/${encodeURIComponent(txId)}/dispute/new`,
   APP_DISPUTES: "/app/disputes",
+  APP_DISPUTES_FEED: "/app/disputes/feed",
   APP_DISPUTE_DETAIL: (disputeId: string) =>
     `/app/disputes/${encodeURIComponent(disputeId)}`,
+  APP_JURY: "/app/jury",
+  APP_JURY_CASE: (id: string) => `/app/jury/cases/${encodeURIComponent(id)}`,
+  APP_JURY_HISTORY: "/app/jury/history",
   APP_DISPUTE_EVIDENCE: (id: string) =>
     `/app/disputes/${encodeURIComponent(id)}/evidence`,
   APP_DISPUTE_RESPOND: (id: string) =>
