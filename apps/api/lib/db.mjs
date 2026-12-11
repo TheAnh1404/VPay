@@ -199,6 +199,120 @@ const CARRIER_BOOKING_SCHEMA = `
     WHERE state IN ('PENDING','BOOKED','NEEDS_REVIEW');
 `;
 
+const jurySchema = (intType) => `
+  CREATE TABLE IF NOT EXISTS juror_profiles(
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+    wallet_address TEXT REFERENCES users(address),
+    is_ready INTEGER NOT NULL DEFAULT 0,
+    available_stake_minor TEXT NOT NULL DEFAULT '0',
+    locked_stake_minor TEXT NOT NULL DEFAULT '0',
+    total_earned_minor TEXT NOT NULL DEFAULT '0',
+    total_slashed_minor TEXT NOT NULL DEFAULT '0',
+    reputation_score INTEGER NOT NULL DEFAULT 100,
+    cases_voted INTEGER NOT NULL DEFAULT 0,
+    cases_majority INTEGER NOT NULL DEFAULT 0,
+    cases_missed INTEGER NOT NULL DEFAULT 0,
+    updated_at ${intType} NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS juror_stake_ledger(
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    case_id TEXT,
+    kind TEXT NOT NULL,
+    amount_minor TEXT NOT NULL,
+    request_id TEXT,
+    created_at ${intType} NOT NULL,
+    UNIQUE(account_id, request_id)
+  );
+  CREATE INDEX IF NOT EXISTS juror_stake_ledger_acct ON juror_stake_ledger(account_id, created_at DESC);
+  CREATE TABLE IF NOT EXISTS jury_cases(
+    id TEXT PRIMARY KEY,
+    deal_id TEXT NOT NULL REFERENCES deals(id),
+    deal_revision INTEGER NOT NULL DEFAULT 0,
+    initiator_account_id TEXT REFERENCES accounts(id),
+    initiator_side TEXT NOT NULL,
+    status TEXT NOT NULL,
+    required_jurors INTEGER NOT NULL DEFAULT 9,
+    fixed_stake_minor TEXT NOT NULL DEFAULT '100000000',
+    arbitration_fee_minor TEXT NOT NULL DEFAULT '45000000',
+    slashed_pool_minor TEXT NOT NULL DEFAULT '0',
+    selection_round INTEGER NOT NULL DEFAULT 1,
+    reassign_count INTEGER NOT NULL DEFAULT 0,
+    invite_deadline ${intType} NOT NULL,
+    voting_deadline ${intType} NOT NULL,
+    winner_side TEXT,
+    buyer_votes INTEGER,
+    seller_votes INTEGER,
+    settlement_action TEXT,
+    settlement_status TEXT,
+    settlement_payload TEXT,
+    created_at ${intType} NOT NULL,
+    resolved_at ${intType},
+    UNIQUE(deal_id, deal_revision)
+  );
+  CREATE INDEX IF NOT EXISTS jury_cases_status ON jury_cases(status, invite_deadline, voting_deadline);
+  CREATE TABLE IF NOT EXISTS jury_assignments(
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL REFERENCES jury_cases(id),
+    juror_account_id TEXT NOT NULL REFERENCES accounts(id),
+    slot_index INTEGER NOT NULL,
+    round INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL,
+    stake_locked_minor TEXT NOT NULL DEFAULT '0',
+    stake_status TEXT NOT NULL DEFAULT 'NONE',
+    reward_minor TEXT NOT NULL DEFAULT '0',
+    reputation_delta INTEGER NOT NULL DEFAULT 0,
+    invited_at ${intType} NOT NULL,
+    invite_expires_at ${intType} NOT NULL,
+    responded_at ${intType},
+    access_revoked_at ${intType},
+    UNIQUE(case_id, juror_account_id)
+  );
+  CREATE INDEX IF NOT EXISTS jury_assignments_juror ON jury_assignments(juror_account_id, status);
+  CREATE INDEX IF NOT EXISTS jury_assignments_case ON jury_assignments(case_id, status);
+  CREATE TABLE IF NOT EXISTS jury_votes_commit(
+    case_id TEXT NOT NULL REFERENCES jury_cases(id),
+    juror_account_id TEXT NOT NULL REFERENCES accounts(id),
+    commitment_hash TEXT NOT NULL,
+    sealed_envelope TEXT,
+    revealed_choice TEXT,
+    committed_at ${intType} NOT NULL,
+    revealed_at ${intType},
+    PRIMARY KEY(case_id, juror_account_id)
+  );
+  CREATE TABLE IF NOT EXISTS jury_feed_posts(
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL UNIQUE REFERENCES jury_cases(id),
+    category TEXT NOT NULL,
+    redacted_title TEXT NOT NULL,
+    redacted_summary TEXT NOT NULL,
+    amount_band TEXT NOT NULL,
+    buyer_alias TEXT NOT NULL,
+    seller_alias TEXT NOT NULL,
+    redaction_meta TEXT NOT NULL DEFAULT '{}',
+    visibility TEXT NOT NULL DEFAULT 'COMMUNITY',
+    bookmark_count INTEGER NOT NULL DEFAULT 0,
+    helpful_count INTEGER NOT NULL DEFAULT 0,
+    created_at ${intType} NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS jury_feed_engagement(
+    post_id TEXT NOT NULL REFERENCES jury_feed_posts(id),
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    kind TEXT NOT NULL,
+    created_at ${intType} NOT NULL,
+    PRIMARY KEY(post_id, account_id, kind)
+  );
+  CREATE TABLE IF NOT EXISTS jury_evidence_redactions(
+    evidence_id TEXT PRIMARY KEY REFERENCES evidence(id),
+    case_id TEXT NOT NULL REFERENCES jury_cases(id),
+    redaction_meta TEXT NOT NULL,
+    created_at ${intType} NOT NULL
+  );
+`;
+
+const JURY_PG_SCHEMA = jurySchema("BIGINT");
+const JURY_SQLITE_SCHEMA = jurySchema("INTEGER");
+
 const PG_SCHEMA = `
   CREATE TABLE IF NOT EXISTS users(
     address TEXT PRIMARY KEY,
@@ -373,6 +487,7 @@ const PG_SCHEMA = `
     result TEXT,
     PRIMARY KEY(actor, key)
   );
+  ${JURY_PG_SCHEMA}
 `;
 
 const SQLITE_SCHEMA = `
@@ -427,6 +542,7 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS policy(version INTEGER PRIMARY KEY,body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS alerts(deal TEXT,revision INTEGER,kind TEXT,owner TEXT,due INTEGER,state TEXT DEFAULT 'Open',PRIMARY KEY(deal,revision,kind));
   CREATE TABLE IF NOT EXISTS replay(actor TEXT,key TEXT,body_hash TEXT,result TEXT,PRIMARY KEY(actor,key));
+  ${JURY_SQLITE_SCHEMA}
 `;
 
 export function databaseUrl() {

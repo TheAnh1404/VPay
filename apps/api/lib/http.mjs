@@ -98,6 +98,24 @@ import {
   usdcIssuer,
 } from "./stellar.mjs";
 import { tick } from "./worker.mjs";
+import {
+  acceptInvitation,
+  commitVote,
+  createJuryCase,
+  declineInvitation,
+  depositStake,
+  engageFeedPost,
+  getCourtroom,
+  getJurorHistory,
+  getJurorProfile,
+  getJuryCaseStatus,
+  getJuryFeed,
+  listJurorInvitations,
+  readJuryEvidence,
+  revealVoteOrTally,
+  setJurorReady,
+  withdrawStake,
+} from "./jury.mjs";
 
 const json = (obj, status = 200, headers = {}) =>
   Response.json(obj, {
@@ -489,6 +507,33 @@ export async function handle(req, rawPath = []) {
         "Cần người phân xử",
       );
       return json(await operationalDeals(actor));
+    }
+    if (path[0] === "jury") {
+      if (!post && key === "jury/profile") return json(await getJurorProfile(user));
+      if (post && key === "jury/profile/ready") return json(await setJurorReady(user, b));
+      if (post && key === "jury/stake/deposit") return json(await depositStake(user, b));
+      if (post && key === "jury/stake/withdraw") return json(await withdrawStake(user, b));
+      if (!post && key === "jury/feed") return json(await getJuryFeed(user, url.searchParams));
+      if (post && path.length === 4 && path[1] === "feed" && path[3] === "engage")
+        return json(await engageFeedPost(user, path[2], b));
+      if (post && key === "jury/cases") return json(await createJuryCase(user, b), 201);
+      if (!post && path.length === 4 && path[1] === "cases" && path[3] === "status")
+        return json(await getJuryCaseStatus(user, path[2]));
+      if (!post && path.length === 4 && path[1] === "cases" && path[3] === "courtroom")
+        return json(await getCourtroom(user, path[2]));
+      if (!post && path.length === 5 && path[1] === "cases" && path[3] === "evidence")
+        return await readJuryEvidence(user, path[2], path[4]);
+      if (post && path.length === 4 && path[1] === "cases" && path[3] === "commit-vote")
+        return json(await commitVote(user, path[2], b));
+      if (post && path.length === 4 && path[1] === "cases" && path[3] === "reveal")
+        return json(await revealVoteOrTally(user, path[2], b));
+      if (!post && key === "jury/invitations") return json(await listJurorInvitations(user));
+      if (post && path.length === 4 && path[1] === "invitations" && path[3] === "accept")
+        return json(await acceptInvitation(user, path[2]));
+      if (post && path.length === 4 && path[1] === "invitations" && path[3] === "decline")
+        return json(await declineInvitation(user, path[2]));
+      if (!post && key === "jury/history") return json(await getJurorHistory(user));
+      throw new ApiError(404, "Không tìm thấy chức năng hội đồng thẩm phán");
     }
     if (path[0] === "admin") {
       insist(canAdmin(user) && !user.disabled, 403, "Cần quản trị viên");
