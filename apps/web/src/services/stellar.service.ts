@@ -324,7 +324,15 @@ export const stellarService = {
   async connectWallet(
     provider: "FREIGHTER" = "FREIGHTER",
     forEmailAccount = false,
-    { expectedAddress, verifiedWallets = [] }: { expectedAddress?: string; verifiedWallets?: readonly string[] } = {}
+    {
+      expectedAddress,
+      verifiedWallets = [],
+      forcePrompt = false,
+    }: {
+      expectedAddress?: string;
+      verifiedWallets?: readonly string[];
+      forcePrompt?: boolean;
+    } = {}
   ): Promise<StellarWalletState> {
     const w = await varial();
     if (!(await w.isConnected()).isConnected) {
@@ -332,6 +340,14 @@ export const stellarService = {
         "WALLET_NOT_INSTALLED_OR_LOCKED",
         "Cần cài đặt hoặc mở khóa ví Varial (Freighter)."
       );
+    }
+    if (
+      forcePrompt &&
+      !expectedAddress &&
+      (verifiedWallets.length > 0 || !forEmailAccount) &&
+      typeof w.disconnect === "function"
+    ) {
+      await w.disconnect().catch(() => {});
     }
     const a = await w.requestAccess();
     if (a.error || !a.address) {
@@ -346,7 +362,7 @@ export const stellarService = {
     if (expectedAddress && a.address !== expectedAddress) {
       throw new WalletFailure("WALLET_ACCOUNT_MISMATCH", `Hãy chọn ví ${expectedAddress} trong Varial để tiếp tục giao dịch.`);
     }
-    if (forEmailAccount && verifiedWallets.includes(a.address)) return state(a.address, provider);
+    if (!forcePrompt && forEmailAccount && verifiedWallets.includes(a.address)) return state(a.address, provider);
     const authPath = forEmailAccount ? "auth/wallet" : "auth";
     const c = await api<{ id: string; message: string }>(`${authPath}/challenge`, {
       address: a.address,

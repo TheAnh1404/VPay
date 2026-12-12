@@ -49,9 +49,11 @@ test("Varial requests the Testnet account, verifies a signed challenge, then sig
   let activeAddress = address;
   const networkPassphrase = "Test SDF Network ; September 2015";
   let network = "Public Global Stellar Network ; September 2015";
+  let disconnected = 0;
   const wallet = {
     isConnected: async () => ({ isConnected: true }),
     requestAccess: async () => ({ address: activeAddress }),
+    disconnect: async () => { disconnected += 1; return {}; },
     getNetworkDetails: async () => ({ networkPassphrase: network }),
     signMessage: async (message, options) => {
       assert.equal(message, "server challenge");
@@ -104,6 +106,10 @@ test("Varial requests the Testnet account, verifies a signed challenge, then sig
   activeAddress = address;
   assert.equal((await stellarService.connectWallet("FREIGHTER", true, { verifiedWallets: [address] })).address, address);
   assert.equal(requests.length, 2);
+  assert.equal(disconnected, 0);
+  assert.equal((await stellarService.connectWallet("FREIGHTER", true, { verifiedWallets: [address], forcePrompt: true })).address, address);
+  assert.equal(disconnected, 1);
+  assert.equal(requests.length, 4);
   assert.equal(
     (
       await stellarService.invoke("id", address, {
@@ -113,5 +119,5 @@ test("Varial requests the Testnet account, verifies a signed challenge, then sig
     ).status,
     "Submitted",
   );
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 6);
 });

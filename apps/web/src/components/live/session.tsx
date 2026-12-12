@@ -47,10 +47,12 @@ function useIdentity(enabled = true) {
     void load();
   }, [enabled, load]);
 
-  const connect = useCallback(async (expectedAddress?: string) => {
+  const connect = useCallback(async (expectedAddress?: string, options?: { forcePrompt?: boolean }) => {
+    const forcePrompt = options?.forcePrompt ?? !expectedAddress;
     const wallet = await stellarService.connectWallet("FREIGHTER", Boolean(identity?.email), {
       expectedAddress,
       verifiedWallets: identity?.wallets,
+      forcePrompt,
     });
     const u = await load();
     if (!u || !wallet.address) throw new Error("Vui lòng kiểm tra lại phiên đăng nhập.");

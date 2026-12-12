@@ -536,6 +536,16 @@ export function AppShell({
                       : "Đổi / xác thực ví"}
               </Button>
             )}
+            {sessionError && (
+              <p className="mt-2 text-[11px] leading-snug text-vpay-danger">
+                {sessionError}
+              </p>
+            )}
+            {!sessionError && walletNotice && (
+              <p className="mt-2 text-[11px] leading-snug text-vpay-emerald-deep">
+                {walletNotice}
+              </p>
+            )}
           </div>
 
           <div className="rounded-xl border border-border bg-surface-lowest px-3.5 py-3 text-[11px] text-vpay-muted">
