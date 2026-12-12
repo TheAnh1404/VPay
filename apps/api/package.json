@@ -17,6 +17,7 @@
     "worker:health": "node worker.mjs --healthcheck",
     "db:migrate": "node scripts/migrate.mjs",
     "deploy:usdc:testnet": "node ../../contracts/scripts/deploy-usdc-testnet.mjs",
+    "deploy:jury:testnet": "node ../../contracts/scripts/deploy-jury-testnet.mjs",
     "smoke:testnet": "node ../../contracts/tests/testnet.mjs",
     "test": "node --test --test-isolation=none tests/*.test.mjs"
   },

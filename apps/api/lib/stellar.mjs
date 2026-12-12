@@ -204,18 +204,21 @@ export async function stellarPolicyInfo() {
     null;
   const usdcActive = contracts.some((c) => c.status === "active" && c.assetCode === "USDC");
   const xlmActive = contracts.some((c) => c.status === "active" && c.assetCode === "XLM");
+  const juryContractId = process.env.SOROBAN_JURY_CONTRACT_ID?.trim() || "";
   return {
     networkPassphrase: passphrase,
     asset: active?.assetCode || "XLM",
     usdcIssuer: issuer,
     usdcTokenContract,
     activeContractId: active?.contractId || "",
+    juryContractId,
     usdcActive,
     xlmActive,
     readiness: {
       hasActiveContract: Boolean(active),
       hasUsdcContract: usdcActive,
       hasXlmContract: xlmActive,
+      hasJuryContract: Boolean(juryContractId),
       hasAdminAddress: Boolean(process.env.VPAY_ADMIN_ADDRESS?.trim()),
       hasCoordinatorSigner: Boolean(process.env.VPAY_COORDINATOR_SECRET?.trim()),
     },

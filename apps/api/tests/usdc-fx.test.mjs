@@ -1337,12 +1337,14 @@ test("/policy exposes readiness diagnostics when unconfigured or registry JSON i
   const prevContracts = process.env.VPAY_ESCROW_CONTRACTS;
   const prevUsdc = process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC;
   const prevSingle = process.env.SOROBAN_ESCROW_CONTRACT_ID;
+  const prevJury = process.env.SOROBAN_JURY_CONTRACT_ID;
   const prevAdmin = process.env.VPAY_ADMIN_ADDRESS;
   const prevCoord = process.env.VPAY_COORDINATOR_SECRET;
   try {
     delete process.env.VPAY_ESCROW_CONTRACTS;
     delete process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC;
     delete process.env.SOROBAN_ESCROW_CONTRACT_ID;
+    delete process.env.SOROBAN_JURY_CONTRACT_ID;
     delete process.env.VPAY_ADMIN_ADDRESS;
     delete process.env.VPAY_COORDINATOR_SECRET;
 
@@ -1356,6 +1358,7 @@ test("/policy exposes readiness diagnostics when unconfigured or registry JSON i
       hasActiveContract: false,
       hasUsdcContract: false,
       hasXlmContract: false,
+      hasJuryContract: false,
       hasAdminAddress: false,
       hasCoordinatorSigner: false,
     });
@@ -1373,6 +1376,8 @@ test("/policy exposes readiness diagnostics when unconfigured or registry JSON i
     else delete process.env.SOROBAN_ESCROW_CONTRACT_ID_USDC;
     if (prevSingle !== undefined) process.env.SOROBAN_ESCROW_CONTRACT_ID = prevSingle;
     else delete process.env.SOROBAN_ESCROW_CONTRACT_ID;
+    if (prevJury !== undefined) process.env.SOROBAN_JURY_CONTRACT_ID = prevJury;
+    else delete process.env.SOROBAN_JURY_CONTRACT_ID;
     if (prevAdmin !== undefined) process.env.VPAY_ADMIN_ADDRESS = prevAdmin;
     else delete process.env.VPAY_ADMIN_ADDRESS;
     if (prevCoord !== undefined) process.env.VPAY_COORDINATOR_SECRET = prevCoord;

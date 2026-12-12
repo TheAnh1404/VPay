@@ -82,11 +82,24 @@ function configVoteTtl(override) {
 }
 
 function sealKey() {
-  const raw =
-    process.env.VPAY_JURY_SEAL_SECRET?.trim() ||
-    process.env.VPAY_QUOTE_SECRET?.trim() ||
-    "vpay-dev-jury-seal-secret-key-material";
-  return Buffer.from(digest("vpay-jury-seal:" + raw), "hex");
+  const candidates = [
+    process.env.VPAY_JURY_SEAL_SECRET?.trim(),
+    process.env.VPAY_QUOTE_SECRET?.trim(),
+    process.env.VPAY_WORKER_SECRET?.trim(),
+  ].filter(Boolean);
+  const strong = candidates.find((s) => s.length >= 32);
+  if (strong) {
+    return Buffer.from(digest("vpay-jury-seal:" + strong), "hex");
+  }
+  const isProd = process.env.NODE_ENV?.trim() === "production";
+  insist(
+    !isProd,
+    503,
+    "Chưa cấu hình khóa niêm phong phiếu bầu Hội đồng (>= 32 ký tự)",
+    "JURY_SEAL_SECRET_MISSING",
+  );
+  const fallback = candidates[0] || "vpay-dev-jury-seal-secret-key-material";
+  return Buffer.from(digest("vpay-jury-seal:" + fallback), "hex");
 }
 
 function encryptSealedEnvelope(payload) {
