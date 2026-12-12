@@ -1,15 +1,31 @@
 import test, { suite } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateKeyPairSync, sign } from "node:crypto";
-import { digest, now, secret } from "../lib/common.mjs";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import sdk from "@stellar/stellar-sdk";
+import { ApiError, digest, networkPassphrase, now, secret } from "../lib/common.mjs";
 import { challenge, login } from "../lib/accounts.mjs";
 import { all, closeDb, one, run } from "../lib/db.mjs";
 import { accept, create, deal, preview } from "../lib/deals.mjs";
 import { handle } from "../lib/http.mjs";
-import { redactPii } from "../lib/jury.mjs";
+import {
+  DEFAULT_FIXED_STAKE_MINOR,
+  caseIdToHashHex,
+  computeVoteCommitmentHash,
+  redactPii,
+} from "../lib/jury.mjs";
+import {
+  juryContract,
+  resetHorizonFetcher,
+  resetJuryContractProvider,
+  resetStellarClients,
+  setHorizonFetcher,
+  setJuryContractProvider,
+  usdcIssuer,
+} from "../lib/stellar.mjs";
 import { tick } from "../lib/worker.mjs";
 
 let testDir;
@@ -41,7 +57,206 @@ function makeKeypairAddress() {
       Buffer.from(digest("Stellar Signed Message:\n" + message), "hex"),
       keys.privateKey,
     ).toString("base64");
-  return { address, signChallenge };
+  const hint = sdk.Keypair.fromPublicKey(address).signatureHint();
+  const signXdr = (xdr) => {
+    const tx = sdk.TransactionBuilder.fromXDR(xdr, networkPassphrase());
+    const signature = sign(null, tx.hash(), keys.privateKey);
+    tx.signatures.push(new sdk.xdr.DecoratedSignature({ hint, signature }));
+    return tx.toXDR();
+  };
+  return { address, signChallenge, signXdr };
+}
+
+function horizonInfo(address, overrides = {}) {
+  const {
+    exists = true,
+    nativeBalanceStroops = "100000000",
+    minReserveStroops = "15000000",
+    spendableXlmStroops = "85000000",
+    hasTrustline = true,
+    authorized = true,
+    usdcBalanceMinor = "500000000",
+    receivingRoomMinor = "900000000000",
+    wrongIssuerUsdcCount = 0,
+  } = overrides;
+  return {
+    address,
+    exists,
+    asOfLedger: 1200,
+    nativeBalanceStroops,
+    minReserveStroops,
+    nativeSellingLiabilitiesStroops: "0",
+    spendableXlmStroops,
+    wrongIssuerUsdcCount,
+    usdcTrustline: {
+      exists: hasTrustline,
+      authorized,
+      authorizedToMaintainLiabilities: false,
+      clawbackEnabled: false,
+      balanceMinor: usdcBalanceMinor,
+      limitMinor: "9223372036854775807",
+      buyingLiabilitiesMinor: "0",
+      sellingLiabilitiesMinor: "0",
+      spendableMinor: usdcBalanceMinor,
+      receivingRoomMinor,
+    },
+  };
+}
+
+function createMockJuryContract() {
+  const operatorKp = makeKeypairAddress();
+  const dummyContract = new sdk.Contract(sdk.StrKey.encodeContract(Buffer.alloc(32, 7)));
+  const pendingOps = new Map();
+  const txStatus = new Map();
+  const votes = new Map(); // caseIdHex -> Map(juror -> { amount, commitment })
+  const claims = new Map(); // `${caseIdHex}:${juror}` -> bigint
+  const settled = new Set();
+
+  return {
+    contractId: dummyContract.contractId(),
+    assetCode: "USDC",
+    operator: operatorKp.address,
+    votes,
+    claims,
+    settled,
+    async prepare(caseIdHex, source, action, data = {}) {
+      const passphrase = networkPassphrase();
+      const account = new sdk.Account(source, "100");
+      const tx = new sdk.TransactionBuilder(account, {
+        fee: sdk.BASE_FEE,
+        networkPassphrase: passphrase,
+      })
+        .addOperation(
+          dummyContract.call(
+            action,
+            sdk.xdr.ScVal.scvBytes(Buffer.from(caseIdHex, "hex")),
+          ),
+        )
+        .setTimeout(120)
+        .build();
+      const hash = tx.hash().toString("hex");
+      const unsigned = tx.toXDR();
+      const signed =
+        source === operatorKp.address ? operatorKp.signXdr(unsigned) : null;
+      pendingOps.set(hash, { caseIdHex, source, action, data });
+      return {
+        hash,
+        xdr: unsigned,
+        signed,
+        expires: Number(tx.timeBounds.maxTime),
+        feeStroops: String(tx.fee),
+      };
+    },
+    verify(envelope, intent) {
+      const passphrase = networkPassphrase();
+      let tx;
+      try {
+        tx = sdk.TransactionBuilder.fromXDR(envelope, passphrase);
+      } catch {
+        throw new ApiError(400, "XDR không hợp lệ");
+      }
+      if (
+        !(tx instanceof sdk.Transaction) ||
+        tx.source !== intent.actor ||
+        tx.hash().toString("hex") !== intent.hash ||
+        !tx.signatures.some((sig) =>
+          sdk.Keypair.fromPublicKey(intent.actor).verify(tx.hash(), sig.signature()),
+        )
+      ) {
+        throw new ApiError(400, "Giao dịch đã ký khác lệnh đã lưu");
+      }
+    },
+    async send(xdr) {
+      const tx = sdk.TransactionBuilder.fromXDR(xdr, networkPassphrase());
+      const hash = tx.hash().toString("hex");
+      const op = pendingOps.get(hash);
+      if (!op) {
+        txStatus.set(hash, { status: "FAILED" });
+        return { status: "ERROR", errorResultXdr: "UNKNOWN_TX" };
+      }
+      const { caseIdHex, action, data } = op;
+      if (action === "stake_vote") {
+        if (settled.has(caseIdHex)) {
+          txStatus.set(hash, { status: "FAILED" });
+          return { status: "ERROR", errorResultXdr: "ALREADY_SETTLED" };
+        }
+        const caseVotes = votes.get(caseIdHex) ?? new Map();
+        if (caseVotes.has(data.juror)) {
+          txStatus.set(hash, { status: "FAILED" });
+          return { status: "ERROR", errorResultXdr: "ALREADY_VOTED" };
+        }
+        caseVotes.set(data.juror, {
+          amount: BigInt(data.amount),
+          commitment: data.commitment.toLowerCase(),
+        });
+        votes.set(caseIdHex, caseVotes);
+      } else if (action === "reveal_and_settle") {
+        if (settled.has(caseIdHex)) {
+          txStatus.set(hash, { status: "FAILED" });
+          return { status: "ERROR", errorResultXdr: "ALREADY_SETTLED" };
+        }
+        const caseVotes = votes.get(caseIdHex) ?? new Map();
+        let buyerVotes = 0;
+        let sellerVotes = 0;
+        const revealedByJuror = new Map();
+        for (const r of data.reveals || []) {
+          const entry = caseVotes.get(r.juror);
+          if (!entry) {
+            txStatus.set(hash, { status: "FAILED" });
+            return { status: "ERROR", errorResultXdr: "JUROR_NOT_VOTED" };
+          }
+          const preimage = Buffer.concat([
+            Buffer.from(caseIdHex, "hex"),
+            Buffer.from([Number(r.side)]),
+            Buffer.from(r.salt, "hex"),
+          ]);
+          const expected = createHash("sha256").update(preimage).digest("hex");
+          if (expected !== entry.commitment) {
+            txStatus.set(hash, { status: "FAILED" });
+            return { status: "ERROR", errorResultXdr: "COMMITMENT_MISMATCH" };
+          }
+          revealedByJuror.set(r.juror, Number(r.side));
+          if (Number(r.side) === 1) buyerVotes++;
+          else if (Number(r.side) === 2) sellerVotes++;
+        }
+        if (buyerVotes === sellerVotes) {
+          txStatus.set(hash, { status: "FAILED" });
+          return { status: "ERROR", errorResultXdr: "TIE" };
+        }
+        const winnerSide = buyerVotes > sellerVotes ? 1 : 2;
+        const winners = [];
+        let loserStaked = 0n;
+        for (const [juror, entry] of caseVotes.entries()) {
+          if (revealedByJuror.get(juror) === winnerSide) winners.push([juror, entry]);
+          else loserStaked += entry.amount;
+        }
+        const wCount = BigInt(winners.length);
+        const perWinner = loserStaked / wCount;
+        const rem = loserStaked % wCount;
+        winners.forEach(([juror, entry], idx) => {
+          const amount = entry.amount + perWinner + (BigInt(idx) < rem ? 1n : 0n);
+          claims.set(`${caseIdHex}:${juror}`, amount);
+        });
+        settled.add(caseIdHex);
+      } else if (action === "claim") {
+        const key = `${caseIdHex}:${data.juror}`;
+        const amt = claims.get(key) ?? 0n;
+        if (amt <= 0n) {
+          txStatus.set(hash, { status: "FAILED" });
+          return { status: "ERROR", errorResultXdr: "NOTHING_TO_CLAIM" };
+        }
+        claims.delete(key);
+      }
+      txStatus.set(hash, { status: "SUCCESS", ledger: 500 });
+      return { status: "PENDING", hash };
+    },
+    async status(hash) {
+      return txStatus.get(hash) ?? { status: "NOT_FOUND" };
+    },
+    async claimable(caseIdHex, jurorAddress) {
+      return (claims.get(`${caseIdHex}:${jurorAddress}`) ?? 0n).toString();
+    },
+  };
 }
 
 async function walletIdentity() {
@@ -113,6 +328,7 @@ async function createLinkedAccount(email, name, { kycStatus = "VERIFIED" } = {})
     email,
     name,
     address: kp.address,
+    signXdr: kp.signXdr,
     token,
     authenticated: now(),
   };
@@ -185,7 +401,7 @@ async function seedDisputedDeal(sellerAcct, buyerAcct, opts = {}) {
   return { dealId: res.id, evidenceId: evId };
 }
 
-async function makeEligibleReadyJuror(index, counterPartyAddr, stakeMinor = "150000000") {
+async function makeEligibleReadyJuror(index, counterPartyAddr) {
   const juror = await createLinkedAccount(
     `juror-${index}-${secret().slice(0, 6)}@vpay.test`,
     `Thẩm phán ${index}`,
@@ -195,41 +411,86 @@ async function makeEligibleReadyJuror(index, counterPartyAddr, stakeMinor = "150
 
   const readyRes = await http("jury/profile/ready", juror, { ready: true });
   assert.equal(readyRes.status, 200);
-  const depRes = await http("jury/stake/deposit", juror, {
-    amountMinor: stakeMinor,
-    requestId: "dep-" + secret().slice(0, 12),
-  });
-  assert.equal(depRes.status, 200);
   return juror;
+}
+
+async function voteOnchainViaHttp(caseId, juror, choice) {
+  const salt = secret();
+  const commitmentHash = computeVoteCommitmentHash(caseId, choice, salt);
+  const prepRes = await http(`jury/cases/${caseId}/vote/prepare`, juror, {
+    walletAddress: juror.address,
+    commitmentHash,
+  });
+  assert.equal(prepRes.status, 200);
+  const prep = await prepRes.json();
+  assert.equal(prep.stakeMinor, DEFAULT_FIXED_STAKE_MINOR);
+  const signedXdr = juror.signXdr(prep.xdr);
+  const subRes = await http(`jury/cases/${caseId}/vote/submit`, juror, {
+    walletAddress: juror.address,
+    hash: prep.hash,
+    signedXdr,
+    choice,
+    salt,
+    commitmentHash,
+  });
+  assert.equal(subRes.status, 200);
+  return subRes.json();
+}
+
+async function claimRewardViaHttp(caseId, juror) {
+  const prepRes = await http(`jury/cases/${caseId}/claim/prepare`, juror, {
+    walletAddress: juror.address,
+  });
+  assert.equal(prepRes.status, 200);
+  const prep = await prepRes.json();
+  const signedXdr = juror.signXdr(prep.xdr);
+  const subRes = await http(`jury/cases/${caseId}/claim/submit`, juror, {
+    walletAddress: juror.address,
+    hash: prep.hash,
+    signedXdr,
+  });
+  assert.equal(subRes.status, 200);
+  return subRes.json();
 }
 
 suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
   let prevDb;
   let prevInviteTtl;
   let prevVoteTtl;
+  let prevPollMs;
   let seller;
   let buyer;
   let counterParty;
   let walletOnly;
   let jurors = [];
+  let horizonOverrides = new Map();
+  let mockContract;
 
   test.before(async () => {
     prevDb = process.env.VPAY_DB;
     prevInviteTtl = process.env.VPAY_JURY_INVITE_TTL;
     prevVoteTtl = process.env.VPAY_JURY_VOTE_TTL;
+    prevPollMs = process.env.VPAY_SOROBAN_POLL_MS;
     await closeDb();
     delete process.env.DATABASE_URL;
     testDir = mkdtempSync(join(tmpdir(), "vpay-jury-test-"));
     process.env.VPAY_DB = join(testDir, "jury.sqlite");
     process.env.VPAY_JURY_INVITE_TTL = "900";
     process.env.VPAY_JURY_VOTE_TTL = "86400";
+    process.env.VPAY_SOROBAN_POLL_MS = "0";
+
+    mockContract = createMockJuryContract();
+    setJuryContractProvider(async () => mockContract);
+    setHorizonFetcher(async (address) =>
+      horizonInfo(address, horizonOverrides.get(address) || {}),
+    );
 
     walletOnly = await walletIdentity();
     counterParty = await createLinkedAccount("counter@vpay.test", "Đối tác Đối chứng");
     seller = await createLinkedAccount("seller-main@vpay.test", "Nguyễn Văn Bán");
     buyer = await createLinkedAccount("buyer-main@vpay.test", "Trần Thị Mua");
 
-    // Seed 15 eligible ready jurors sequentially (respecting scrypt concurrency guard)
+    // Seed 15 eligible ready jurors sequentially (zero DB pre-deposit required!)
     jurors = [];
     for (let i = 1; i <= 15; i++) {
       jurors.push(await makeEligibleReadyJuror(i, counterParty.address));
@@ -237,6 +498,9 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
   });
 
   test.after(async () => {
+    resetHorizonFetcher();
+    resetJuryContractProvider();
+    resetStellarClients();
     await closeDb();
     if (prevDb === undefined) delete process.env.VPAY_DB;
     else process.env.VPAY_DB = prevDb;
@@ -244,6 +508,8 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     else process.env.VPAY_JURY_INVITE_TTL = prevInviteTtl;
     if (prevVoteTtl === undefined) delete process.env.VPAY_JURY_VOTE_TTL;
     else process.env.VPAY_JURY_VOTE_TTL = prevVoteTtl;
+    if (prevPollMs === undefined) delete process.env.VPAY_SOROBAN_POLL_MS;
+    else process.env.VPAY_SOROBAN_POLL_MS = prevPollMs;
     rmSync(testDir, { recursive: true, force: true });
   });
 
@@ -278,11 +544,13 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.equal(profEligible.eligible, true);
     assert.equal(profEligible.completedDealsCount, 1);
 
-    // Ready toggle works
+    // Ready toggle works without needing DB pre-deposit
     const readyOn = await (await http("jury/profile/ready", kycNoTx, { ready: true })).json();
     assert.equal(readyOn.isReady, true);
+    assert.equal(readyOn.fixedStakeMinor, "20000000");
+    assert.equal(readyOn.availableStakeMinor, "0");
 
-    // Idempotent deposit & withdraw
+    // Idempotent deposit & withdraw (legacy balance endpoints remain functional)
     const depReq = "dep-idemp-" + secret().slice(0, 8);
     const d1 = await (
       await http("jury/stake/deposit", kycNoTx, { amountMinor: "200000000", requestId: depReq })
@@ -319,14 +587,12 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     await http("jury/profile/ready", kycNoTx, { ready: false });
   });
 
-  test("escalates dispute with PII masking, CSPRNG 9-juror selection, anti-self-pick, and 9-0 consensus reward + release", async () => {
-    // Also give buyer & seller completed deals + ready + stake to prove anti-conflict excludes them!
+  test("escalates dispute with PII masking, CSPRNG 9-juror selection without DB pre-deposit, preflight checks, 9-0 on-chain vote stake & self-claim", async () => {
+    // Give buyer & seller completed deals + ready to prove anti-conflict excludes them!
     await seedCompletedDeal(seller.address, counterParty.address);
     await seedCompletedDeal(buyer.address, counterParty.address);
     await http("jury/profile/ready", seller, { ready: true });
-    await http("jury/stake/deposit", seller, { amountMinor: "200000000", requestId: secret().slice(0, 12) });
     await http("jury/profile/ready", buyer, { ready: true });
-    await http("jury/stake/deposit", buyer, { amountMinor: "200000000", requestId: secret().slice(0, 12) });
 
     const { dealId, evidenceId } = await seedDisputedDeal(seller, buyer, {
       title: "Điện thoại iPhone 15 của Nguyễn Văn Bán",
@@ -394,30 +660,17 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.equal(eng1.bookmarkCount, 1);
     assert.deepEqual(eng1.myEngagements, ["BOOKMARK"]);
 
-    // All 9 assigned jurors check invitations & accept (locking 100_000_000 minor each)
+    // All 9 assigned jurors accept WITHOUT needing DB pre-deposit (stakeLockedMinor === "0")
     for (let i = 0; i < assignedJurors.length; i++) {
       const j = assignedJurors[i];
       const invs = await (await http("jury/invitations", j)).json();
       assert.ok(invs.items.some((x) => x.caseId === created.caseId));
       const acc = await (await http(`jury/invitations/${created.caseId}/accept`, j, {})).json();
       assert.equal(acc.assignmentStatus, "ACCEPTED");
-      assert.equal(acc.stakeLockedMinor, "100000000");
+      assert.equal(acc.stakeLockedMinor, "0");
+      assert.equal(acc.fixedStakeMinor, "20000000");
       assert.equal(acc.status, i === 8 ? "Voting_Hidden" : "Juror_Selection");
     }
-
-    // Cannot withdraw locked stake
-    const j0Profile = await (await http("jury/profile", assignedJurors[0])).json();
-    assert.equal(j0Profile.lockedStakeMinor, "100000000");
-    assert.equal(j0Profile.availableStakeMinor, "50000000");
-    assert.equal(
-      (
-        await http("jury/stake/withdraw", assignedJurors[0], {
-          amountMinor: "100000000",
-          requestId: "locked-wd-" + secret().slice(0, 6),
-        })
-      ).status,
-      409,
-    );
 
     // Enter Blind Courtroom & check evidence redaction metadata + watermark
     const court0 = await (await http(`jury/cases/${created.caseId}/courtroom`, assignedJurors[0])).json();
@@ -426,6 +679,8 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.ok(court0.evidence[0].redactionMeta.blurredRegions.length >= 1);
     assert.equal(court0.evidence[0].name.includes("0987654321"), false);
     assert.equal(court0.revealedOutcome, null);
+    assert.equal(court0.claimStatus, "NONE");
+    assert.equal(court0.fixedStakeMinor, "20000000");
 
     // Stream evidence bytes as assigned juror (200) vs unassigned juror (403)
     const evResp = await http(
@@ -438,29 +693,54 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
       403,
     );
 
-    // 8 jurors commit SELLER votes -> still Voting_Hidden, zero vote direction leak!
+    // Preflight checks: missing trustline, insufficient USDC (< 2 USDC), insufficient XLM (< 0.1 XLM), then OK
+    const j0 = assignedJurors[0];
+    horizonOverrides.set(j0.address, { hasTrustline: false });
+    const pfNoTrust = await (
+      await http(`jury/cases/${created.caseId}/vote/preflight?walletAddress=${j0.address}`, j0)
+    ).json();
+    assert.equal(pfNoTrust.ok, false);
+    assert.equal(pfNoTrust.errorCode, "TRUSTLINE_MISSING");
+
+    horizonOverrides.set(j0.address, { usdcBalanceMinor: "19999999" });
+    const pfLowUsdc = await (
+      await http(`jury/cases/${created.caseId}/vote/preflight?walletAddress=${j0.address}`, j0)
+    ).json();
+    assert.equal(pfLowUsdc.ok, false);
+    assert.equal(pfLowUsdc.errorCode, "INSUFFICIENT_USDC");
+
+    horizonOverrides.set(j0.address, { spendableXlmStroops: "500000" });
+    const pfLowXlm = await (
+      await http(`jury/cases/${created.caseId}/vote/preflight?walletAddress=${j0.address}`, j0)
+    ).json();
+    assert.equal(pfLowXlm.ok, false);
+    assert.equal(pfLowXlm.errorCode, "INSUFFICIENT_XLM_RESERVE_OR_FEE");
+
+    horizonOverrides.delete(j0.address);
+    const pfOk = await (
+      await http(`jury/cases/${created.caseId}/vote/preflight?walletAddress=${j0.address}`, j0)
+    ).json();
+    assert.equal(pfOk.ok, true);
+    assert.equal(pfOk.stakeMinor, "20000000");
+
+    // 8 jurors stake 2 USDC & commit SELLER on-chain -> still Voting_Hidden, zero vote direction leak!
     for (let i = 0; i < 8; i++) {
-      const j = assignedJurors[i];
-      const salt = "salt-" + i + "-" + secret().slice(0, 8);
-      const commitmentHash = digest(`${created.caseId}:${j.id}:SELLER:${salt}`);
-      const cRes = await (
-        await http(`jury/cases/${created.caseId}/commit-vote`, j, {
-          commitmentHash,
-          choice: "SELLER",
-          salt,
-        })
-      ).json();
+      const cRes = await voteOnchainViaHttp(created.caseId, assignedJurors[i], "SELLER");
       assert.equal(cRes.caseStatus, "Voting_Hidden");
       assert.equal(cRes.autoTallied, false);
+      assert.equal(cRes.stakeMinor, "20000000");
+      assert.ok(/^[0-9a-f]{64}$/.test(cRes.stakeTxHash));
     }
 
-    // Verify revealed_choice in DB is strictly NULL during Voting_Hidden
+    // Verify revealed_choice in DB is strictly NULL during Voting_Hidden, and stake_tx_hash/wallet_address persisted
     const hiddenRows = await all(
-      "SELECT revealed_choice FROM jury_votes_commit WHERE case_id=?",
+      "SELECT revealed_choice, stake_minor, stake_tx_hash, wallet_address FROM jury_votes_commit WHERE case_id=?",
       created.caseId,
     );
     assert.equal(hiddenRows.length, 8);
     assert.ok(hiddenRows.every((r) => r.revealed_choice === null));
+    assert.ok(hiddenRows.every((r) => r.stake_minor === "20000000"));
+    assert.ok(hiddenRows.every((r) => Boolean(r.stake_tx_hash && r.wallet_address)));
 
     // Buyer checks status: sees committedCount=8, NO winnerSide or vote split
     const midStatus = await (await http(`jury/cases/${created.caseId}/status`, buyer)).json();
@@ -470,34 +750,47 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.equal(midStatus.buyerVotes, null);
     assert.equal(midStatus.sellerVotes, null);
 
-    // 9th juror commits SELLER -> auto-reveals & resolves 9-0!
-    const j8 = assignedJurors[8];
-    const salt8 = "salt-8-" + secret().slice(0, 8);
-    const hash8 = digest(`${created.caseId}:${j8.id}:SELLER:${salt8}`);
-    const finalCommit = await (
-      await http(`jury/cases/${created.caseId}/commit-vote`, j8, {
-        commitmentHash: hash8,
-        choice: "SELLER",
-        salt: salt8,
-      })
-    ).json();
+    // 9th juror stakes 2 USDC & commits SELLER -> auto-reveals & settles on-chain 9-0!
+    const finalCommit = await voteOnchainViaHttp(created.caseId, assignedJurors[8], "SELLER");
     assert.equal(finalCommit.caseStatus, "Resolved");
     assert.equal(finalCommit.autoTallied, true);
+    assert.ok(mockContract.settled.has(caseIdToHashHex(created.caseId)));
 
-    // Verify 9-0 financial math: 45_000_000 / 9 = 5_000_000 each + stake unlocked + rep 115
+    // Verify 9-0 state: each juror has claimStatus='CLAIMABLE', claimableMinor='20000000', rep=115; then claims!
     for (const j of assignedJurors) {
+      const courtAfter = await (await http(`jury/cases/${created.caseId}/courtroom`, j)).json();
+      assert.equal(courtAfter.stakeMinor, "20000000");
+      assert.ok(courtAfter.stakeTxHash);
+      assert.equal(courtAfter.claimStatus, "CLAIMABLE");
+      assert.equal(courtAfter.claimableMinor, "20000000");
+      assert.equal(courtAfter.claimTxHash, null);
+      assert.equal(courtAfter.voteWalletAddress, j.address);
+
+      const claimRes = await claimRewardViaHttp(created.caseId, j);
+      assert.equal(claimRes.claimStatus, "CLAIMED");
+      assert.equal(claimRes.claimedMinor, "20000000");
+      assert.ok(/^[0-9a-f]{64}$/.test(claimRes.claimTxHash));
+
+      // Double-claim is rejected
+      const dupClaim = await http(`jury/cases/${created.caseId}/claim/prepare`, j, {
+        walletAddress: j.address,
+      });
+      assert.equal(dupClaim.status, 409);
+
       const prof = await (await http("jury/profile", j)).json();
       assert.equal(prof.lockedStakeMinor, "0");
-      assert.equal(prof.availableStakeMinor, "155000000"); // 150M + 5M guaranteed reward
-      assert.equal(prof.totalEarnedMinor, "5000000");
+      assert.equal(prof.totalEarnedMinor, "0");
       assert.equal(prof.reputationScore, 115);
 
       const hist = await (await http("jury/history", j)).json();
       const item = hist.items.find((x) => x.caseId === created.caseId);
       assert.equal(item.voteSplit, "9-0");
       assert.equal(item.isUnanimous, true);
-      assert.equal(item.baseRewardMinor, "5000000");
-      assert.equal(item.slashingBonusMinor, "0");
+      assert.equal(item.stakeMinor, "20000000");
+      assert.equal(item.claimStatus, "CLAIMED");
+      assert.equal(item.claimableMinor, "0");
+      assert.equal(item.claimTxHash, claimRes.claimTxHash);
+      assert.equal(item.voteWalletAddress, j.address);
       assert.equal(item.reputationDelta, 15);
     }
 
@@ -518,7 +811,7 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     await http("jury/profile/ready", buyer, { ready: false });
   });
 
-  test("handles 7-2 split vote with minority slashing distributed to majority and Buyer Pending_Return settlement hook", async () => {
+  test("handles 6-3 on-chain split vote with minority 2 USDC slashing distributed to majority + self-claim + Buyer Pending_Return", async () => {
     const { dealId } = await seedDisputedDeal(seller, buyer, {
       title: "Đồng hồ cơ Thụy Sĩ bị trầy xước",
       amount: "200000000",
@@ -544,82 +837,59 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
       await http(`jury/invitations/${created.caseId}/accept`, j, {});
     }
 
-    // Snapshot balances before voting resolution
-    const beforeAvail = new Map();
     const beforeRep = new Map();
+    const beforeEarned = new Map();
     for (const j of panel) {
       const p = await (await http("jury/profile", j)).json();
-      beforeAvail.set(j.id, BigInt(p.availableStakeMinor));
       beforeRep.set(j.id, p.reputationScore);
+      beforeEarned.set(j.id, BigInt(p.totalEarnedMinor));
     }
 
-    // First 6 jurors commit BUYER (auto-seal), 7th juror uses manual hash-only commit!
+    // 6 jurors stake 2 USDC & vote BUYER (majority); 3 jurors stake 2 USDC & vote SELLER (minority)
     for (let i = 0; i < 6; i++) {
-      const j = panel[i];
-      const salt = "s-" + i;
-      await http(`jury/cases/${created.caseId}/commit-vote`, j, {
-        commitmentHash: digest(`${created.caseId}:${j.id}:BUYER:${salt}`),
-        choice: "BUYER",
-        salt,
-      });
+      await voteOnchainViaHttp(created.caseId, panel[i], "BUYER");
     }
-    const manualSalt = "manual-secret-salt";
-    const manualHash = digest(`${created.caseId}:${panel[6].id}:BUYER:${manualSalt}`);
-    await http(`jury/cases/${created.caseId}/commit-vote`, panel[6], {
-      commitmentHash: manualHash,
-    });
-
-    // Last 2 jurors commit SELLER (minority) -> triggers Tallying (awaiting manual reveal)
-    for (let i = 7; i < 9; i++) {
-      const j = panel[i];
-      const salt = "s-" + i;
-      const res = await (
-        await http(`jury/cases/${created.caseId}/commit-vote`, j, {
-          commitmentHash: digest(`${created.caseId}:${j.id}:SELLER:${salt}`),
-          choice: "SELLER",
-          salt,
-        })
-      ).json();
-      if (i === 8) assert.equal(res.caseStatus, "Tallying");
+    for (let i = 6; i < 9; i++) {
+      const res = await voteOnchainViaHttp(created.caseId, panel[i], "SELLER");
+      if (i === 8) assert.equal(res.caseStatus, "Resolved");
     }
-
-    // Wrong salt on manual reveal -> 400
-    assert.equal(
-      (
-        await http(`jury/cases/${created.caseId}/reveal`, panel[6], {
-          choice: "BUYER",
-          salt: "wrong-salt",
-        })
-      ).status,
-      400,
-    );
-
-    // Valid manual reveal resolves 7-2 BUYER!
-    const revRes = await (
-      await http(`jury/cases/${created.caseId}/reveal`, panel[6], {
-        choice: "BUYER",
-        salt: manualSalt,
-      })
-    ).json();
-    assert.equal(revRes.status, "Resolved");
-    assert.equal(revRes.winnerSide, "BUYER");
 
     // Math check:
-    // Reward pool = 45_000_000n (fee) + 2 * 100_000_000n (minority slashed) = 245_000_000n
-    // 7 majority jurors each earn 245_000_000n / 7n = 35_000_000n (+100M unlocked = +135M available)
-    for (let i = 0; i < 7; i++) {
+    // 3 losers * 20_000_000n (2 USDC) = 60_000_000n loser pool
+    // 6 winners each get 20_000_000n stake + (60_000_000n / 6n = 10_000_000n) reward = 30_000_000n (3 USDC) claimable!
+    for (let i = 0; i < 6; i++) {
       const j = panel[i];
+      const court = await (await http(`jury/cases/${created.caseId}/courtroom`, j)).json();
+      assert.equal(court.claimStatus, "CLAIMABLE");
+      assert.equal(court.claimableMinor, "30000000");
+
+      const claimRes = await claimRewardViaHttp(created.caseId, j);
+      assert.equal(claimRes.claimStatus, "CLAIMED");
+      assert.equal(claimRes.claimedMinor, "30000000");
+      assert.equal(claimRes.rewardMinor, "10000000");
+
       const prof = await (await http("jury/profile", j)).json();
-      assert.equal(BigInt(prof.availableStakeMinor), beforeAvail.get(j.id) + 135_000_000n);
+      assert.equal(BigInt(prof.totalEarnedMinor), beforeEarned.get(j.id) + 10_000_000n);
       assert.equal(prof.reputationScore, beforeRep.get(j.id) + 10);
     }
-    // 2 minority jurors lose 100M stake & -15 rep
-    for (let i = 7; i < 9; i++) {
+
+    // 3 minority jurors are SLASHED (lose 2 USDC stake, -15 rep, cannot claim)
+    for (let i = 6; i < 9; i++) {
       const j = panel[i];
       const prof = await (await http("jury/profile", j)).json();
-      assert.equal(BigInt(prof.availableStakeMinor), beforeAvail.get(j.id));
-      assert.equal(BigInt(prof.totalSlashedMinor) >= 100_000_000n, true);
+      assert.equal(BigInt(prof.totalSlashedMinor) >= 20_000_000n, true);
       assert.equal(prof.reputationScore, Math.max(0, beforeRep.get(j.id) - 15));
+
+      const loserClaim = await http(`jury/cases/${created.caseId}/claim/prepare`, j, {
+        walletAddress: j.address,
+      });
+      assert.equal(loserClaim.status, 409);
+
+      const hist = await (await http("jury/history", j)).json();
+      const item = hist.items.find((x) => x.caseId === created.caseId);
+      assert.equal(item.claimStatus, "SLASHED");
+      assert.equal(item.slashedMinor, "20000000");
+      assert.equal(item.claimableMinor, "0");
     }
 
     // Settlement hook: Buyer wins on Disputed -> Pending_Return (deals.phase = 'ReturnRequired')
@@ -629,7 +899,7 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.ok(updatedDeal.deadline > now());
   });
 
-  test("handles invitation decline, invite TTL expiry, and voting timeout reassignment with access revocation and slashing", async () => {
+  test("handles invitation decline, invite TTL expiry, and voting timeout reassignment with access revocation and legacy manual reveal compatibility", async () => {
     const { dealId, evidenceId } = await seedDisputedDeal(seller, buyer, {
       title: "Tai nghe Sony XM5 — Kiểm tra timeout",
       contract: "C_ONCHAIN_MOCK_CONTRACT_123",
@@ -692,15 +962,9 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     const statusVoting = await (await http(`jury/cases/${created.caseId}/status`, buyer)).json();
     assert.equal(statusVoting.status, "Voting_Hidden");
 
-    // 3. First 8 commit BUYER; 9th juror (activePanel[8]) does NOT commit and voting_deadline expires
+    // 3. First 8 stake & vote BUYER on-chain; 9th juror (activePanel[8]) does NOT vote and voting_deadline expires
     for (let i = 0; i < 8; i++) {
-      const j = activePanel[i];
-      const salt = "to-s-" + i;
-      await http(`jury/cases/${created.caseId}/commit-vote`, j, {
-        commitmentHash: digest(`${created.caseId}:${j.id}:BUYER:${salt}`),
-        choice: "BUYER",
-        salt,
-      });
+      await voteOnchainViaHttp(created.caseId, activePanel[i], "BUYER");
     }
     const noShowJuror = activePanel[8];
     const noShowProfBefore = await (await http("jury/profile", noShowJuror)).json();
@@ -708,7 +972,7 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     await run("UPDATE jury_cases SET voting_deadline=? WHERE id=?", now() - 10, created.caseId);
     await tick();
 
-    // No-show juror is TIMED_OUT, stake slashed, evidence access revoked (403)
+    // No-show juror is TIMED_OUT, stake_status='SLASHED', evidence/preflight access revoked (403)
     const noShowAssign = await one(
       "SELECT status, stake_status, access_revoked_at FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
       created.caseId,
@@ -719,18 +983,18 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.ok(noShowAssign.access_revoked_at > 0);
     assert.equal((await http(`jury/cases/${created.caseId}/courtroom`, noShowJuror)).status, 403);
     assert.equal(
+      (await http(`jury/cases/${created.caseId}/vote/preflight`, noShowJuror)).status,
+      403,
+    );
+    assert.equal(
       (await http(`jury/cases/${created.caseId}/evidence/${evidenceId}`, noShowJuror)).status,
       403,
     );
 
     const noShowProfAfter = await (await http("jury/profile", noShowJuror)).json();
     assert.equal(noShowProfAfter.reputationScore, Math.max(0, noShowProfBefore.reputationScore - 20));
-    assert.equal(
-      BigInt(noShowProfAfter.totalSlashedMinor),
-      BigInt(noShowProfBefore.totalSlashedMinor) + 100_000_000n,
-    );
 
-    // Replacement juror was invited! Find them, accept, and commit BUYER -> resolves with slashed_pool_minor distributed!
+    // Replacement juror was invited! Find them, accept, and vote BUYER on-chain -> resolves 9-0!
     const replacementRow = await one(
       "SELECT juror_account_id FROM jury_assignments WHERE case_id=? AND status='INVITED'",
       created.caseId,
@@ -740,14 +1004,7 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.ok(replacementJuror);
 
     await http(`jury/invitations/${created.caseId}/accept`, replacementJuror, {});
-    const repSalt = "rep-salt";
-    const finalRes = await (
-      await http(`jury/cases/${created.caseId}/commit-vote`, replacementJuror, {
-        commitmentHash: digest(`${created.caseId}:${replacementJuror.id}:BUYER:${repSalt}`),
-        choice: "BUYER",
-        salt: repSalt,
-      })
-    ).json();
+    const finalRes = await voteOnchainViaHttp(created.caseId, replacementJuror, "BUYER");
     assert.equal(finalRes.caseStatus, "Resolved");
 
     // Verify on-chain deal kept PENDING_ONCHAIN_EXECUTION settlement status
@@ -755,10 +1012,11 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.equal(resolvedCase.winner_side, "BUYER");
     assert.equal(resolvedCase.settlement_action, "PENDING_RETURN");
     assert.equal(resolvedCase.settlement_status, "PENDING_ONCHAIN_EXECUTION");
-    // Slashed 100M from no-show + 45M fee = 145M distributed across 9 majority jurors -> 16_111_111n each (+1n remainder to first)
+
     const repHistory = await (await http("jury/history", replacementJuror)).json();
     const repItem = repHistory.items.find((x) => x.caseId === created.caseId);
-    assert.equal(BigInt(repItem.totalEarnedMinor) >= 16_111_111n, true);
+    assert.equal(repItem.claimStatus, "CLAIMABLE");
+    assert.equal(repItem.claimableMinor, "20000000");
   });
 
   test("ReturnDisputed buyer win triggers REFUND_TO_BUYER, feed assigned/search/engagement, and reassign>=3 quorum tally", async () => {
@@ -808,18 +1066,12 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.equal(followRes.followCount, 1);
     assert.deepEqual(followRes.myEngagements.sort(), ["FOLLOW", "HELPFUL"]);
 
-    // Accept all 9, commit 6 BUYER votes, simulate reassign_count = 2 -> 3rd timeout triggers quorum tally!
+    // Accept all 9, vote 6 BUYER on-chain, simulate reassign_count = 2 -> 3rd timeout triggers quorum tally!
     for (const j of panel) {
       await http(`jury/invitations/${created.caseId}/accept`, j, {});
     }
     for (let i = 0; i < 6; i++) {
-      const j = panel[i];
-      const salt = "ret-s-" + i;
-      await http(`jury/cases/${created.caseId}/commit-vote`, j, {
-        commitmentHash: digest(`${created.caseId}:${j.id}:BUYER:${salt}`),
-        choice: "BUYER",
-        salt,
-      });
+      await voteOnchainViaHttp(created.caseId, panel[i], "BUYER");
     }
     await run(
       "UPDATE jury_cases SET reassign_count=2, voting_deadline=? WHERE id=?",
@@ -838,7 +1090,7 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.equal(updatedDeal.buyer_share, "120000000");
   });
 
-  test("redactPii unit check masks Vietnamese phones, emails, CCCD, addresses, wallets, and names", () => {
+  test("redactPii and 65-byte shared commitment hash spec match Soroban & WebCrypto", () => {
     const res = redactPii(
       "Anh Trần Văn A (0901.234.567 / +84 912 345 678) ở số nhà 45 đường Lê Lợi, Phường Bến Nghé, Quận 1, TP.HCM, CCCD: 079098001122, mail test.user@vpay.vn",
       [{ role: "BUYER", name: "Trần Văn A" }],
@@ -850,5 +1102,255 @@ suite("Decentralized 9-Juror Arbitration & Social Feed", () => {
     assert.equal(res.text.includes("test.user@vpay.vn"), false);
     assert.equal(res.text.includes("Trần Văn A"), false);
     assert.ok(res.piiMaskedCount >= 5);
+
+    // 65-byte SHA-256 preimage verification
+    const caseId = "case-65byte-spec-test";
+    const saltHex = "ab".repeat(32);
+    const caseBytes = createHash("sha256").update(Buffer.from(caseId, "utf8")).digest();
+    const expectedBuyer = createHash("sha256")
+      .update(Buffer.concat([caseBytes, Buffer.from([1]), Buffer.from(saltHex, "hex")]))
+      .digest("hex");
+    const expectedSeller = createHash("sha256")
+      .update(Buffer.concat([caseBytes, Buffer.from([2]), Buffer.from(saltHex, "hex")]))
+      .digest("hex");
+    assert.equal(computeVoteCommitmentHash(caseId, "BUYER", saltHex), expectedBuyer);
+    assert.equal(computeVoteCommitmentHash(caseId, "SELLER", saltHex), expectedSeller);
+    assert.equal(caseIdToHashHex(caseId), caseBytes.toString("hex"));
+  });
+
+  test("juryContract() verifies on-ledger config, prepares stake_vote with coordinator auth, reveal_and_settle alphabetical ScMap, claim, and claimable", async (t) => {
+    const saved = {
+      STELLAR_RPC_URL: process.env.STELLAR_RPC_URL,
+      STELLAR_RPC_FALLBACK_URL: process.env.STELLAR_RPC_FALLBACK_URL,
+      VPAY_COORDINATOR_SECRET: process.env.VPAY_COORDINATOR_SECRET,
+      VPAY_ADMIN_ADDRESS: process.env.VPAY_ADMIN_ADDRESS,
+      SOROBAN_JURY_CONTRACT_ID: process.env.SOROBAN_JURY_CONTRACT_ID,
+    };
+    const coord = sdk.Keypair.random();
+    const adminKp = sdk.Keypair.random();
+    const jurorKp = sdk.Keypair.random();
+    const contractId = "CA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJUWDA";
+    const usdcTokenContract = new sdk.Asset("USDC", usdcIssuer()).contractId(networkPassphrase());
+
+    const configVal = sdk.xdr.ScVal.scvMap([
+      new sdk.xdr.ScMapEntry({
+        key: sdk.xdr.ScVal.scvSymbol("admin"),
+        val: new sdk.Address(adminKp.publicKey()).toScVal(),
+      }),
+      new sdk.xdr.ScMapEntry({
+        key: sdk.xdr.ScVal.scvSymbol("coordinator"),
+        val: new sdk.Address(coord.publicKey()).toScVal(),
+      }),
+      new sdk.xdr.ScMapEntry({
+        key: sdk.xdr.ScVal.scvSymbol("token"),
+        val: new sdk.Address(usdcTokenContract).toScVal(),
+      }),
+    ]);
+    const instanceEntry = sdk.xdr.LedgerEntryData.contractData(
+      new sdk.xdr.ContractDataEntry({
+        ext: new sdk.xdr.ExtensionPoint(0),
+        contract: new sdk.Address(contractId).toScAddress(),
+        key: sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: sdk.xdr.ContractDataDurability.persistent(),
+        val: sdk.xdr.ScVal.scvContractInstance(
+          new sdk.xdr.ScContractInstance({
+            executable: sdk.xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [
+              new sdk.xdr.ScMapEntry({
+                key: sdk.xdr.ScVal.scvSymbol("config"),
+                val: configVal,
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+
+    const accountEntry = (addr) =>
+      sdk.xdr.LedgerEntryData.account(
+        new sdk.xdr.AccountEntry({
+          accountId: sdk.Keypair.fromPublicKey(addr).xdrPublicKey(),
+          balance: sdk.xdr.Int64.fromString("1000000000"),
+          seqNum: sdk.xdr.SequenceNumber.fromString("100"),
+          numSubEntries: 0,
+          inflationDest: null,
+          flags: 0,
+          homeDomain: "",
+          thresholds: Buffer.from([1, 0, 0, 0]),
+          signers: [],
+          ext: new sdk.xdr.AccountEntryExt(0),
+        }),
+      );
+
+    let lastRevealTxXdr = null;
+
+    const rpcServer = createServer(async (req, res) => {
+      const sendJson = (status, payload) => {
+        res.writeHead(status, { "content-type": "application/json", connection: "close" });
+        res.end(JSON.stringify(payload));
+      };
+      try {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        if (body.method === "getNetwork") {
+          sendJson(200, {
+            jsonrpc: "2.0",
+            id: 1,
+            result: { friendbotUrl: "", passphrase: networkPassphrase(), protocolVersion: 22 },
+          });
+          return;
+        }
+        if (body.method === "getLedgerEntries") {
+          const keyXdr = body.params.keys[0];
+          const lk = sdk.xdr.LedgerKey.fromXDR(keyXdr, "base64");
+          let entryData;
+          if (lk.switch().name === "account") {
+            const addr = sdk.StrKey.encodeEd25519PublicKey(
+              lk.account().accountId().ed25519(),
+            );
+            entryData = accountEntry(addr);
+          } else {
+            entryData = instanceEntry;
+          }
+          sendJson(200, {
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              latestLedger: 500,
+              entries: [
+                {
+                  key: keyXdr,
+                  xdr: entryData.toXDR("base64"),
+                  lastModifiedLedgerSeq: 499,
+                  liveUntilLedgerSeq: 600000,
+                },
+              ],
+            },
+          });
+          return;
+        }
+        if (body.method === "simulateTransaction") {
+          const tx = sdk.TransactionBuilder.fromXDR(body.params.transaction, networkPassphrase());
+          const invokeOp = tx.operations[0];
+          const fnName = invokeOp.func.invokeContract().functionName().toString();
+          const fnArgs = invokeOp.func.invokeContract().args();
+          let auth = [];
+          let retval = sdk.xdr.ScVal.scvVoid();
+          if (fnName === "stake_vote") {
+            const coordAuth = new sdk.xdr.SorobanAuthorizationEntry({
+              credentials: sdk.xdr.SorobanCredentials.sorobanCredentialsAddress(
+                new sdk.xdr.SorobanAddressCredentials({
+                  address: new sdk.Address(coord.publicKey()).toScAddress(),
+                  nonce: sdk.xdr.Int64.fromString("42"),
+                  signatureExpirationLedger: 500,
+                  signature: sdk.xdr.ScVal.scvVec([]),
+                }),
+              ),
+              rootInvocation: new sdk.xdr.SorobanAuthorizedInvocation({
+                function: sdk.xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+                  new sdk.xdr.InvokeContractArgs({
+                    contractAddress: new sdk.Address(contractId).toScAddress(),
+                    functionName: "stake_vote",
+                    args: fnArgs,
+                  }),
+                ),
+                subInvocations: [],
+              }),
+            });
+            auth = [coordAuth.toXDR("base64")];
+          } else if (fnName === "reveal_and_settle") {
+            lastRevealTxXdr = body.params.transaction;
+          } else if (fnName === "claimable") {
+            retval = sdk.nativeToScVal(30_000_000n, { type: "i128" });
+          } else if (fnName === "claim") {
+            retval = sdk.nativeToScVal(30_000_000n, { type: "i128" });
+          }
+          sendJson(200, {
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              latestLedger: 500,
+              minResourceFee: "50000",
+              transactionData: new sdk.SorobanDataBuilder()
+                .setResourceFee(50000)
+                .build()
+                .toXDR("base64"),
+              results: [{ auth, xdr: retval.toXDR("base64") }],
+            },
+          });
+          return;
+        }
+        sendJson(200, { jsonrpc: "2.0", id: 1, result: { ok: true } });
+      } catch (err) {
+        sendJson(500, { error: String(err?.stack || err) });
+      }
+    });
+
+    await new Promise((r) => rpcServer.listen(0, "127.0.0.1", r));
+    const port = rpcServer.address().port;
+
+    resetJuryContractProvider();
+    resetStellarClients();
+    process.env.STELLAR_RPC_URL = `http://127.0.0.1:${port}`;
+    delete process.env.STELLAR_RPC_FALLBACK_URL;
+    process.env.VPAY_COORDINATOR_SECRET = coord.secret();
+    process.env.VPAY_ADMIN_ADDRESS = adminKp.publicKey();
+    process.env.SOROBAN_JURY_CONTRACT_ID = contractId;
+
+    t.after(async () => {
+      setJuryContractProvider(async () => mockContract);
+      resetStellarClients();
+      rpcServer.closeAllConnections?.();
+      await new Promise((r) => rpcServer.close(r));
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+
+    const client = await juryContract();
+    assert.equal(client.contractId, contractId);
+    assert.equal(client.operator, coord.publicKey());
+
+    const caseIdHex = caseIdToHashHex("real-rpc-test-case");
+    const saltHex = "cd".repeat(32);
+    const commitment = computeVoteCommitmentHash("real-rpc-test-case", "BUYER", saltHex);
+
+    // 1. stake_vote prepares unsigned tx with coordinator auth entry signed
+    const stakePrep = await client.prepare(caseIdHex, jurorKp.publicKey(), "stake_vote", {
+      juror: jurorKp.publicKey(),
+      amount: "20000000",
+      commitment,
+    });
+    assert.equal(stakePrep.signed, null);
+    const stakeTx = sdk.TransactionBuilder.fromXDR(stakePrep.xdr, networkPassphrase());
+    stakeTx.sign(jurorKp);
+    client.verify(stakeTx.toXDR(), { actor: jurorKp.publicKey(), hash: stakePrep.hash });
+
+    // Wrong signer fails verify()
+    const badTx = sdk.TransactionBuilder.fromXDR(stakePrep.xdr, networkPassphrase());
+    badTx.sign(adminKp);
+    assert.throws(
+      () => client.verify(badTx.toXDR(), { actor: jurorKp.publicKey(), hash: stakePrep.hash }),
+      /Giao dịch đã ký khác lệnh đã lưu/,
+    );
+
+    // 2. reveal_and_settle encodes RevealInput keys alphabetically (juror, salt, side) & signs as coordinator
+    const revealPrep = await client.prepare(caseIdHex, coord.publicKey(), "reveal_and_settle", {
+      reveals: [{ juror: jurorKp.publicKey(), side: 1, salt: saltHex }],
+    });
+    assert.ok(revealPrep.signed);
+    const rawRevealTx = sdk.TransactionBuilder.fromXDR(lastRevealTxXdr, networkPassphrase());
+    const vecVal = rawRevealTx.operations[0].func.invokeContract().args()[1].vec()[0];
+    const mapKeys = vecVal.map().map((e) => e.key().sym().toString());
+    assert.deepEqual(mapKeys, ["juror", "salt", "side"]);
+
+    // 3. claim & claimable
+    const claimPrep = await client.prepare(caseIdHex, jurorKp.publicKey(), "claim", {
+      juror: jurorKp.publicKey(),
+    });
+    assert.equal(claimPrep.signed, null);
+    assert.equal(await client.claimable(caseIdHex, jurorKp.publicKey()), "30000000");
   });
 });

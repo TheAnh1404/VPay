@@ -13,6 +13,7 @@ const clients = new Map();
 let sdkPromise = null;
 let horizonFetcher = null;
 let classicSubmitter = null;
+let juryContractProvider = null;
 
 export function setHorizonFetcher(fn) {
   horizonFetcher = fn;
@@ -28,6 +29,14 @@ export function setClassicSubmitter(fn) {
 
 export function resetClassicSubmitter() {
   classicSubmitter = null;
+}
+
+export function setJuryContractProvider(fn) {
+  juryContractProvider = fn;
+}
+
+export function resetJuryContractProvider() {
+  juryContractProvider = null;
 }
 
 export function resetStellarClients() {
@@ -458,29 +467,13 @@ export async function coordinatorXlmStatus() {
   };
 }
 
-export async function stellar(requestedContractId = null, requestedAsset = null) {
-  const key = process.env.VPAY_COORDINATOR_SECRET?.trim();
-  const adminAddr = process.env.VPAY_ADMIN_ADDRESS?.trim();
-  const cfg = await resolveContractConfig(requestedAsset, requestedContractId);
-  const contractId = cfg?.contractId;
-
-  insist(
-    contractId && key && adminAddr,
-    503,
-    "Chưa cấu hình escrow Testnet",
-  );
-
-  const sdk = await loadSdk();
-  const passphrase = networkPassphrase();
+async function createRpcRuntime(sdk, passphrase, coordinator, adminAddr) {
   const primaryRpc = rpcUrl();
   const fallbackRpc = rpcFallbackUrl();
   const rpcEndpoints =
     fallbackRpc && fallbackRpc !== primaryRpc
       ? [primaryRpc, fallbackRpc]
       : [primaryRpc];
-  const coordinator = sdk.Keypair.fromSecret(key);
-  const cacheKey = `${passphrase}|${rpcEndpoints.join(",")}|${contractId}|${adminAddr}|${coordinator.publicKey()}`;
-  if (clients.has(cacheKey)) return clients.get(cacheKey);
 
   const isLoopbackHttp = (url) => {
     try {
@@ -493,6 +486,7 @@ export async function stellar(requestedContractId = null, requestedAsset = null)
       return false;
     }
   };
+
   const servers = rpcEndpoints.map(
     (url) =>
       new sdk.rpc.Server(url, {
@@ -500,6 +494,7 @@ export async function stellar(requestedContractId = null, requestedAsset = null)
         allowHttp: isLoopbackHttp(url),
       }),
   );
+
   async function withRpcServer(op) {
     let lastErr;
     for (const srv of servers) {
@@ -510,96 +505,6 @@ export async function stellar(requestedContractId = null, requestedAsset = null)
       }
     }
     throw lastErr;
-  }
-  const contract = new sdk.Contract(contractId);
-  const endpointNetwork = await withRpcServer((s) => s.getNetwork());
-  insist(
-    endpointNetwork.passphrase === passphrase,
-    503,
-    "Stellar RPC sai mạng",
-  );
-  const instance = await withRpcServer((s) =>
-    s.getContractData(
-      contractId,
-      sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
-    ),
-  );
-  const item = instance.val
-    .contractData()
-    .val()
-    .instance()
-    .storage()
-    .find((k) => sdk.scValToNative(k.key()) === "config");
-  const c = item && sdk.scValToNative(item.val());
-  insist(
-    c &&
-      c.admin === adminAddr &&
-      c.coordinator === coordinator.publicKey() &&
-      c.token === cfg.tokenContractId,
-    503,
-    "Cấu hình triển khai khác hợp đồng",
-  );
-
-  const bytes = (hex) => sdk.xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
-  const addr = (a) => new sdk.Address(a).toScVal();
-  const num = (n, type) => sdk.nativeToScVal(BigInt(n), { type });
-
-  function argsFor(d, action, data) {
-    const args = [bytes(d.id)];
-    switch (action) {
-      case "fund": {
-        const fields = {
-          amount: num(data.amountMinor ?? d.amount_minor ?? d.terms.amount, "i128"),
-          buyer: addr(d.buyer),
-          fund_until: num(data.fundUntil ?? d.reserved_until, "u64"),
-          inspection: num(d.terms.inspection, "u64"),
-          return_window: num(d.terms.return_window, "u64"),
-          seller: addr(d.seller),
-          ship_window: num(d.terms.ship_window, "u64"),
-          terms: bytes(data.termsHash ?? d.hash),
-        };
-        const entries = Object.entries(fields).map(
-          ([k, val]) =>
-            new sdk.xdr.ScMapEntry({ key: sdk.xdr.ScVal.scvSymbol(k), val }),
-        );
-        args.push(sdk.xdr.ScVal.scvMap(entries));
-        break;
-      }
-      case "release":
-        args.push(sdk.nativeToScVal(data.early));
-        break;
-      case "cancel":
-      case "shipped":
-      case "delivered":
-        args.push(num(data.at, "u64"));
-        break;
-      case "dispute":
-        args.push(addr(data.who), bytes(data.digest));
-        break;
-      case "claim":
-        args.push(addr(data.party));
-        break;
-      case "incident":
-        args.push(sdk.xdr.ScVal.scvU32(d.revision), bytes(data.digest));
-        break;
-      case "assign":
-        args.push(sdk.xdr.ScVal.scvU32(d.revision), addr(data.resolver));
-        break;
-      case "decide":
-        args.push(
-          sdk.xdr.ScVal.scvU32(d.revision),
-          bytes(data.digest),
-          num(data.buyerShare, "i128"),
-          sdk.nativeToScVal(data.needsReturn),
-        );
-        break;
-      case "request_cancel":
-      case "maintain":
-        break;
-      default:
-        throw new ApiError(400, "Lệnh contract không hợp lệ");
-    }
-    return args;
   }
 
   function formatRpcError(errObj) {
@@ -673,6 +578,255 @@ export async function stellar(requestedContractId = null, requestedAsset = null)
       : new ApiError(503, "RPC chưa sẵn sàng", "RPC_UNAVAILABLE");
   }
 
+  async function verifyContractConfig(contractId, expectedTokenContractId) {
+    const endpointNetwork = await withRpcServer((s) => s.getNetwork());
+    insist(
+      endpointNetwork.passphrase === passphrase,
+      503,
+      "Stellar RPC sai mạng",
+    );
+    const instance = await withRpcServer((s) =>
+      s.getContractData(
+        contractId,
+        sdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+      ),
+    );
+    const item = instance.val
+      .contractData()
+      .val()
+      .instance()
+      .storage()
+      .find((k) => sdk.scValToNative(k.key()) === "config");
+    const c = item && sdk.scValToNative(item.val());
+    insist(
+      c &&
+        c.admin === adminAddr &&
+        c.coordinator === coordinator.publicKey() &&
+        c.token === expectedTokenContractId,
+      503,
+      "Cấu hình triển khai khác hợp đồng",
+    );
+  }
+
+  async function buildAndSimulate(contract, source, action, args, txTimeout = 120) {
+    const acct = await withRpcServer((s) => s.getAccount(source));
+    const raw = new sdk.TransactionBuilder(acct, {
+      fee: sdk.BASE_FEE,
+      networkPassphrase: passphrase,
+    })
+      .addOperation(contract.call(action, ...args))
+      .setTimeout(txTimeout)
+      .build();
+    const sim = await withRpcServer((s) => s.simulateTransaction(raw));
+    if (sdk.rpc.Api.isSimulationSuccess(sim) && sim.restorePreamble) {
+      throw new ApiError(
+        409,
+        "Dữ liệu hợp đồng cần phục hồi trước khi thực thi",
+        "RESTORE_REQUIRED",
+      );
+    }
+    const simErrorDetail = !sdk.rpc.Api.isSimulationSuccess(sim) && typeof sim?.error === "string"
+      ? sim.error
+          .replace(/S[A-Z2-7]{55}/g, "[redacted]")
+          .replace(/https?:\/\/\S+/gi, "[url]")
+          .replace(/[\r\n\t]+/g, " ")
+          .trim()
+          .slice(0, 160)
+      : null;
+    insist(
+      sdk.rpc.Api.isSimulationSuccess(sim) && sim.result,
+      409,
+      "Mô phỏng thất bại hoặc cần phục hồi ledger",
+      "SIMULATION_FAILED",
+      simErrorDetail ? { simulationError: simErrorDetail } : null,
+    );
+    return { raw, sim };
+  }
+
+  async function authorizeCoordinatorEntry(
+    sim,
+    contractId,
+    fnName,
+    args,
+    authLedgerWindow,
+    mismatchMessage,
+  ) {
+    let signed = 0;
+    for (const [index, entry] of sim.result.auth.entries()) {
+      if (
+        entry.credentials().switch().name ===
+        "sorobanCredentialsSourceAccount"
+      )
+        continue;
+      const root = entry.rootInvocation(),
+        fn = root.function().contractFn();
+      insist(
+        sdk.Address.fromScAddress(
+          entry.credentials().address().address(),
+        ).toString() === coordinator.publicKey() &&
+          root.subInvocations().length === 0 &&
+          sdk.Address.fromScAddress(fn.contractAddress()).toString() ===
+            contractId &&
+          fn.functionName().toString() === fnName &&
+          fn.args().length === args.length &&
+          fn.args().every((arg, i) => arg.toXDR().equals(args[i].toXDR())),
+        409,
+        mismatchMessage,
+      );
+      sim.result.auth[index] = await sdk.authorizeEntry(
+        entry,
+        coordinator,
+        sim.latestLedger + authLedgerWindow,
+        passphrase,
+      );
+      signed++;
+    }
+    insist(signed === 1, 409, "Thiếu xác thực điều khoản");
+  }
+
+  function finalizeTx(raw, sim, source) {
+    const tx = sdk.rpc.assembleTransaction(raw, sim).build();
+    insist(
+      BigInt(tx.fee) <= maxTxFeeStroops(),
+      409,
+      "Phí mạng vượt giới hạn cấu hình",
+    );
+    const unsigned = tx.toXDR();
+    if (source === coordinator.publicKey()) tx.sign(coordinator);
+    return {
+      hash: tx.hash().toString("hex"),
+      xdr: unsigned,
+      signed: source === coordinator.publicKey() ? tx.toXDR() : null,
+      expires: Number(tx.timeBounds.maxTime),
+      feeStroops: String(tx.fee),
+    };
+  }
+
+  function verifyEnvelope(envelope, intent) {
+    let tx;
+    try {
+      tx = sdk.TransactionBuilder.fromXDR(envelope, passphrase);
+    } catch {
+      throw new ApiError(400, "XDR không hợp lệ");
+    }
+    insist(
+      tx instanceof sdk.Transaction &&
+        tx.source === intent.actor &&
+        tx.hash().toString("hex") === intent.hash &&
+        tx.signatures.some((sig) =>
+          sdk.Keypair.fromPublicKey(intent.actor).verify(
+            tx.hash(),
+            sig.signature(),
+          ),
+        ),
+      400,
+      "Giao dịch đã ký khác lệnh đã lưu",
+    );
+  }
+
+  return {
+    rpcEndpoints,
+    withRpcServer,
+    rpc,
+    verifyContractConfig,
+    buildAndSimulate,
+    authorizeCoordinatorEntry,
+    finalizeTx,
+    verifyEnvelope,
+  };
+}
+
+export async function stellar(requestedContractId = null, requestedAsset = null) {
+  const key = process.env.VPAY_COORDINATOR_SECRET?.trim();
+  const adminAddr = process.env.VPAY_ADMIN_ADDRESS?.trim();
+  const cfg = await resolveContractConfig(requestedAsset, requestedContractId);
+  const contractId = cfg?.contractId;
+
+  insist(
+    contractId && key && adminAddr,
+    503,
+    "Chưa cấu hình escrow Testnet",
+  );
+
+  const sdk = await loadSdk();
+  const passphrase = networkPassphrase();
+  const coordinator = sdk.Keypair.fromSecret(key);
+  const primaryRpc = rpcUrl();
+  const fallbackRpc = rpcFallbackUrl();
+  const rpcEndpoints =
+    fallbackRpc && fallbackRpc !== primaryRpc
+      ? [primaryRpc, fallbackRpc]
+      : [primaryRpc];
+  const cacheKey = `${passphrase}|${rpcEndpoints.join(",")}|${contractId}|${adminAddr}|${coordinator.publicKey()}`;
+  if (clients.has(cacheKey)) return clients.get(cacheKey);
+
+  const runtime = await createRpcRuntime(sdk, passphrase, coordinator, adminAddr);
+  const { withRpcServer, rpc } = runtime;
+  const contract = new sdk.Contract(contractId);
+  await runtime.verifyContractConfig(contractId, cfg.tokenContractId);
+
+  const bytes = (hex) => sdk.xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
+  const addr = (a) => new sdk.Address(a).toScVal();
+  const num = (n, type) => sdk.nativeToScVal(BigInt(n), { type });
+
+  function argsFor(d, action, data) {
+    const args = [bytes(d.id)];
+    switch (action) {
+      case "fund": {
+        const fields = {
+          amount: num(data.amountMinor ?? d.amount_minor ?? d.terms.amount, "i128"),
+          buyer: addr(d.buyer),
+          fund_until: num(data.fundUntil ?? d.reserved_until, "u64"),
+          inspection: num(d.terms.inspection, "u64"),
+          return_window: num(d.terms.return_window, "u64"),
+          seller: addr(d.seller),
+          ship_window: num(d.terms.ship_window, "u64"),
+          terms: bytes(data.termsHash ?? d.hash),
+        };
+        const entries = Object.entries(fields).map(
+          ([k, val]) =>
+            new sdk.xdr.ScMapEntry({ key: sdk.xdr.ScVal.scvSymbol(k), val }),
+        );
+        args.push(sdk.xdr.ScVal.scvMap(entries));
+        break;
+      }
+      case "release":
+        args.push(sdk.nativeToScVal(data.early));
+        break;
+      case "cancel":
+      case "shipped":
+      case "delivered":
+        args.push(num(data.at, "u64"));
+        break;
+      case "dispute":
+        args.push(addr(data.who), bytes(data.digest));
+        break;
+      case "claim":
+        args.push(addr(data.party));
+        break;
+      case "incident":
+        args.push(sdk.xdr.ScVal.scvU32(d.revision), bytes(data.digest));
+        break;
+      case "assign":
+        args.push(sdk.xdr.ScVal.scvU32(d.revision), addr(data.resolver));
+        break;
+      case "decide":
+        args.push(
+          sdk.xdr.ScVal.scvU32(d.revision),
+          bytes(data.digest),
+          num(data.buyerShare, "i128"),
+          sdk.nativeToScVal(data.needsReturn),
+        );
+        break;
+      case "request_cancel":
+      case "maintain":
+        break;
+      default:
+        throw new ApiError(400, "Lệnh contract không hợp lệ");
+    }
+    return args;
+  }
+
   const client = {
     contractId,
     assetCode: cfg.assetCode,
@@ -695,108 +849,27 @@ export async function stellar(requestedContractId = null, requestedAsset = null)
         txTimeout = Math.min(120, remaining);
         authLedgerWindow = Math.max(1, Math.min(30, Math.floor(remaining / 5)));
       }
-      const acct = await withRpcServer((s) => s.getAccount(source)),
-        args = argsFor(d, action, data);
-      const raw = new sdk.TransactionBuilder(acct, {
-        fee: sdk.BASE_FEE,
-        networkPassphrase: passphrase,
-      })
-        .addOperation(contract.call(action, ...args))
-        .setTimeout(txTimeout)
-        .build();
-      const sim = await withRpcServer((s) => s.simulateTransaction(raw));
-      if (sdk.rpc.Api.isSimulationSuccess(sim) && sim.restorePreamble) {
-        throw new ApiError(
-          409,
-          "Dữ liệu hợp đồng cần phục hồi trước khi thực thi",
-          "RESTORE_REQUIRED",
-        );
-      }
-      const simErrorDetail = !sdk.rpc.Api.isSimulationSuccess(sim) && typeof sim?.error === "string"
-        ? sim.error
-            .replace(/S[A-Z2-7]{55}/g, "[redacted]")
-            .replace(/https?:\/\/\S+/gi, "[url]")
-            .replace(/[\r\n\t]+/g, " ")
-            .trim()
-            .slice(0, 160)
-        : null;
-      insist(
-        sdk.rpc.Api.isSimulationSuccess(sim) && sim.result,
-        409,
-        "Mô phỏng thất bại hoặc cần phục hồi ledger",
-        "SIMULATION_FAILED",
-        simErrorDetail ? { simulationError: simErrorDetail } : null,
+      const args = argsFor(d, action, data);
+      const { raw, sim } = await runtime.buildAndSimulate(
+        contract,
+        source,
+        action,
+        args,
+        txTimeout,
       );
       if (action === "fund") {
-        let signed = 0;
-        for (const [index, entry] of sim.result.auth.entries()) {
-          if (
-            entry.credentials().switch().name ===
-            "sorobanCredentialsSourceAccount"
-          )
-            continue;
-          const root = entry.rootInvocation(),
-            fn = root.function().contractFn();
-          insist(
-            sdk.Address.fromScAddress(
-              entry.credentials().address().address(),
-            ).toString() === coordinator.publicKey() &&
-              root.subInvocations().length === 0 &&
-              sdk.Address.fromScAddress(fn.contractAddress()).toString() ===
-                contractId &&
-              fn.functionName().toString() === "fund" &&
-              fn.args().length === args.length &&
-              fn.args().every((arg, i) => arg.toXDR().equals(args[i].toXDR())),
-            409,
-            "Quyền nạp ký quỹ không khớp",
-          );
-          sim.result.auth[index] = await sdk.authorizeEntry(
-            entry,
-            coordinator,
-            sim.latestLedger + authLedgerWindow,
-            passphrase,
-          );
-          signed++;
-        }
-        insist(signed === 1, 409, "Thiếu xác thực điều khoản");
+        await runtime.authorizeCoordinatorEntry(
+          sim,
+          contractId,
+          "fund",
+          args,
+          authLedgerWindow,
+          "Quyền nạp ký quỹ không khớp",
+        );
       }
-      const tx = sdk.rpc.assembleTransaction(raw, sim).build();
-      insist(
-        BigInt(tx.fee) <= maxTxFeeStroops(),
-        409,
-        "Phí mạng vượt giới hạn cấu hình",
-      );
-      const unsigned = tx.toXDR();
-      if (source === coordinator.publicKey()) tx.sign(coordinator);
-      return {
-        hash: tx.hash().toString("hex"),
-        xdr: unsigned,
-        signed: source === coordinator.publicKey() ? tx.toXDR() : null,
-        expires: Number(tx.timeBounds.maxTime),
-        feeStroops: String(tx.fee),
-      };
+      return runtime.finalizeTx(raw, sim, source);
     },
-    verify(envelope, intent) {
-      let tx;
-      try {
-        tx = sdk.TransactionBuilder.fromXDR(envelope, passphrase);
-      } catch {
-        throw new ApiError(400, "XDR không hợp lệ");
-      }
-      insist(
-        tx instanceof sdk.Transaction &&
-          tx.source === intent.actor &&
-          tx.hash().toString("hex") === intent.hash &&
-          tx.signatures.some((sig) =>
-            sdk.Keypair.fromPublicKey(intent.actor).verify(
-              tx.hash(),
-              sig.signature(),
-            ),
-          ),
-        400,
-        "Giao dịch đã ký khác lệnh đã lưu",
-      );
-    },
+    verify: runtime.verifyEnvelope,
     send: (xdr) => rpc("sendTransaction", { transaction: xdr }),
     status: (hash) => rpc("getTransaction", { hash }),
     async receipts(id, startLedger, endLedger) {
@@ -902,6 +975,159 @@ export async function stellar(requestedContractId = null, requestedAsset = null)
           ? sdk.scValToNative(res.entries[0].val.contractData().val())
           : null,
       };
+    },
+  };
+  clients.set(cacheKey, client);
+  return client;
+}
+
+/**
+ * Create or return a cached Soroban client for VPayJuryContract.
+ */
+export async function juryContract(requestedContractId = null) {
+  if (juryContractProvider) {
+    return juryContractProvider(requestedContractId);
+  }
+  const key = process.env.VPAY_COORDINATOR_SECRET?.trim();
+  const adminAddr = process.env.VPAY_ADMIN_ADDRESS?.trim();
+  const contractId =
+    (typeof requestedContractId === "string" ? requestedContractId.trim() : "") ||
+    process.env.SOROBAN_JURY_CONTRACT_ID?.trim() ||
+    "";
+
+  insist(
+    contractId && key && adminAddr,
+    503,
+    "Chưa cấu hình hợp đồng Hội đồng Thẩm phán trên Soroban",
+    "JURY_CONTRACT_UNCONFIGURED",
+  );
+
+  const sdk = await loadSdk();
+  const passphrase = networkPassphrase();
+  const issuer = usdcIssuer();
+  const usdcTokenContract = new sdk.Asset("USDC", issuer).contractId(passphrase);
+  const coordinator = sdk.Keypair.fromSecret(key);
+  const primaryRpc = rpcUrl();
+  const fallbackRpc = rpcFallbackUrl();
+  const rpcEndpoints =
+    fallbackRpc && fallbackRpc !== primaryRpc
+      ? [primaryRpc, fallbackRpc]
+      : [primaryRpc];
+  const cacheKey = `jury|${passphrase}|${rpcEndpoints.join(",")}|${contractId}|${adminAddr}|${coordinator.publicKey()}|${usdcTokenContract}`;
+  if (clients.has(cacheKey)) return clients.get(cacheKey);
+
+  const runtime = await createRpcRuntime(sdk, passphrase, coordinator, adminAddr);
+  const { withRpcServer, rpc } = runtime;
+  const contract = new sdk.Contract(contractId);
+  await runtime.verifyContractConfig(contractId, usdcTokenContract);
+
+  const bytes = (hex) => sdk.xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
+  const addr = (a) => new sdk.Address(a).toScVal();
+  const num = (n, type) => sdk.nativeToScVal(BigInt(n), { type });
+
+  function argsFor(caseIdHex, action, data = {}) {
+    insist(
+      typeof caseIdHex === "string" && /^[0-9a-f]{64}$/i.test(caseIdHex),
+      400,
+      "caseIdHex phải là chuỗi hex 32-byte",
+    );
+    const args = [bytes(caseIdHex)];
+    switch (action) {
+      case "stake_vote":
+        args.push(
+          addr(data.juror),
+          num(data.amount, "i128"),
+          bytes(data.commitment),
+        );
+        break;
+      case "reveal_and_settle": {
+        const reveals = Array.isArray(data.reveals) ? data.reveals : [];
+        const revealScVals = reveals.map((r) =>
+          sdk.xdr.ScVal.scvMap([
+            new sdk.xdr.ScMapEntry({
+              key: sdk.xdr.ScVal.scvSymbol("juror"),
+              val: addr(r.juror),
+            }),
+            new sdk.xdr.ScMapEntry({
+              key: sdk.xdr.ScVal.scvSymbol("salt"),
+              val: bytes(r.salt),
+            }),
+            new sdk.xdr.ScMapEntry({
+              key: sdk.xdr.ScVal.scvSymbol("side"),
+              val: sdk.xdr.ScVal.scvU32(Number(r.side)),
+            }),
+          ]),
+        );
+        args.push(sdk.xdr.ScVal.scvVec(revealScVals));
+        break;
+      }
+      case "claim":
+        args.push(addr(data.juror));
+        break;
+      default:
+        throw new ApiError(400, "Lệnh hợp đồng hội đồng không hợp lệ");
+    }
+    return args;
+  }
+
+  const client = {
+    contractId,
+    assetCode: "USDC",
+    issuer,
+    tokenContractId: usdcTokenContract,
+    operator: coordinator.publicKey(),
+    async prepare(caseIdHex, source, action, data = {}) {
+      const args = argsFor(caseIdHex, action, data);
+      const { raw, sim } = await runtime.buildAndSimulate(
+        contract,
+        source,
+        action,
+        args,
+        120,
+      );
+      if (action === "stake_vote") {
+        await runtime.authorizeCoordinatorEntry(
+          sim,
+          contractId,
+          "stake_vote",
+          args,
+          30,
+          "Quyền xác thực cược phiếu không khớp",
+        );
+      }
+      return runtime.finalizeTx(raw, sim, source);
+    },
+    verify: runtime.verifyEnvelope,
+    send: (xdr) => rpc("sendTransaction", { transaction: xdr }),
+    status: (hash) => rpc("getTransaction", { hash }),
+    async claimable(caseIdHex, jurorAddress) {
+      const source = await withRpcServer((s) =>
+        s.getAccount(coordinator.publicKey()),
+      );
+      const tx = new sdk.TransactionBuilder(source, {
+        fee: sdk.BASE_FEE,
+        networkPassphrase: passphrase,
+      })
+        .addOperation(
+          contract.call("claimable", bytes(caseIdHex), addr(jurorAddress)),
+        )
+        .setTimeout(60)
+        .build();
+      const sim = await withRpcServer((s) => s.simulateTransaction(tx));
+      insist(
+        sdk.rpc.Api.isSimulationSuccess(sim) &&
+          sim.result &&
+          !sim.restorePreamble,
+        503,
+        "Chưa đọc được số dư có thể nhận trên hợp đồng hội đồng",
+      );
+      const value = sdk.scValToNative(sim.result.retval);
+      insist(
+        typeof value === "bigint" && value >= 0n,
+        503,
+        "Số tiền có thể nhận không hợp lệ",
+      );
+      return value.toString();
     },
   };
   clients.set(cacheKey, client);

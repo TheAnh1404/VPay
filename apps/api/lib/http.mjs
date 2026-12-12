@@ -111,9 +111,14 @@ import {
   getJuryCaseStatus,
   getJuryFeed,
   listJurorInvitations,
+  preflightVoteStake,
+  prepareClaimReward,
+  prepareVoteStake,
   readJuryEvidence,
   revealVoteOrTally,
   setJurorReady,
+  submitClaimReward,
+  submitVoteStake,
   withdrawStake,
 } from "./jury.mjs";
 
@@ -523,6 +528,16 @@ export async function handle(req, rawPath = []) {
         return json(await getCourtroom(user, path[2]));
       if (!post && path.length === 5 && path[1] === "cases" && path[3] === "evidence")
         return await readJuryEvidence(user, path[2], path[4]);
+      if (!post && path.length === 5 && path[1] === "cases" && path[3] === "vote" && path[4] === "preflight")
+        return json(await preflightVoteStake(user, path[2], url.searchParams.get("walletAddress")));
+      if (post && path.length === 5 && path[1] === "cases" && path[3] === "vote" && path[4] === "prepare")
+        return json(await prepareVoteStake(user, path[2], b));
+      if (post && path.length === 5 && path[1] === "cases" && path[3] === "vote" && path[4] === "submit")
+        return json(await submitVoteStake(user, path[2], b));
+      if (post && path.length === 5 && path[1] === "cases" && path[3] === "claim" && path[4] === "prepare")
+        return json(await prepareClaimReward(user, path[2], b));
+      if (post && path.length === 5 && path[1] === "cases" && path[3] === "claim" && path[4] === "submit")
+        return json(await submitClaimReward(user, path[2], b));
       if (post && path.length === 4 && path[1] === "cases" && path[3] === "commit-vote")
         return json(await commitVote(user, path[2], b));
       if (post && path.length === 4 && path[1] === "cases" && path[3] === "reveal")

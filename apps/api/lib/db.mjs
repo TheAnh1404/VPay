@@ -233,7 +233,7 @@ const jurySchema = (intType) => `
     initiator_side TEXT NOT NULL,
     status TEXT NOT NULL,
     required_jurors INTEGER NOT NULL DEFAULT 9,
-    fixed_stake_minor TEXT NOT NULL DEFAULT '100000000',
+    fixed_stake_minor TEXT NOT NULL DEFAULT '20000000',
     arbitration_fee_minor TEXT NOT NULL DEFAULT '45000000',
     slashed_pool_minor TEXT NOT NULL DEFAULT '0',
     selection_round INTEGER NOT NULL DEFAULT 1,
@@ -278,8 +278,27 @@ const jurySchema = (intType) => `
     revealed_choice TEXT,
     committed_at ${intType} NOT NULL,
     revealed_at ${intType},
+    wallet_address TEXT,
+    stake_minor TEXT NOT NULL DEFAULT '0',
+    stake_tx_hash TEXT,
+    claim_tx_hash TEXT,
+    claimed_at ${intType},
     PRIMARY KEY(case_id, juror_account_id)
   );
+  CREATE TABLE IF NOT EXISTS jury_intents(
+    hash TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL REFERENCES jury_cases(id),
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    xdr TEXT NOT NULL,
+    signed TEXT,
+    status TEXT NOT NULL,
+    expires ${intType} NOT NULL,
+    created ${intType} NOT NULL,
+    payload TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS jury_intent_case ON jury_intents(case_id, account_id, action, status);
   CREATE TABLE IF NOT EXISTS jury_feed_posts(
     id TEXT PRIMARY KEY,
     case_id TEXT NOT NULL UNIQUE REFERENCES jury_cases(id),
@@ -638,6 +657,13 @@ const COLUMN_MIGRATIONS = {
     ["carrier_attempts", "INTEGER NOT NULL DEFAULT 0"],
   ],
   carrier_events: [["provider", "TEXT NOT NULL DEFAULT 'simulated'"]],
+  jury_votes_commit: [
+    ["wallet_address", "TEXT"],
+    ["stake_minor", "TEXT NOT NULL DEFAULT '0'"],
+    ["stake_tx_hash", "TEXT"],
+    ["claim_tx_hash", "TEXT"],
+    ["claimed_at", "BIGINT"],
+  ],
 };
 
 const migrateAccountWallets = `
