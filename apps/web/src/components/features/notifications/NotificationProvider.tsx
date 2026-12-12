@@ -52,6 +52,20 @@ function toneForNotification(item: VPayNotification): ToastTone {
   return "default";
 }
 
+const MAX_SEEN_IDS = 500;
+
+function recordSeenId(seen: Set<string>, id: string) {
+  if (seen.has(id)) {
+    seen.delete(id);
+  }
+  seen.add(id);
+  while (seen.size > MAX_SEEN_IDS) {
+    const oldest = seen.values().next().value;
+    if (oldest === undefined) break;
+    seen.delete(oldest);
+  }
+}
+
 export function NotificationProvider({
   enabled,
   children,
@@ -69,30 +83,69 @@ export function NotificationProvider({
   const seenIdsRef = useRef<Set<string>>(new Set());
   const toastEnabledRef = useRef(true);
   const browserPushRef = useRef(false);
+  const unreadCountRef = useRef(0);
+  const urgentCountRef = useRef(0);
+  const sseCounterRef = useRef(0);
+  const refreshSeqRef = useRef(0);
+
+  useEffect(() => {
+    unreadCountRef.current = unreadCount;
+  }, [unreadCount]);
+
+  useEffect(() => {
+    urgentCountRef.current = urgentCount;
+  }, [urgentCount]);
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
+    const seq = ++refreshSeqRef.current;
+    const sseAtStart = sseCounterRef.current;
     setLoading(true);
     try {
       const res = await escrowService.getNotificationInbox({ limit: 8 });
+      if (seq !== refreshSeqRef.current) return;
       setRecent(res.items);
       setUnreadCount(res.unreadCount);
       setUrgentCount(res.urgentCount);
+      unreadCountRef.current = res.unreadCount;
+      urgentCountRef.current = res.urgentCount;
       for (const item of res.items) {
-        seenIdsRef.current.add(item.id);
+        recordSeenId(seenIdsRef.current, item.id);
+      }
+      if (sseCounterRef.current !== sseAtStart) {
+        // An SSE event arrived while the inbox fetch was in flight; re-sync once so counts stay exact.
+        void escrowService
+          .getNotificationInbox({ limit: 8 })
+          .then((latest) => {
+            if (seq !== refreshSeqRef.current) return;
+            setRecent(latest.items);
+            setUnreadCount(latest.unreadCount);
+            setUrgentCount(latest.urgentCount);
+            unreadCountRef.current = latest.unreadCount;
+            urgentCountRef.current = latest.urgentCount;
+            for (const item of latest.items) {
+              recordSeenId(seenIdsRef.current, item.id);
+            }
+          })
+          .catch(() => {});
       }
     } catch {
       // Non-fatal background sync error
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [enabled]);
 
   useEffect(() => {
     if (!enabled) {
+      seenIdsRef.current.clear();
       setRecent([]);
       setUnreadCount(0);
       setUrgentCount(0);
+      unreadCountRef.current = 0;
+      urgentCountRef.current = 0;
       setConnected(false);
       return;
     }
@@ -119,11 +172,22 @@ export function NotificationProvider({
         try {
           const item = JSON.parse((event as MessageEvent<string>).data) as VPayNotification;
           if (!item?.id || seenIdsRef.current.has(item.id)) return;
-          seenIdsRef.current.add(item.id);
+          recordSeenId(seenIdsRef.current, item.id);
+          sseCounterRef.current += 1;
           setRecent((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 8));
-          setUnreadCount((c) => c + 1);
-          if (item.priority === "URGENT") {
-            setUrgentCount((c) => c + 1);
+          if (!item.read) {
+            setUnreadCount((c) => {
+              const next = c + 1;
+              unreadCountRef.current = next;
+              return next;
+            });
+            if (item.priority === "URGENT") {
+              setUrgentCount((c) => {
+                const next = c + 1;
+                urgentCountRef.current = next;
+                return next;
+              });
+            }
           }
 
           if (toastEnabledRef.current) {
@@ -159,13 +223,16 @@ export function NotificationProvider({
         void escrowService
           .getUnreadNotificationCount()
           .then((summary) => {
-            setUnreadCount((prev) => {
-              if (summary.unreadCount > prev) {
-                void refresh();
-              }
-              return summary.unreadCount;
-            });
+            const changed =
+              summary.unreadCount !== unreadCountRef.current ||
+              summary.urgentCount !== urgentCountRef.current;
+            setUnreadCount(summary.unreadCount);
             setUrgentCount(summary.urgentCount);
+            unreadCountRef.current = summary.unreadCount;
+            urgentCountRef.current = summary.urgentCount;
+            if (changed) {
+              void refresh();
+            }
           })
           .catch(() => {});
       }

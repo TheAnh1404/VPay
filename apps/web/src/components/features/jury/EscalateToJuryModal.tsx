@@ -87,7 +87,28 @@ export function EscalateToJuryModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    setReason("");
+    setSummary("");
+    setCategory(JURY_CATEGORIES[0]);
+    setSelectedDealId(presetDealId ?? "");
+    setSelectedEvidenceIds([]);
+    setSubmitError(null);
+    setUploadError(null);
+  }, [presetDealId]);
+
+  useEffect(() => {
+    if (!open) {
+      setReason("");
+      setSummary("");
+      setCategory(JURY_CATEGORIES[0]);
+      setSelectedDealId(presetDealId ?? "");
+      setDealDetail(null);
+      setSelectedEvidenceIds([]);
+      setSubmitError(null);
+      setUploadError(null);
+      return;
+    }
+    let cancelled = false;
     setSubmitError(null);
     setUploadError(null);
     if (presetDealId) {
@@ -98,17 +119,26 @@ export function EscalateToJuryModal({
     escrowService
       .listDeals()
       .then((rows) => {
+        if (cancelled) return;
         const eligible = rows.filter((d) => ELIGIBLE_PHASES.has(d.phase));
         setDeals(eligible);
-        if (eligible.length > 0 && !selectedDealId) {
-          setSelectedDealId(eligible[0].id);
+        if (eligible.length > 0) {
+          setSelectedDealId((prev) => prev || eligible[0].id);
+        } else {
+          setSelectedDealId("");
         }
       })
       .catch(() => {
+        if (cancelled) return;
         setDeals([]);
       })
-      .finally(() => setLoadingDeals(false));
-  }, [open, presetDealId, selectedDealId]);
+      .finally(() => {
+        if (!cancelled) setLoadingDeals(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, presetDealId]);
 
   useEffect(() => {
     if (!open || !selectedDealId) {

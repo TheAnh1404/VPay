@@ -60,7 +60,7 @@ import {
   getUnixCountdownParts,
   truncateMiddle,
 } from "@/lib/formatters";
-import { VPAY_ROUTES } from "@/lib/routes";
+import { safeInternalHref, VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { getNotificationIcon } from "@/components/features/notifications/notification-meta";
 import { useOptionalNotifications } from "@/components/features/notifications/NotificationProvider";
@@ -677,7 +677,7 @@ export function DashboardView() {
                   return (
                     <Link
                       key={item.id}
-                      href={item.href || VPAY_ROUTES.APP_NOTIFICATIONS}
+                      href={safeInternalHref(item.href, VPAY_ROUTES.APP_NOTIFICATIONS)}
                       onClick={() => {
                         if (!item.read) {
                           setNotifications((prev) =>

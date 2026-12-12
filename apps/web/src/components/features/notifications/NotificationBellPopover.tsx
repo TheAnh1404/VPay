@@ -7,7 +7,7 @@ import { ArrowRight, Bell, CheckCheck, Settings } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatRelativeUnixVi } from "@/lib/formatters";
-import { VPAY_ROUTES } from "@/lib/routes";
+import { safeInternalHref, VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { useOptionalNotifications } from "./NotificationProvider";
 import { getNotificationIcon, PRIORITY_LABELS } from "./notification-meta";
@@ -211,7 +211,7 @@ export function NotificationBellPopover({
                     onClick={() => {
                       if (!item.read) void markRead(item.id);
                       setOpen(false);
-                      router.push(item.href || inboxHref);
+                      router.push(safeInternalHref(item.href, inboxHref));
                     }}
                     className={cn(
                       "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-low/80",

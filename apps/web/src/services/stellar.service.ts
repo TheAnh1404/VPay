@@ -91,10 +91,14 @@ async function varial(): Promise<Varial> {
   if (!loading) {
     const sdkUrl =
       process.env.NEXT_PUBLIC_VARIAL_SDK_URL?.trim() || DEFAULT_VARIAL_SDK_URL;
+    const sdkIntegrity = process.env.NEXT_PUBLIC_VARIAL_SDK_INTEGRITY?.trim();
     loading = new Promise<Varial>((resolve, reject) => {
       const s = document.createElement("script");
       s.src = sdkUrl;
       s.async = true;
+      if (sdkIntegrity) {
+        s.integrity = sdkIntegrity;
+      }
       s.crossOrigin = "anonymous";
       s.referrerPolicy = "no-referrer";
       const timeout = window.setTimeout(() => {

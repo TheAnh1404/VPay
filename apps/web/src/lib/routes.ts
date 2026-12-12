@@ -125,6 +125,45 @@ export const VPAY_ROUTES = {
 
 const RETURN_ORIGIN = "https://vpay.invalid";
 
+/**
+ * Validate a relative internal navigation href against open-redirect vectors.
+ * Rejects external origins, `javascript:`/`data:` URIs, protocol-relative `//...`,
+ * and `/\...` backslash paths; allows only single-slash relative internal paths.
+ */
+export function safeInternalHref(
+  raw: string | null | undefined,
+  fallback: string = VPAY_ROUTES.APP_DASHBOARD
+): string {
+  const safeFallback =
+    typeof fallback === "string" &&
+    fallback.startsWith("/") &&
+    !/^\/[\\/]/.test(fallback)
+      ? fallback
+      : VPAY_ROUTES.APP_DASHBOARD;
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (
+    !value ||
+    !value.startsWith("/") ||
+    /^\/[\\/]/.test(value) ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    return safeFallback;
+  }
+  try {
+    const url = new URL(value, RETURN_ORIGIN);
+    if (
+      url.origin !== RETURN_ORIGIN ||
+      !url.pathname.startsWith("/") ||
+      /^\/[\\/]/.test(url.pathname)
+    ) {
+      return safeFallback;
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return safeFallback;
+  }
+}
+
 export function authDestination(raw: string | null): string {
   const value = raw?.trim();
   if (!value?.startsWith("/") || /^\/[\\/]/.test(value)) {

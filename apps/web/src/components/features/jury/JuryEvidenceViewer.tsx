@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import {
+  Download,
   EyeOff,
   FileText,
   Film,
@@ -86,7 +87,7 @@ export function JuryEvidenceViewer({
               Hồ sơ chứng cứ ẩn danh ({evidence.length} tệp)
             </CardTitle>
             <p className="mt-0.5 text-xs text-vpay-muted">
-              Thông tin nhạy cảm đã được làm mờ tự động • Không thể tải xuống bản gốc
+              Thông tin nhạy cảm được che mờ trên giao diện • Tệp đính kèm có chính sách bảo mật tải xuống
             </p>
           </div>
 
@@ -235,18 +236,38 @@ export function JuryEvidenceViewer({
             )}
 
             {mediaMeta.kind === "pdf" && (
-              <div className="flex flex-col items-center justify-center p-8 text-center text-white">
+              <div className="flex w-full flex-col items-center justify-center p-6 text-center text-white">
                 <div className="flex h-14 w-14 items-center justify-center rounded-full bg-vpay-lime/15 text-vpay-lime">
                   <FileText className="h-7 w-7" />
                 </div>
                 <p className="mt-3 text-sm font-semibold">{activeItem.name}</p>
-                <p className="mt-1 max-w-sm text-xs text-white/70">
-                  Tài liệu PDF đã được hệ thống kiểm duyệt và ẩn thông tin định
-                  danh. Bạn có thể mở xem trực tiếp trong khung bảo mật bên dưới.
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-white/75">
+                  Tài liệu PDF được phân phối với tiêu đề{" "}
+                  <code className="font-mono-tabular text-white/90">
+                    Content-Disposition: attachment
+                  </code>{" "}
+                  trong khung cách ly bảo mật. Nếu trình duyệt chặn xem trực tiếp
+                  trong khung bên dưới, hãy tải xuống để kiểm tra ngoại tuyến và
+                  tuyệt đối bảo mật thông tin định danh (chỉ dùng cho phiên xét xử).
                 </p>
+                <div className="mt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    asChild
+                    className="border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white"
+                  >
+                    <a href={fileUrl} download={activeItem.name}>
+                      <Download className="h-3.5 w-3.5" />
+                      Tải PDF về máy để xem
+                    </a>
+                  </Button>
+                </div>
                 <iframe
                   src={fileUrl}
                   title={activeItem.name}
+                  sandbox="allow-same-origin"
                   className="mt-4 h-[320px] w-full max-w-xl rounded bg-white"
                 />
               </div>

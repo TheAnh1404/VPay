@@ -29,11 +29,11 @@ export function fxConfig() {
   };
 }
 
+let warnedDevQuoteFallback = false;
+
 function quoteSecret() {
   const quoteKey = process.env.VPAY_QUOTE_SECRET?.trim() || "";
-  const workerKey = process.env.VPAY_WORKER_SECRET?.trim() || "";
   if (quoteKey.length >= 32) return quoteKey;
-  if (workerKey.length >= 32) return workerKey;
   const isLiveOrProd =
     process.env.VPAY_FX_MODE?.trim() === "live" ||
     process.env.NODE_ENV?.trim() === "production";
@@ -43,7 +43,13 @@ function quoteSecret() {
     "Chưa cấu hình khóa ký báo giá tỷ giá hợp lệ",
     "FX_UNAVAILABLE",
   );
-  return quoteKey || workerKey || "vpay-testnet-dev-quote-secret-0123456789";
+  if (!warnedDevQuoteFallback) {
+    warnedDevQuoteFallback = true;
+    console.warn(
+      "[fx] VPAY_QUOTE_SECRET is not set (>=32 chars); using non-production dev fallback secret.",
+    );
+  }
+  return quoteKey || "vpay-testnet-dev-quote-secret-0123456789";
 }
 
 function tryParseRateToScaled(rateVal) {
@@ -53,12 +59,6 @@ function tryParseRateToScaled(rateVal) {
   const padded = (fracPart + "0000").slice(0, 4);
   const scaled = BigInt(intPart) * RATE_DEN + BigInt(padded);
   return scaled > 0n ? scaled : null;
-}
-
-function parseRateToScaled(rateVal) {
-  const scaled = tryParseRateToScaled(rateVal);
-  insist(scaled !== null, 503, "Tỷ giá FX không hợp lệ", "FX_UNAVAILABLE");
-  return scaled;
 }
 
 export function formatRateDisplay(numStr, denStr) {

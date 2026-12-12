@@ -14,7 +14,6 @@ export const networkPassphrase = () =>
   process.env.STELLAR_NETWORK_PASSPHRASE?.trim() || DEFAULT_TESTNET_PASSPHRASE;
 export const networkName = () =>
   networkPassphrase().includes("Public Global") ? "PUBLIC" : "TESTNET";
-export const network = DEFAULT_TESTNET_PASSPHRASE;
 export const now = () => Math.floor(Date.now() / 1000);
 export const secret = () => randomBytes(32).toString("hex");
 export const digest = (value) =>

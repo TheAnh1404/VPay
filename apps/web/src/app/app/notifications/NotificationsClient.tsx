@@ -36,7 +36,7 @@ import {
   getNotificationDateGroup,
   truncateMiddle,
 } from "@/lib/formatters";
-import { VPAY_ROUTES } from "@/lib/routes";
+import { safeInternalHref, VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { escrowService } from "@/services/escrow.service";
 import type { VPayNotification } from "@/types/vpay";
@@ -449,7 +449,7 @@ export function NotificationsClient({
                               className="h-8"
                             >
                               <Link
-                                href={item.href || VPAY_ROUTES.APP_DASHBOARD}
+                                href={safeInternalHref(item.href, VPAY_ROUTES.APP_DASHBOARD)}
                                 onClick={() => {
                                   if (!item.read) void handleMarkRead(item.id);
                                 }}

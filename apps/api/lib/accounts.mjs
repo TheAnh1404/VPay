@@ -1,4 +1,5 @@
 import { randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import { promisify } from "node:util";
 import {
   digest,
@@ -125,7 +126,27 @@ async function passwordKey(password, salt) {
   }
 }
 
-async function recordPasswordAttempt(identifier, limit) {
+export function extractClientIp(req) {
+  if (!req?.headers) return "fallback";
+  if (process.env.VPAY_TRUST_PROXY?.trim() !== "1") return "fallback";
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp && isIP(realIp)) return realIp;
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) {
+    const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (isIP(parts[i])) return parts[i];
+    }
+  }
+  return "fallback";
+}
+
+export async function recordPasswordAttempt(
+  identifier,
+  limit,
+  windowSeconds = ATTEMPT_WINDOW,
+  message = "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau 15 phút.",
+) {
   const row = await atomic(async () => {
     const time = now();
     await run("DELETE FROM password_attempts WHERE expires<=?", time);
@@ -133,10 +154,23 @@ async function recordPasswordAttempt(identifier, limit) {
       `INSERT INTO password_attempts(identifier, attempts, expires) VALUES(?,1,?)
        ON CONFLICT(identifier) DO UPDATE SET attempts=password_attempts.attempts+1
        WHERE password_attempts.attempts<? RETURNING attempts`,
-      identifier, time + ATTEMPT_WINDOW, limit,
+      identifier, time + windowSeconds, limit,
     );
   });
-  insist(row, 429, "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau 15 phút.");
+  insist(row, 429, message);
+}
+
+async function recordIpAttempt(action, reqOrIp, limit) {
+  const ip =
+    typeof reqOrIp === "string" && isIP(reqOrIp.trim())
+      ? reqOrIp.trim()
+      : extractClientIp(reqOrIp);
+  await recordPasswordAttempt(
+    `ip:${action}:${ip}`,
+    limit,
+    ATTEMPT_WINDOW,
+    "Quá nhiều yêu cầu từ địa chỉ mạng này. Vui lòng thử lại sau 15 phút.",
+  );
 }
 
 async function issueSession(address, accountId = null) {
@@ -150,13 +184,14 @@ async function issueSession(address, accountId = null) {
   return token;
 }
 
-export async function registerAccount(body) {
+export async function registerAccount(body, reqOrIp = null) {
   insist(body.acceptPolicy === true, 400, "Cần đồng ý điều khoản sử dụng VPay");
   const email = emailAddress(body.email);
   const name = string(body.name, 80);
   const password = passwordValue(body.password, true);
   const salt = secret();
   const id = randomUUID();
+  await recordIpAttempt("register", reqOrIp, 30);
   await recordPasswordAttempt(digest("register:" + email), 5);
   const hash = await passwordKey(password, salt);
   return atomic(async () => {
@@ -184,10 +219,11 @@ export async function registerAccount(body) {
   });
 }
 
-export async function loginAccount(body) {
+export async function loginAccount(body, reqOrIp = null) {
   const email = emailAddress(body.email);
   const password = passwordValue(body.password);
   const identifier = digest("login:" + email);
+  await recordIpAttempt("login", reqOrIp, 25);
   await recordPasswordAttempt(identifier, 10);
   const row = await one("SELECT id,salt,password_hash FROM accounts WHERE email=?", email);
   const hash = await passwordKey(password, row?.salt ?? "00".repeat(32));
@@ -265,9 +301,10 @@ export async function requestAccountEmailChange(user, body) {
   });
 }
 
-export async function requestPasswordReset(body) {
+export async function requestPasswordReset(body, reqOrIp = null) {
   insist(accountMailEnabled(), 503, "Dịch vụ email VPay chưa được cấu hình");
   const email = emailAddress(body.email);
+  await recordIpAttempt("reset", reqOrIp, 15);
   await recordPasswordAttempt(digest("reset:" + email), 3);
   const account = await one("SELECT id FROM accounts WHERE email=?", email);
   if (account) await queueAccountMail(account.id, "reset");

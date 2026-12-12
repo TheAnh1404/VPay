@@ -7,8 +7,13 @@ import {
   getErrorMessage,
   hasDeclinedCurrentRevision,
   isTerminalPhase,
+  parseActivityBody,
 } from "@/components/features/returns/dispute-flow-helpers";
-import type { LiveOpsDeal, LiveOrder } from "@/types/vpay";
+import type {
+  JuryVerdictSettlementPayload,
+  LiveOpsDeal,
+  LiveOrder,
+} from "@/types/vpay";
 
 export type ArbStageKey =
   | "PENDING_ACCEPT"
@@ -147,6 +152,151 @@ export function useArbitrationCases(resolverAddress: string, pollMs = 15000) {
   }, [refresh, pollMs]);
 
   return { rows, loading, error, refresh };
+}
+
+export interface PendingJuryVerdict {
+  caseId: string;
+  winnerSide: "BUYER" | "SELLER";
+  buyerVotes: number;
+  sellerVotes: number;
+  settlementAction: string;
+  settlementStatus: string;
+  isPendingOnchain: boolean;
+  mode: "RELEASE_SELLER" | "REFUND_BUYER" | "SPLIT";
+  buyerShare: string;
+  needsReturn: boolean;
+  returnFeePayer: "" | "buyer" | "seller";
+  rationale: string;
+}
+
+function parseSettlementPayload(
+  raw: JuryVerdictSettlementPayload | string | null | undefined
+): JuryVerdictSettlementPayload | null {
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object"
+        ? (parsed as JuryVerdictSettlementPayload)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === "object" ? raw : null;
+}
+
+/**
+ * Extract an active/resolved Jury verdict attached to a deal (either directly via
+ * `order.juryCase` / `order.settlementPayload` or via the `JuryVerdictResolved`
+ * history event) and derive exact on-chain `decide` execution parameters.
+ */
+export function extractPendingJuryVerdict(
+  order: LiveOrder,
+  principalMinor: string
+): PendingJuryVerdict | null {
+  const jurySummary = order.juryCase ?? null;
+  const verdictEvent = [...order.history]
+    .reverse()
+    .find((h) => h.kind === "JuryVerdictResolved");
+  const eventBody = verdictEvent ? parseActivityBody(verdictEvent) : null;
+
+  if (!jurySummary && !eventBody) return null;
+
+  const caseId = String(
+    jurySummary?.caseId ?? eventBody?.caseId ?? ""
+  ).trim();
+  const winnerRaw = String(
+    jurySummary?.winnerSide ?? eventBody?.winnerSide ?? ""
+  ).toUpperCase();
+  if (!caseId || (winnerRaw !== "BUYER" && winnerRaw !== "SELLER")) {
+    return null;
+  }
+  const winnerSide = winnerRaw as "BUYER" | "SELLER";
+  const buyerVotes = Number(
+    jurySummary?.buyerVotes ?? eventBody?.buyerVotes ?? 0
+  );
+  const sellerVotes = Number(
+    jurySummary?.sellerVotes ?? eventBody?.sellerVotes ?? 0
+  );
+  const settlementAction = String(
+    jurySummary?.settlementAction ?? eventBody?.settlementAction ?? ""
+  );
+  const settlementStatus = String(
+    jurySummary?.settlementStatus ??
+      eventBody?.settlementStatus ??
+      "PENDING_ONCHAIN_EXECUTION"
+  );
+
+  const payload =
+    parseSettlementPayload(jurySummary?.settlementPayload) ??
+    parseSettlementPayload(order.settlementPayload) ??
+    parseSettlementPayload(
+      eventBody?.settlementPayload as
+        | JuryVerdictSettlementPayload
+        | string
+        | undefined
+    );
+
+  const inDecidePhase = ["Disputed", "ReturnDisputed"].includes(order.phase);
+  const isPendingOnchain =
+    settlementStatus === "PENDING_ONCHAIN_EXECUTION" && inDecidePhase;
+
+  let buyerShare: string;
+  let needsReturn: boolean;
+  if (payload && payload.buyerShare !== undefined && payload.buyerShare !== null) {
+    buyerShare = String(payload.buyerShare);
+    needsReturn = order.phase === "Disputed" && Boolean(payload.needsReturn);
+  } else if (
+    settlementAction === "RELEASE_TO_SELLER" ||
+    (!settlementAction && winnerSide === "SELLER")
+  ) {
+    buyerShare = "0";
+    needsReturn = false;
+  } else if (
+    settlementAction === "REFUND_TO_BUYER" ||
+    order.phase === "ReturnDisputed"
+  ) {
+    buyerShare = principalMinor;
+    needsReturn = false;
+  } else {
+    buyerShare = principalMinor;
+    needsReturn = order.phase === "Disputed";
+  }
+
+  const mode: "RELEASE_SELLER" | "REFUND_BUYER" | "SPLIT" =
+    buyerShare === "0"
+      ? "RELEASE_SELLER"
+      : buyerShare === principalMinor
+        ? "REFUND_BUYER"
+        : "SPLIT";
+
+  const returnFeePayer =
+    payload?.returnFeePayer === "buyer" || payload?.returnFeePayer === "seller"
+      ? payload.returnFeePayer
+      : "";
+
+  const rationale =
+    typeof payload?.rationale === "string" && payload.rationale.trim()
+      ? payload.rationale.trim()
+      : `Thực thi phán quyết Hội đồng 9 Thẩm phán (#${caseId}): ${
+          winnerSide === "SELLER" ? "Người bán thắng" : "Người mua thắng"
+        } (${buyerVotes}-${sellerVotes}).`;
+
+  return {
+    caseId,
+    winnerSide,
+    buyerVotes,
+    sellerVotes,
+    settlementAction,
+    settlementStatus,
+    isPendingOnchain,
+    mode,
+    buyerShare,
+    needsReturn,
+    returnFeePayer,
+    rationale,
+  };
 }
 
 export { extractDecisionSummary };

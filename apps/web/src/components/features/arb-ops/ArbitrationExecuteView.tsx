@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Gavel,
   ShieldCheck,
+  Users,
   WalletCards,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -41,6 +42,7 @@ import {
   parseAssetToBaseUnits,
   truncateMiddle,
 } from "@/lib/formatters";
+import { extractPendingJuryVerdict } from "@/components/features/arb-ops/arb-ops-data";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useWalletAccount } from "@/components/live/session";
@@ -147,6 +149,7 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
   const agreed = agreements?.enabled ? agreements.proposals.find(
     (proposal) => proposal.revision === order.revision && proposal.state === "ACCEPTED",
   ) : undefined;
+  const pendingJuryVerdict = extractPendingJuryVerdict(order, principalMinor);
 
   function useAgreedProposal() {
     if (!agreed) return;
@@ -157,6 +160,65 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
     setReturnFeePayer(agreed.return_fee_payer ?? "");
     setConfirmed(false);
   }
+
+  function applyJuryVerdict() {
+    if (!pendingJuryVerdict) return;
+    setProposalId(undefined);
+    setMode(pendingJuryVerdict.mode);
+    setCustomBuyerXlm(formatBaseUnitsInput(pendingJuryVerdict.buyerShare));
+    setNeedsReturn(canReturn && pendingJuryVerdict.needsReturn);
+    setReturnFeePayer(pendingJuryVerdict.returnFeePayer);
+    setRationale(pendingJuryVerdict.rationale);
+    setConfirmed(true);
+    setSubmitError(null);
+  }
+
+  async function submitDecision(params: {
+    buyerShare: string;
+    needsReturn: boolean;
+    rationale: string;
+    proposalId?: string;
+    returnFeePayer?: "buyer" | "seller";
+  }) {
+    setSubmitError(null);
+    setNeedsReauth(false);
+    setSubmitting(true);
+    try {
+      const res = await escrowService.invokeAction(order!.id, user.address, {
+        action: "decide",
+        revision: order!.revision,
+        rationale: params.rationale,
+        buyerShare: params.buyerShare,
+        needsReturn: params.needsReturn,
+        proposalId: params.proposalId,
+        returnFeePayer: params.needsReturn ? params.returnFeePayer : undefined,
+      });
+      setSubmittedHash(res.hash);
+      await refresh();
+    } catch (err) {
+      if (isFreshAuthError(err)) setNeedsReauth(true);
+      setSubmitError(
+        getErrorMessage(err, "Không thể ký thực thi phán quyết trên Soroban.")
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const handleExecuteJuryVerdict = async () => {
+    if (!pendingJuryVerdict || submitting) return;
+    applyJuryVerdict();
+    const effectiveNeedsReturn = canReturn && pendingJuryVerdict.needsReturn;
+    await submitDecision({
+      buyerShare: pendingJuryVerdict.buyerShare,
+      needsReturn: effectiveNeedsReturn,
+      rationale: pendingJuryVerdict.rationale,
+      returnFeePayer:
+        effectiveNeedsReturn && pendingJuryVerdict.returnFeePayer
+          ? pendingJuryVerdict.returnFeePayer
+          : undefined,
+    });
+  };
 
   const handleExecute = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -192,27 +254,14 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const res = await escrowService.invokeAction(order.id, user.address, {
-        action: "decide",
-        revision: order.revision,
-        rationale: rationale.trim(),
-        buyerShare: computedShares.buyerStroops,
-        needsReturn: effectiveNeedsReturn,
-        proposalId,
-        returnFeePayer: effectiveNeedsReturn ? returnFeePayer || undefined : undefined,
-      });
-      setSubmittedHash(res.hash);
-      await refresh();
-    } catch (err) {
-      if (isFreshAuthError(err)) setNeedsReauth(true);
-      setSubmitError(
-        getErrorMessage(err, "Không thể ký thực thi phán quyết trên Soroban.")
-      );
-    } finally {
-      setSubmitting(false);
-    }
+    await submitDecision({
+      buyerShare: computedShares.buyerStroops,
+      needsReturn: effectiveNeedsReturn,
+      rationale: rationale.trim(),
+      proposalId,
+      returnFeePayer:
+        effectiveNeedsReturn && returnFeePayer ? returnFeePayer : undefined,
+    });
   };
 
   return (
@@ -275,6 +324,67 @@ export function ArbitrationExecuteView({ caseId }: ArbitrationExecuteViewProps) 
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {pendingJuryVerdict?.isPendingOnchain && (
+                <div className="space-y-3 rounded-xl border border-vpay-emerald/40 bg-vpay-emerald/5 p-4 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-semibold text-vpay-emerald-deep">
+                      <Users className="h-4 w-4 text-vpay-emerald" />
+                      Phán quyết Hội đồng 9 Thẩm phán ({pendingJuryVerdict.buyerVotes}-
+                      {pendingJuryVerdict.sellerVotes})
+                    </div>
+                    <Badge variant="warning" className="font-mono-tabular text-[10px]">
+                      PENDING_ONCHAIN_EXECUTION
+                    </Badge>
+                  </div>
+                  <p className="text-xs leading-relaxed text-vpay-ink">
+                    Hồ sơ Hội đồng{" "}
+                    <code className="font-mono-tabular">
+                      {truncateMiddle(pendingJuryVerdict.caseId, 8, 6)}
+                    </code>{" "}
+                    đã chốt kết quả:{" "}
+                    <strong>
+                      {pendingJuryVerdict.winnerSide === "SELLER"
+                        ? "Người bán thắng"
+                        : "Người mua thắng"}
+                    </strong>{" "}
+                    · Người mua nhận{" "}
+                    <strong>
+                      {formatAssetFromBaseUnits(
+                        pendingJuryVerdict.buyerShare,
+                        assetCode,
+                        { showUnit: true }
+                      )}
+                    </strong>{" "}
+                    ·{" "}
+                    {canReturn && pendingJuryVerdict.needsReturn
+                      ? "Yêu cầu trả hàng (needsReturn = true)"
+                      : "Quyết toán trực tiếp (needsReturn = false)"}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="accent"
+                      disabled={submitting}
+                      onClick={() => void handleExecuteJuryVerdict()}
+                    >
+                      <Gavel className="h-3.5 w-3.5" />
+                      {submitting
+                        ? "Đang ký Varial..."
+                        : "Thực thi phán quyết Hội đồng (1-click)"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={submitting}
+                      onClick={applyJuryVerdict}
+                    >
+                      Điền sẵn vào biểu mẫu
+                    </Button>
+                  </div>
+                </div>
+              )}
               {proposalError && <Alert variant="destructive"><AlertDescription>{proposalError}</AlertDescription></Alert>}
               {agreed && (
                 <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
