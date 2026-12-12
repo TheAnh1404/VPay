@@ -59,6 +59,7 @@ jobs:
       VPAY_COORDINATOR_SECRET: ${{ secrets.VPAY_COORDINATOR_SECRET }}
       VPAY_TESTNET_DEPLOYER_SECRET: ${{ secrets.VPAY_TESTNET_DEPLOYER_SECRET }}
       SOROBAN_ESCROW_CONTRACT_ID_USDC: ${{ secrets.SOROBAN_ESCROW_CONTRACT_ID_USDC }}
+      SOROBAN_JURY_CONTRACT_ID: ${{ secrets.SOROBAN_JURY_CONTRACT_ID }}
       VPAY_LOGISTICS_SECRET: ${{ secrets.VPAY_LOGISTICS_SECRET }}
       VPAY_WORKER_SECRET: ${{ secrets.VPAY_WORKER_SECRET }}
       VPAY_QUOTE_SECRET: ${{ secrets.VPAY_QUOTE_SECRET }}
@@ -144,6 +145,23 @@ jobs:
             if [ -n "$TOKEN_SAC" ]; then
               echo "VPAY_TOKEN_SAC_ADDRESS=$TOKEN_SAC" >> "$GITHUB_ENV"
               echo "token_sac=$TOKEN_SAC" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Verify or deploy Jury contract on Stellar Testnet
+        id: deploy_jury
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm --workspace=apps/api run deploy:jury:testnet -- --check
+          else
+            JURY_OUTPUT=$(npm --workspace=apps/api run deploy:jury:testnet)
+            echo "$JURY_OUTPUT"
+            JURY_CONTRACT_ID=$(printf '%s\n' "$JURY_OUTPUT" | awk -F= '/^SOROBAN_JURY_CONTRACT_ID=/{print $2}' | tail -n1)
+            if [ -n "$JURY_CONTRACT_ID" ]; then
+              echo "SOROBAN_JURY_CONTRACT_ID=$JURY_CONTRACT_ID" >> "$GITHUB_ENV"
+              echo "jury_contract_id=$JURY_CONTRACT_ID" >> "$GITHUB_OUTPUT"
             fi
           fi
 

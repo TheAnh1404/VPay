@@ -42,6 +42,7 @@ jobs:
           node --check apps/api/worker.mjs
           node --check apps/api/scripts/migrate.mjs
           node --check contracts/scripts/deploy-usdc-testnet.mjs
+          node --check contracts/scripts/deploy-jury-testnet.mjs
           node --check contracts/tests/testnet.mjs
 
   web:
