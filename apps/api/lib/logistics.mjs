@@ -11,7 +11,7 @@ import {
 import { access, deal, final } from "./deals.mjs";
 import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 
-export const logisticsMode = () => process.env.VPAY_CARRIER_RELAY_URL?.trim() ? "relay" : "simulated";
+export const logisticsMode = () => (carrierRelay() ? "relay" : "simulated");
 
 function carrierRelay() {
   const token = process.env.VPAY_CARRIER_RELAY_TOKEN?.trim();
@@ -362,8 +362,31 @@ export async function nextCarrier(d) {
         await alert(d, "CarrierTimestampConflict");
         continue;
       }
-      if (d.phase === (forward ? "Shipped" : "ReturnRequired"))
+      if (d.phase === (forward ? "Shipped" : "ReturnRequired")) {
+        const inspection = Number(d.terms?.inspection ?? 0);
+        if (
+          (inspection > 0 && event.at + inspection <= now()) ||
+          (!forward && d.deadline && event.at > d.deadline)
+        ) {
+          await track();
+          await mark("Exception");
+          await log(d.id, "carrier", "CarrierDeliveryWindowExpired", {
+            leg: event.leg,
+            event: event.id,
+            at: event.at,
+            inspection,
+          });
+          return {
+            action: "incident",
+            data: {
+              digest: digest(
+                d.id + "/" + d.revision + "/late-delivery/" + event.id,
+              ),
+            },
+          };
+        }
         return { action: "delivered", data: { at: event.at, event: event.id } };
+      }
     }
   }
 }

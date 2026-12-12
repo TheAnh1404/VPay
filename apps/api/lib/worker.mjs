@@ -3,11 +3,63 @@ import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 import { deal, final, resolverReviewDue } from "./deals.mjs";
 import { finishCarrier, nextCarrier, registerCarrierShipments } from "./logistics.mjs";
 import { automatic, reconcile } from "./payments.mjs";
-import { coordinatorXlmStatus, stellar } from "./stellar.mjs";
+import { coordinatorXlmStatus, juryContract, stellar } from "./stellar.mjs";
 import { origin } from "./accounts.mjs";
 import { deliverAccountMail, deliverTransactionMail } from "./mail.mjs";
 import { processCarrierBookings } from "./carrier-booking.mjs";
-import { processJuryTimeouts } from "./jury.mjs";
+import { caseIdToHashHex, processJuryTimeouts } from "./jury.mjs";
+
+async function maintainJuryCases() {
+  if (!process.env.SOROBAN_JURY_CONTRACT_ID?.trim()) return [];
+  let juryChain;
+  try {
+    juryChain = await juryContract();
+  } catch {
+    return [];
+  }
+  if (typeof juryChain?.getCase !== "function") return [];
+
+  const cases = await all(
+    `SELECT DISTINCT c.id
+     FROM jury_cases c
+     WHERE c.status IN ('Open','Juror_Selection','Voting_Hidden','Tallying','Timeout_Reassign')
+        OR EXISTS (
+          SELECT 1 FROM jury_assignments a
+          WHERE a.case_id=c.id AND a.stake_status='CLAIMABLE'
+        )
+     ORDER BY c.created_at ASC
+     LIMIT 25`,
+  );
+  if (!cases.length) return [];
+
+  const maintained = [];
+  for (const row of cases) {
+    try {
+      const caseIdHex = caseIdToHashHex(row.id);
+      const state = await juryChain.getCase(caseIdHex);
+      if (
+        state?.caseState &&
+        state.liveUntil != null &&
+        state.ledger != null &&
+        state.liveUntil - state.ledger < 100000
+      ) {
+        const tx = await juryChain.prepare(
+          caseIdHex,
+          juryChain.operator,
+          "maintain",
+          {},
+        );
+        if (tx?.signed) {
+          const sendRes = await juryChain.send(tx.signed);
+          if (sendRes?.status !== "ERROR") maintained.push(row.id);
+        }
+      }
+    } catch {
+      // Keep per-case TTL maintenance non-fatal across the remaining queue.
+    }
+  }
+  return maintained;
+}
 
 async function remindDeadlines() {
   const time = now();
@@ -222,8 +274,9 @@ export async function tick(provider = stellar) {
     deliverTransactionMail(origin()),
     processCarrierBookings(),
     processJuryTimeouts(),
+    maintainJuryCases(),
   ]);
-  const kinds = ["DeadlineReminderRetry", "AccountMailRetry", "CarrierRegistrationRetry", "TransactionMailRetry", "CarrierBookingRetry", "JuryTimeoutRetry"];
+  const kinds = ["DeadlineReminderRetry", "AccountMailRetry", "CarrierRegistrationRetry", "TransactionMailRetry", "CarrierBookingRetry", "JuryTimeoutRetry", "JuryMaintainRetry"];
   for (const [index, outcome] of auxiliary.entries())
     if (outcome.status === "rejected")
       await log(null, "system", kinds[index], {}, "staff").catch(() => {});

@@ -906,7 +906,19 @@ export async function reconcile(id, chain) {
     )
       return;
     if (state.escrow) {
+      const nextPhase = phases[state.escrow.phase];
+      const transitionedFromDispute =
+        state.escrow.revision > d.revision &&
+        ["Disputed", "ReturnDisputed"].includes(d.phase) &&
+        ["ReturnRequired", "Released", "Refunded", "Split"].includes(nextPhase);
       await applyState(d, state);
+      if (transitionedFromDispute) {
+        await run(
+          "UPDATE jury_cases SET settlement_status='APPLIED', resolved_at=COALESCE(resolved_at, ?) WHERE deal_id=? AND settlement_status='PENDING_ONCHAIN_EXECUTION'",
+          now(),
+          id,
+        );
+      }
       if (payout && state.escrow.revision >= d.revision) {
         const updated = await run(
           `UPDATE deals SET buyer_unclaimed_minor=?,seller_unclaimed_minor=?,payout_checked_ledger=?

@@ -1043,6 +1043,9 @@ export async function juryContract(requestedContractId = null) {
           bytes(data.commitment),
         );
         break;
+      case "deposit_fee_pool":
+        args.push(addr(data.payer), num(data.amount, "i128"));
+        break;
       case "reveal_and_settle": {
         const reveals = Array.isArray(data.reveals) ? data.reveals : [];
         const revealScVals = reveals.map((r) =>
@@ -1067,6 +1070,8 @@ export async function juryContract(requestedContractId = null) {
       case "claim":
         args.push(addr(data.juror));
         break;
+      case "maintain":
+        break;
       default:
         throw new ApiError(400, "Lệnh hợp đồng hội đồng không hợp lệ");
     }
@@ -1088,14 +1093,19 @@ export async function juryContract(requestedContractId = null) {
         args,
         120,
       );
-      if (action === "stake_vote") {
+      if (
+        action === "stake_vote" ||
+        (action === "deposit_fee_pool" && source !== coordinator.publicKey())
+      ) {
         await runtime.authorizeCoordinatorEntry(
           sim,
           contractId,
-          "stake_vote",
+          action,
           args,
           30,
-          "Quyền xác thực cược phiếu không khớp",
+          action === "stake_vote"
+            ? "Quyền xác thực cược phiếu không khớp"
+            : "Quyền xác thực nạp quỹ trọng tài không khớp",
         );
       }
       return runtime.finalizeTx(raw, sim, source);
@@ -1103,6 +1113,34 @@ export async function juryContract(requestedContractId = null) {
     verify: runtime.verifyEnvelope,
     send: (xdr) => rpc("sendTransaction", { transaction: xdr }),
     status: (hash) => rpc("getTransaction", { hash }),
+    async getCase(caseIdHex) {
+      insist(
+        typeof caseIdHex === "string" && /^[0-9a-f]{64}$/i.test(caseIdHex),
+        400,
+        "caseIdHex phải là chuỗi hex 32-byte",
+      );
+      const caseKey = sdk.xdr.ScVal.scvVec([
+        sdk.xdr.ScVal.scvSymbol("Case"),
+        bytes(caseIdHex),
+      ]);
+      const ledgerKey = sdk.xdr.LedgerKey.contractData(
+        new sdk.xdr.LedgerKeyContractData({
+          contract: contract.address().toScAddress(),
+          key: caseKey,
+          durability: sdk.xdr.ContractDataDurability.persistent(),
+        }),
+      );
+      const res = await withRpcServer((s) => s.getLedgerEntries(ledgerKey));
+      const entry = res.entries?.[0];
+      return {
+        ledger: res.latestLedger,
+        modified: entry?.lastModifiedLedgerSeq,
+        liveUntil: entry?.liveUntilLedgerSeq,
+        caseState: entry
+          ? sdk.scValToNative(entry.val.contractData().val())
+          : null,
+      };
+    },
     async claimable(caseIdHex, jurorAddress) {
       const source = await withRpcServer((s) =>
         s.getAccount(coordinator.publicKey()),
