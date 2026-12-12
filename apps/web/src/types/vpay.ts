@@ -1311,6 +1311,13 @@ export type JuryCaseStatus =
 
 export type JurySide = "BUYER" | "SELLER";
 
+export type JuryClaimStatus =
+  | "NONE"
+  | "LOCKED"
+  | "CLAIMABLE"
+  | "CLAIMED"
+  | "SLASHED";
+
 export type JuryAssignmentStatus =
   | "INVITED"
   | "ACCEPTED"
@@ -1342,6 +1349,7 @@ export interface JuryEvidenceRedactionMeta {
 export interface JurorProfileDTO {
   accountId?: string;
   jurorAccountId?: string;
+  walletAddress?: string | null;
   eligible: boolean;
   eligibilityReasons: string[];
   kycStatus: IdentityVerification["status"] | string;
@@ -1358,6 +1366,72 @@ export interface JurorProfileDTO {
   casesMissed: number;
   fixedStakeMinor: string;
   estimatedBaseRewardMinor: string;
+}
+
+export interface JuryVotePreflightDTO {
+  ok: boolean;
+  errorCode?: string | null;
+  message?: string | null;
+  walletAddress: string | null;
+  linkedWallets?: string[];
+  exists: boolean;
+  hasTrustline: boolean;
+  trustlineAuthorized: boolean;
+  usdcBalanceMinor?: string;
+  usdcSpendableMinor: string;
+  xlmBalanceStroops?: string;
+  xlmMinReserveStroops?: string;
+  xlmSpendableStroops: string;
+  stakeMinor: string;
+  fixedStakeMinor?: string;
+  requiredStakeMinor?: string;
+  estimatedFeeStroops?: string;
+  changeTrustReserveStroops?: string;
+  requiredXlmStroops?: string;
+  usdcIssuer?: string | null;
+  contractId?: string | null;
+  wrongIssuerUsdcCount?: number;
+}
+
+export interface JuryVotePrepareResult {
+  hash: string;
+  xdr: string;
+  expires?: number;
+  feeStroops?: string;
+  stakeMinor?: string;
+}
+
+export interface JuryVoteSubmitResult {
+  ok?: boolean;
+  hash?: string;
+  status?: IntentStatus | string;
+  stakeTxHash?: string;
+  stakeMinor?: string;
+  claimStatus?: JuryClaimStatus;
+  committedAt?: number;
+  commitmentHash?: string;
+  caseStatus?: JuryCaseStatus | string;
+  autoTallied?: boolean;
+  errorCode?: string;
+}
+
+export interface JuryClaimPrepareResult {
+  hash: string;
+  xdr: string;
+  expires?: number;
+  feeStroops?: string;
+  claimableMinor?: string;
+}
+
+export interface JuryClaimSubmitResult {
+  ok?: boolean;
+  hash?: string;
+  status?: IntentStatus | string;
+  claimTxHash?: string;
+  claimStatus?: JuryClaimStatus;
+  claimedMinor?: string;
+  claimedAt?: number;
+  errorCode?: string;
 }
 
 export interface JuryInvitationDTO {
@@ -1443,6 +1517,12 @@ export interface JuryCourtroomDTO {
   votingDeadline: number;
   myAssignmentStatus: JuryAssignmentStatus;
   myStakeLockedMinor: string;
+  stakeMinor?: string;
+  stakeTxHash?: string | null;
+  claimStatus?: JuryClaimStatus;
+  claimableMinor?: string;
+  claimTxHash?: string | null;
+  voteWalletAddress?: string | null;
   estimatedBaseRewardMinor: string;
   myCommit: {
     committedAt: number;
@@ -1498,6 +1578,13 @@ export interface JuryHistoryItemDTO {
   slashingBonusMinor: string;
   totalEarnedMinor: string;
   slashedMinor: string;
+  stakeMinor?: string;
+  stakeTxHash?: string | null;
+  claimStatus?: JuryClaimStatus;
+  claimableMinor?: string;
+  claimTxHash?: string | null;
+  voteWalletAddress?: string | null;
+  claimedAt?: number | null;
   reputationDelta: number;
   resolvedAt?: number | null;
   settledAt?: number | null;

@@ -1,19 +1,20 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  AlertCircle,
   Award,
   CheckCircle2,
   History,
+  Link2,
   Lock,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Wallet,
-  ArrowDownLeft,
-  ArrowUpRight,
+  XCircle,
   Loader2,
-  AlertCircle,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -26,22 +27,24 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { parseAssetToBaseUnits } from "@/lib/formatters";
+import { useSession } from "@/components/live/session";
+import {
+  formatAssetFromBaseUnits,
+  truncateMiddle,
+} from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
-import type { JurorProfileDTO } from "@/types/vpay";
+import type { JurorProfileDTO, LiveWalletOverview } from "@/types/vpay";
 import {
+  DEFAULT_JURY_STAKE_MINOR,
   formatUsdcMinor,
   getJuryErrorMessage,
 } from "@/components/features/jury/jury-helpers";
@@ -54,8 +57,6 @@ interface JurorProfileCardProps {
   onProfileUpdated: (next: JurorProfileDTO) => void;
 }
 
-const STAKE_PRESETS = ["10", "20", "50", "100"] as const;
-
 export function JurorProfileCard({
   profile,
   loading,
@@ -63,14 +64,64 @@ export function JurorProfileCard({
   onRetry,
   onProfileUpdated,
 }: JurorProfileCardProps) {
+  const session = useSession();
   const [togglingReady, setTogglingReady] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [stakeModalMode, setStakeModalMode] = useState<
-    "deposit" | "withdraw" | null
-  >(null);
-  const [amountInput, setAmountInput] = useState("10");
-  const [submittingStake, setSubmittingStake] = useState(false);
-  const [stakeError, setStakeError] = useState<string | null>(null);
+
+  const linkedWallets = useMemo(() => {
+    const list = new Set<string>();
+    if (session.user?.wallets) {
+      for (const w of session.user.wallets) {
+        if (w) list.add(w);
+      }
+    }
+    if (session.user?.address) list.add(session.user.address);
+    if (profile?.walletAddress) list.add(profile.walletAddress);
+    return Array.from(list);
+  }, [session.user?.wallets, session.user?.address, profile?.walletAddress]);
+
+  const [selectedWallet, setSelectedWallet] = useState<string>("");
+  const activeWallet =
+    selectedWallet && linkedWallets.includes(selectedWallet)
+      ? selectedWallet
+      : linkedWallets[0] ?? "";
+
+  const [walletOverview, setWalletOverview] =
+    useState<LiveWalletOverview | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [connectingWallet, setConnectingWallet] = useState(false);
+  const [enablingTrustline, setEnablingTrustline] = useState(false);
+
+  const loadWalletOverview = useCallback(async (address: string) => {
+    if (!address) {
+      setWalletOverview(null);
+      return;
+    }
+    setWalletLoading(true);
+    setWalletError(null);
+    try {
+      const overview = await escrowService.getWallet(address);
+      setWalletOverview(overview);
+    } catch (err) {
+      setWalletError(
+        getJuryErrorMessage(
+          err,
+          "Không đọc được số dư ví Stellar trên mạng lưới."
+        )
+      );
+    } finally {
+      setWalletLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeWallet) {
+      void loadWalletOverview(activeWallet);
+    } else {
+      setWalletOverview(null);
+    }
+  }, [activeWallet, loadWalletOverview]);
 
   if (loading) {
     return (
@@ -99,7 +150,8 @@ export function JurorProfileCard({
             Không tải được hồ sơ Thẩm phán
           </CardTitle>
           <CardDescription>
-            {error || "Vui lòng đăng nhập tài khoản email đã định danh để sử dụng tính năng Hội đồng."}
+            {error ||
+              "Vui lòng đăng nhập tài khoản email đã định danh để sử dụng tính năng Hội đồng."}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
@@ -129,55 +181,53 @@ export function JurorProfileCard({
     }
   };
 
-  const handleStakeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!stakeModalMode) return;
-    setStakeError(null);
-
-    let minor: string;
+  const handleConnectWallet = async () => {
+    setWalletError(null);
+    setConnectingWallet(true);
     try {
-      minor = parseAssetToBaseUnits(amountInput, "USDC");
-      if (BigInt(minor) <= 0n) {
-        setStakeError("Số tiền ký quỹ phải lớn hơn 0.");
-        return;
-      }
-      if (
-        stakeModalMode === "withdraw" &&
-        BigInt(minor) > BigInt(profile.availableStakeMinor || "0")
-      ) {
-        setStakeError(
-          "Số dư ký quỹ khả dụng không đủ. Phần đang tạm khóa theo án chưa thể rút."
-        );
-        return;
-      }
+      const addr = await session.connect();
+      setSelectedWallet(addr);
+      await loadWalletOverview(addr);
     } catch (err) {
-      setStakeError(
-        err instanceof Error ? err.message : "Số tiền không hợp lệ."
-      );
-      return;
-    }
-
-    setSubmittingStake(true);
-    try {
-      const updated =
-        stakeModalMode === "deposit"
-          ? await escrowService.jury.depositStake(minor)
-          : await escrowService.jury.withdrawStake(minor);
-      onProfileUpdated(updated);
-      setStakeModalMode(null);
-    } catch (err) {
-      setStakeError(
-        getJuryErrorMessage(err, "Không thể xử lý giao dịch ký quỹ thẩm phán.")
+      setWalletError(
+        getJuryErrorMessage(err, "Không thể liên kết ví Varial (Stellar).")
       );
     } finally {
-      setSubmittingStake(false);
+      setConnectingWallet(false);
     }
   };
 
-  const hasEnoughStakeForOneCase =
-    BigInt(profile.availableStakeMinor || "0") >=
-    BigInt(profile.fixedStakeMinor || "0");
+  const handleEnableTrustline = async () => {
+    if (!activeWallet) return;
+    setWalletError(null);
+    setEnablingTrustline(true);
+    try {
+      await escrowService.enableUsdcTrustline(
+        activeWallet,
+        walletOverview?.usdcIssuer
+      );
+      await new Promise((r) => setTimeout(r, 1500));
+      await loadWalletOverview(activeWallet);
+    } catch (err) {
+      setWalletError(
+        getJuryErrorMessage(err, "Không thể kích hoạt trustline USDC.")
+      );
+    } finally {
+      setEnablingTrustline(false);
+    }
+  };
 
+  const fixedStakeMinor = profile.fixedStakeMinor || DEFAULT_JURY_STAKE_MINOR;
+  const usdcSpendableMinor =
+    walletOverview?.balancesByAsset?.USDC?.spendableMinor ??
+    walletOverview?.walletBalanceUsdcMinor ??
+    "0";
+  const trustlineReady = Boolean(
+    walletOverview?.usdcTrustlineExists &&
+      walletOverview?.usdcTrustlineAuthorized
+  );
+  const hasEnoughUsdc =
+    BigInt(usdcSpendableMinor || "0") >= BigInt(fixedStakeMinor);
   const accuracyPct =
     profile.casesVoted > 0
       ? Math.round((profile.casesMajority / profile.casesVoted) * 100)
@@ -277,97 +327,202 @@ export function JurorProfileCard({
             </div>
           </div>
 
-          {profile.isReady && !hasEnoughStakeForOneCase && (
-            <Alert className="border-amber-500/30 bg-amber-50/70 py-2.5">
-              <AlertDescription className="text-xs text-amber-900">
-                Bạn cần có ít nhất{" "}
-                <strong>{formatUsdcMinor(profile.fixedStakeMinor)}</strong> trong
-                Số dư ký quỹ khả dụng để nhận lời mời xử án mới.
+          {actionError && (
+            <Alert variant="destructive" className="py-2.5">
+              <AlertDescription className="text-xs">
+                {actionError}
               </AlertDescription>
             </Alert>
           )}
+        </CardContent>
+      </Card>
 
-          {actionError && (
-            <Alert variant="destructive" className="py-2.5">
-              <AlertDescription className="text-xs">{actionError}</AlertDescription>
+      {/* On-chain Stellar Voting Stake Wallet Card */}
+      <Card className="border-border shadow-card">
+        <CardHeader className="pb-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Wallet className="h-4 w-4 text-vpay-emerald" />
+                Ví Stellar Cược Phán Quyết
+              </CardTitle>
+              <CardDescription className="mt-0.5 text-xs">
+                Mức cược cố định:{" "}
+                <strong className="font-mono-tabular text-vpay-ink">
+                  {formatUsdcMinor(fixedStakeMinor)} / phiếu
+                </strong>
+              </CardDescription>
+            </div>
+            {activeWallet && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs text-vpay-muted hover:text-vpay-ink"
+                disabled={walletLoading}
+                onClick={() => void loadWalletOverview(activeWallet)}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${walletLoading ? "animate-spin" : ""}`}
+                />
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-3.5">
+          {!activeWallet ? (
+            <div className="space-y-3 rounded-xl border border-dashed border-border bg-surface-low/60 p-4 text-xs">
+              <p className="text-vpay-muted">
+                Chưa có ví Stellar nào được liên kết. Hãy liên kết ví Varial để
+                cược <strong>{formatUsdcMinor(fixedStakeMinor)}</strong> trực
+                tiếp on-chain khi gửi phán quyết và tự nhận thưởng về ví.
+              </p>
+              <Button
+                type="button"
+                variant="accent"
+                size="sm"
+                className="w-full"
+                disabled={connectingWallet}
+                onClick={() => void handleConnectWallet()}
+              >
+                {connectingWallet ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Link2 className="h-4 w-4" />
+                )}
+                Liên kết ví Varial (Stellar)
+              </Button>
+            </div>
+          ) : (
+            <>
+              {linkedWallets.length > 1 ? (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-vpay-muted">
+                    Ví Stellar đang liên kết
+                  </div>
+                  <Select
+                    value={activeWallet}
+                    onValueChange={setSelectedWallet}
+                  >
+                    <SelectTrigger className="h-8 font-mono-tabular text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {linkedWallets.map((addr) => (
+                        <SelectItem
+                          key={addr}
+                          value={addr}
+                          className="font-mono-tabular text-xs"
+                        >
+                          {truncateMiddle(addr, 8, 6)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between rounded-lg border border-border bg-surface-low/60 px-3 py-2 text-xs">
+                  <span className="text-vpay-muted">Ví liên kết</span>
+                  <code className="font-mono-tabular font-semibold text-vpay-ink">
+                    {truncateMiddle(activeWallet, 8, 6)}
+                  </code>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-primary p-4 text-white">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-white/70">
+                  Số dư USDC khả dụng on-chain
+                </div>
+                <div className="mt-1 font-mono-tabular text-2xl font-bold text-vpay-lime">
+                  {walletLoading && !walletOverview
+                    ? "Đang kiểm tra..."
+                    : formatUsdcMinor(usdcSpendableMinor)}
+                </div>
+                <div className="mt-3 flex items-center justify-between border-t border-white/15 pt-2.5 text-xs">
+                  <span className="flex items-center gap-1.5 text-white/75">
+                    <Lock className="h-3.5 w-3.5" />
+                    Cược trực tiếp lúc bỏ phiếu
+                  </span>
+                  <span className="font-mono-tabular font-semibold">
+                    {formatUsdcMinor(fixedStakeMinor)} / phiếu
+                  </span>
+                </div>
+              </div>
+
+              {/* Trustline & Gas Status */}
+              {walletOverview && (
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between rounded-lg border border-border bg-surface-low/50 px-3 py-2">
+                    <span className="flex items-center gap-1.5 font-medium text-vpay-ink">
+                      {trustlineReady ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-vpay-emerald" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 text-vpay-danger" />
+                      )}
+                      Trustline USDC
+                    </span>
+                    {trustlineReady ? (
+                      <Badge variant="emerald">Đã sẵn sàng</Badge>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="accent"
+                        className="h-7 px-2.5 text-[11px]"
+                        disabled={enablingTrustline || !walletOverview.exists}
+                        onClick={() => void handleEnableTrustline()}
+                      >
+                        {enablingTrustline ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          "Kích hoạt USDC"
+                        )}
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-lg border border-border bg-surface-low/50 px-3 py-2">
+                    <span className="text-vpay-muted">XLM phí mạng khả dụng</span>
+                    <span className="font-mono-tabular font-semibold text-vpay-ink">
+                      {walletOverview.exists
+                        ? formatAssetFromBaseUnits(
+                            walletOverview.xlmSpendableStroops ?? "0",
+                            "XLM",
+                            { showUnit: true }
+                          )
+                        : "Ví chưa kích hoạt"}
+                    </span>
+                  </div>
+
+                  {!hasEnoughUsdc && trustlineReady && (
+                    <p className="text-[11px] text-amber-700">
+                      Cần tối thiểu {formatUsdcMinor(fixedStakeMinor)} trong ví
+                      Varial tại thời điểm bạn bấm bỏ phiếu kín.
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {walletError && (
+            <Alert variant="destructive" className="py-2">
+              <AlertDescription className="text-xs">
+                {walletError}
+              </AlertDescription>
             </Alert>
           )}
         </CardContent>
       </Card>
 
-      {/* Fixed Stake Wallet Card (Web2 Language) */}
-      <Card className="border-border shadow-card">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Wallet className="h-4 w-4 text-vpay-emerald" />
-            Ví Ký quỹ Thẩm phán
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Mức ký quỹ cố định mỗi vụ án:{" "}
-            <strong className="font-mono-tabular text-vpay-ink">
-              {formatUsdcMinor(profile.fixedStakeMinor)}
-            </strong>
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
-          <div className="rounded-xl bg-primary p-4 text-white">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-white/70">
-              Số dư ký quỹ khả dụng
-            </div>
-            <div className="mt-1 font-mono-tabular text-2xl font-bold text-vpay-lime">
-              {formatUsdcMinor(profile.availableStakeMinor)}
-            </div>
-            <div className="mt-3 flex items-center justify-between border-t border-white/15 pt-2.5 text-xs">
-              <span className="flex items-center gap-1.5 text-white/75">
-                <Lock className="h-3.5 w-3.5" />
-                Đang tạm khóa theo án
-              </span>
-              <span className="font-mono-tabular font-semibold">
-                {formatUsdcMinor(profile.lockedStakeMinor)}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              variant="accent"
-              size="sm"
-              onClick={() => {
-                setStakeError(null);
-                setAmountInput("10");
-                setStakeModalMode("deposit");
-              }}
-            >
-              <ArrowDownLeft className="h-4 w-4" />
-              Nạp ký quỹ
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={BigInt(profile.availableStakeMinor || "0") <= 0n}
-              onClick={() => {
-                setStakeError(null);
-                setAmountInput("10");
-                setStakeModalMode("withdraw");
-              }}
-            >
-              <ArrowUpRight className="h-4 w-4" />
-              Rút số dư
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Reputation & Earnings Summary Card */}
+      {/* Reputation & On-chain Earnings Summary Card */}
       <Card className="border-border shadow-card">
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <CardTitle className="flex items-center gap-2 text-base">
               <Award className="h-4 w-4 text-vpay-emerald" />
-              Uy tín & Thu nhập
+              Uy tín &amp; Thu nhập on-chain
             </CardTitle>
             <Badge variant="secondary" className="font-mono-tabular">
               Điểm {profile.reputationScore}
@@ -392,93 +547,18 @@ export function JurorProfileCard({
               <div className="font-mono-tabular text-base font-bold text-vpay-ink">
                 {formatUsdcMinor(profile.totalEarnedMinor).replace(" USDC", "")}
               </div>
-              <div className="text-[11px] text-vpay-muted">Thù lao (USDC)</div>
+              <div className="text-[11px] text-vpay-muted">Thưởng (USDC)</div>
             </div>
           </div>
 
           <Button variant="outline" size="sm" className="w-full" asChild>
             <Link href={VPAY_ROUTES.APP_JURY_HISTORY}>
               <History className="h-4 w-4" />
-              Xem lịch sử phán quyết & thu nhập
+              Xem lịch sử &amp; nhận thưởng on-chain
             </Link>
           </Button>
         </CardContent>
       </Card>
-
-      {/* Deposit / Withdraw Stake Modal */}
-      <Dialog
-        open={stakeModalMode !== null}
-        onOpenChange={(open) => {
-          if (!open) setStakeModalMode(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {stakeModalMode === "deposit"
-                ? "Nạp tiền vào Số dư ký quỹ Thẩm phán"
-                : "Rút tiền từ Số dư ký quỹ khả dụng"}
-            </DialogTitle>
-            <DialogDescription>
-              {stakeModalMode === "deposit"
-                ? "Khoản ký quỹ này bảo đảm trách nhiệm xét xử công tâm. Tiền được hoàn lại đầy đủ khi bạn bỏ phiếu đúng hạn theo đa số."
-                : `Số dư khả dụng hiện tại: ${formatUsdcMinor(profile.availableStakeMinor)}. Khoản đang tạm khóa trong các án đang xét xử sẽ được giữ đến khi có phán quyết.`}
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={(e) => void handleStakeSubmit(e)} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="stake-amount-input">Số tiền (USDC)</Label>
-              <Input
-                id="stake-amount-input"
-                type="text"
-                inputMode="decimal"
-                value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
-                placeholder="Ví dụ: 10"
-                className="font-mono-tabular"
-              />
-              <div className="flex flex-wrap gap-1.5">
-                {STAKE_PRESETS.map((preset) => (
-                  <Button
-                    key={preset}
-                    type="button"
-                    size="sm"
-                    variant={amountInput === preset ? "default" : "outline"}
-                    className="h-7 px-2.5 text-xs font-mono-tabular"
-                    onClick={() => setAmountInput(preset)}
-                  >
-                    {preset} USDC
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            {stakeError && (
-              <Alert variant="destructive" className="py-2">
-                <AlertDescription className="text-xs">{stakeError}</AlertDescription>
-              </Alert>
-            )}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setStakeModalMode(null)}
-                disabled={submittingStake}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" variant="accent" disabled={submittingStake}>
-                {submittingStake && <Loader2 className="h-4 w-4 animate-spin" />}
-                {stakeModalMode === "deposit"
-                  ? "Xác nhận nạp ký quỹ"
-                  : "Xác nhận rút số dư"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

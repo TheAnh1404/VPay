@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   CheckCircle2,
   Clock,
   Gavel,
@@ -33,7 +32,7 @@ import {
 } from "@/components/ui/dialog";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
-import type { JurorProfileDTO, JuryInvitationDTO } from "@/types/vpay";
+import type { JuryInvitationDTO } from "@/types/vpay";
 import {
   formatUsdcMinor,
   getCountdownInfo,
@@ -42,13 +41,11 @@ import {
 
 interface JuryInvitationBannerProps {
   invitations: JuryInvitationDTO[];
-  profile: JurorProfileDTO | null;
   onChanged: () => void;
 }
 
 export function JuryInvitationBanner({
   invitations,
-  profile,
   onChanged,
 }: JuryInvitationBannerProps) {
   const router = useRouter();
@@ -82,7 +79,7 @@ export function JuryInvitationBanner({
       setActionError(
         getJuryErrorMessage(
           err,
-          "Không thể nhận vụ án này. Có thể lời mời đã hết hạn hoặc số dư ký quỹ chưa đủ."
+          "Không thể nhận vụ án này. Có thể lời mời đã hết hạn."
         )
       );
     } finally {
@@ -106,14 +103,10 @@ export function JuryInvitationBanner({
     }
   };
 
-  const availableStake = BigInt(profile?.availableStakeMinor || "0");
-
   return (
     <div className="space-y-3">
       {invitations.map((inv) => {
         const countdown = getCountdownInfo(inv.inviteExpiresAt, nowUnix);
-        const requiredStake = BigInt(inv.fixedStakeMinor || "0");
-        const enoughStake = availableStake >= requiredStake;
 
         return (
           <Card
@@ -158,11 +151,14 @@ export function JuryInvitationBanner({
               <div className="grid gap-3 rounded-xl border border-white/10 bg-white/5 p-3 sm:grid-cols-2">
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-white/65">
-                    Mức ký quỹ tạm khóa
+                    Cược on-chain khi bỏ phiếu
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-white">
                     <Lock className="h-3.5 w-3.5 text-vpay-lime" />
-                    {formatUsdcMinor(inv.fixedStakeMinor)}
+                    {formatUsdcMinor(inv.fixedStakeMinor || "20000000")}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-white/70">
+                    Cược trực tiếp từ ví Varial lúc gửi phán quyết (không cần nạp sẵn)
                   </div>
                 </div>
                 <div>
@@ -172,19 +168,11 @@ export function JuryInvitationBanner({
                   <div className="mt-0.5 font-mono-tabular text-sm font-bold text-vpay-lime">
                     +{formatUsdcMinor(inv.estimatedFeeRewardMinor)}
                   </div>
+                  <div className="mt-0.5 text-[11px] text-white/70">
+                    Nhận lại gốc + phần thưởng chia từ phiếu sai khi thắng
+                  </div>
                 </div>
               </div>
-
-              {!enoughStake && (
-                <Alert className="border-amber-400/40 bg-amber-950/60 text-amber-100">
-                  <AlertCircle className="h-4 w-4 text-amber-300" />
-                  <AlertDescription className="text-xs">
-                    Số dư ký quỹ khả dụng hiện tại ({formatUsdcMinor(availableStake.toString())})
-                    chưa đủ để khóa {formatUsdcMinor(inv.fixedStakeMinor)}. Hãy nạp thêm ở
-                    Ví Ký quỹ Thẩm phán trước khi chấp nhận.
-                  </AlertDescription>
-                </Alert>
-              )}
 
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <Button
@@ -219,11 +207,7 @@ export function JuryInvitationBanner({
                   type="button"
                   variant="accent"
                   size="sm"
-                  disabled={
-                    submittingAction !== null ||
-                    countdown.expired ||
-                    !enoughStake
-                  }
+                  disabled={submittingAction !== null || countdown.expired}
                   onClick={() => void handleAccept(inv)}
                 >
                   {submittingAction === "accept" ? (
@@ -231,7 +215,7 @@ export function JuryInvitationBanner({
                   ) : (
                     <Gavel className="h-4 w-4" />
                   )}
-                  Nhận án & Khóa ký quỹ
+                  Nhận án xét xử
                 </Button>
               </div>
             </CardContent>
@@ -271,9 +255,9 @@ export function JuryInvitationBanner({
 
                 <div className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3 text-xs">
                   <div>
-                    <div className="text-vpay-muted">Khoản ký quỹ khóa tạm</div>
+                    <div className="text-vpay-muted">Cược khi bỏ phiếu</div>
                     <div className="mt-0.5 font-mono-tabular font-bold text-vpay-ink">
-                      {formatUsdcMinor(selectedInvite.fixedStakeMinor)}
+                      {formatUsdcMinor(selectedInvite.fixedStakeMinor || "20000000")}
                     </div>
                   </div>
                   <div>
@@ -287,9 +271,11 @@ export function JuryInvitationBanner({
                 <div className="flex items-start gap-2 rounded-lg border border-vpay-emerald/25 bg-vpay-emerald/5 p-3 text-xs text-vpay-emerald-deep">
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
                   <span>
-                    Phiếu bầu của bạn được niêm phong ẩn danh cho đến khi đủ 9 phiếu.
-                    Nếu bỏ phiếu theo đa số công tâm, ký quỹ được mở khóa kèm thù lao;
-                    nếu bỏ phiếu ngược đa số hoặc bỏ ngang, ký quỹ sẽ bị khấu trừ.
+                    Không cần nạp ký quỹ trước: bạn chỉ ký ví Varial cược{" "}
+                    <strong>2,00 USDC</strong> ngay lúc gửi phán quyết kín. Nếu
+                    bỏ phiếu theo đa số công tâm, bạn nhận lại 2,00 USDC gốc +
+                    phần thưởng chia từ phiếu sai; nếu bỏ phiếu ngược đa số hoặc
+                    bỏ ngang, khoản cược sẽ bị khấu trừ.
                   </span>
                 </div>
 
@@ -314,10 +300,7 @@ export function JuryInvitationBanner({
                 <Button
                   type="button"
                   variant="accent"
-                  disabled={
-                    submittingAction !== null ||
-                    availableStake < BigInt(selectedInvite.fixedStakeMinor || "0")
-                  }
+                  disabled={submittingAction !== null}
                   onClick={() => void handleAccept(selectedInvite)}
                 >
                   {submittingAction === "accept" ? (
@@ -325,7 +308,7 @@ export function JuryInvitationBanner({
                   ) : (
                     <CheckCircle2 className="h-4 w-4" />
                   )}
-                  Đồng ý tham gia & Vào phòng xử án
+                  Nhận án xét xử
                 </Button>
               </DialogFooter>
             </>

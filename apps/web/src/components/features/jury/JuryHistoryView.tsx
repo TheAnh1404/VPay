@@ -8,11 +8,14 @@ import {
   CheckCircle2,
   Coins,
   History,
+  Loader2,
   RefreshCw,
   ShieldAlert,
   Sparkles,
   TrendingUp,
+  Wallet,
 } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,13 +35,17 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StateDisplay } from "@/components/shared/StateDisplay";
+import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
+import { useSession } from "@/components/live/session";
 import { formatUnixTimestampVi } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import type { JurorProfileDTO, JuryHistoryItemDTO } from "@/types/vpay";
 import {
+  DEFAULT_JURY_STAKE_MINOR,
   formatUsdcMinor,
   getAssignmentStatusMeta,
+  getClaimStatusMeta,
   getJuryErrorMessage,
   getSideLabel,
 } from "@/components/features/jury/jury-helpers";
@@ -68,10 +75,13 @@ function HistorySkeleton() {
 }
 
 export function JuryHistoryView() {
+  const session = useSession();
   const [profile, setProfile] = useState<JurorProfileDTO | null>(null);
   const [history, setHistory] = useState<JuryHistoryItemDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [claimingCaseId, setClaimingCaseId] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setError(null);
@@ -97,6 +107,32 @@ export function JuryHistoryView() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleInlineClaim = async (item: JuryHistoryItemDTO) => {
+    setClaimError(null);
+    setClaimingCaseId(item.caseId);
+    try {
+      let targetWallet =
+        item.voteWalletAddress ||
+        session.user?.wallets?.[0] ||
+        session.user?.address ||
+        "";
+      if (!targetWallet) {
+        targetWallet = await session.connect();
+      }
+      await escrowService.jury.claimReward(item.caseId, targetWallet);
+      await loadData();
+    } catch (err) {
+      setClaimError(
+        getJuryErrorMessage(
+          err,
+          "Không thể ký nhận thưởng USDC về ví. Vui lòng kiểm tra ví Varial."
+        )
+      );
+    } finally {
+      setClaimingCaseId(null);
+    }
+  };
 
   if (loading) return <HistorySkeleton />;
 
@@ -210,12 +246,18 @@ export function JuryHistoryView() {
         </div>
       )}
 
+      {claimError && (
+        <Alert variant="destructive">
+          <AlertDescription className="text-xs">{claimError}</AlertDescription>
+        </Alert>
+      )}
+
       {/* History Table / Empty State */}
       {history.length === 0 ? (
         <StateDisplay
           variant="empty"
           title="Chưa có lịch sử xét xử nào"
-          description="Khi bạn hoàn tất bỏ phiếu kín trong các vụ án của Hội đồng 9 người, kết quả đối chiếu, thù lao và điểm uy tín sẽ hiển thị chi tiết tại đây."
+          description="Khi bạn hoàn tất bỏ phiếu kín với cược 2,00 USDC on-chain trong các vụ án của Hội đồng 9 người, kết quả đối chiếu, phần thưởng và trạng thái nhận về ví sẽ hiển thị chi tiết tại đây."
           actionLabel="Về Bảng tin Hội đồng"
           actionHref={VPAY_ROUTES.APP_JURY}
         />
@@ -224,11 +266,12 @@ export function JuryHistoryView() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <History className="h-4 w-4 text-vpay-emerald" />
-              Chi tiết phán quyết &amp; Thu nhập ({history.length} hồ sơ)
+              Chi tiết phán quyết &amp; Nhận thưởng on-chain ({history.length} hồ sơ)
             </CardTitle>
             <CardDescription>
-              Bao gồm các vụ đồng thuận tuyệt đối 9-0 (nhận đủ thù lao cơ bản)
-              và các vụ có thưởng bổ sung từ phần ký quỹ vi phạm.
+              Theo dõi khoản cược 2,00 USDC, phần thưởng chia từ phiếu sai và
+              bấm &ldquo;Nhận thưởng&rdquo; để rút USDC từ hợp đồng Soroban về
+              ví Stellar.
             </CardDescription>
           </CardHeader>
           <CardContent className="overflow-x-auto p-0">
@@ -238,9 +281,9 @@ export function JuryHistoryView() {
                   <TableHead>Hồ sơ ẩn danh</TableHead>
                   <TableHead>Phiếu của bạn</TableHead>
                   <TableHead>Phán quyết chung</TableHead>
-                  <TableHead>Phí cơ bản</TableHead>
-                  <TableHead>Thưởng phân bổ</TableHead>
-                  <TableHead>Khấu trừ</TableHead>
+                  <TableHead>Tiền cược</TableHead>
+                  <TableHead>Thưởng / Nhận về</TableHead>
+                  <TableHead>Trạng thái nhận</TableHead>
                   <TableHead>Uy tín</TableHead>
                   <TableHead className="text-right">Chi tiết</TableHead>
                 </TableRow>
@@ -251,11 +294,27 @@ export function JuryHistoryView() {
                   const isUnanimous =
                     item.isUnanimous || item.voteSplit === "9-0";
                   const slashed = BigInt(item.slashedMinor || "0") > 0n;
-                  const bonus = BigInt(item.slashingBonusMinor || "0") > 0n;
+                  const stakeMinorStr =
+                    item.stakeMinor && item.stakeMinor !== "0"
+                      ? item.stakeMinor
+                      : DEFAULT_JURY_STAKE_MINOR;
+                  const claimStatus =
+                    item.claimStatus ??
+                    (item.claimTxHash
+                      ? "CLAIMED"
+                      : slashed
+                        ? "SLASHED"
+                        : "NONE");
+                  const claimMeta = getClaimStatusMeta(claimStatus);
+                  const claimableBig = BigInt(item.claimableMinor || "0");
+                  const earnedBig = BigInt(item.totalEarnedMinor || "0");
+                  const bonusBig = BigInt(item.slashingBonusMinor || "0");
+                  const rewardLabelMinor =
+                    claimableBig > 0n ? claimableBig : earnedBig;
 
                   return (
                     <TableRow key={item.assignmentId}>
-                      <TableCell className="min-w-[220px]">
+                      <TableCell className="min-w-[210px]">
                         <div className="font-semibold text-vpay-ink">
                           {item.redactedTitle}
                         </div>
@@ -309,17 +368,18 @@ export function JuryHistoryView() {
                         </div>
                       </TableCell>
 
-                      <TableCell className="font-mono-tabular text-xs font-semibold text-vpay-emerald">
-                        +{formatUsdcMinor(item.baseRewardMinor)}
-                      </TableCell>
-
-                      <TableCell className="font-mono-tabular text-xs">
-                        {bonus ? (
-                          <span className="font-semibold text-vpay-emerald">
-                            +{formatUsdcMinor(item.slashingBonusMinor)}
-                          </span>
-                        ) : (
-                          <span className="text-vpay-muted">0,00 USDC</span>
+                      <TableCell className="space-y-1 font-mono-tabular text-xs">
+                        <div className="font-semibold text-vpay-ink">
+                          {item.stakeMinor || item.stakeTxHash
+                            ? formatUsdcMinor(stakeMinorStr)
+                            : "—"}
+                        </div>
+                        {item.stakeTxHash && (
+                          <StellarTxBadge
+                            hash={item.stakeTxHash}
+                            label="Cược"
+                            className="px-1.5 py-0.5 text-[11px]"
+                          />
                         )}
                       </TableCell>
 
@@ -329,8 +389,53 @@ export function JuryHistoryView() {
                             -{formatUsdcMinor(item.slashedMinor)}
                           </span>
                         ) : (
-                          <span className="text-vpay-muted">0,00 USDC</span>
+                          <div className="space-y-0.5">
+                            <div className="font-semibold text-vpay-emerald">
+                              +{formatUsdcMinor(rewardLabelMinor)}
+                            </div>
+                            {bonusBig > 0n && (
+                              <div className="text-[11px] text-vpay-muted">
+                                Gồm +{formatUsdcMinor(bonusBig)} thưởng
+                              </div>
+                            )}
+                          </div>
                         )}
+                      </TableCell>
+
+                      <TableCell className="min-w-[165px]">
+                        <div className="space-y-1.5">
+                          <Badge variant={claimMeta.variant}>
+                            {claimMeta.label}
+                          </Badge>
+                          {claimStatus === "CLAIMABLE" && (
+                            <div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="accent"
+                                className="h-7 px-2.5 text-xs"
+                                disabled={claimingCaseId !== null}
+                                onClick={() => void handleInlineClaim(item)}
+                              >
+                                {claimingCaseId === item.caseId ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Wallet className="h-3.5 w-3.5" />
+                                )}
+                                Nhận thưởng
+                              </Button>
+                            </div>
+                          )}
+                          {claimStatus === "CLAIMED" && item.claimTxHash && (
+                            <div>
+                              <StellarTxBadge
+                                hash={item.claimTxHash}
+                                label="Claim"
+                                className="px-1.5 py-0.5 text-[11px]"
+                              />
+                            </div>
+                          )}
+                        </div>
                       </TableCell>
 
                       <TableCell className="font-mono-tabular text-xs font-bold">

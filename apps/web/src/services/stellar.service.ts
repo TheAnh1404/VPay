@@ -255,6 +255,29 @@ function state(
   };
 }
 
+async function signWithVarial(
+  xdr: string,
+  address: string,
+  cancelFallback = "Bạn đã hủy ký giao dịch trên ví Varial."
+): Promise<string> {
+  const w = await varial();
+  await ensureActiveWalletAddress(w, address);
+  const networkPassphrase = await checkNetwork(w);
+  const sig = await w.signTransaction(xdr, {
+    address,
+    networkPassphrase,
+  });
+  if (sig.error || !sig.signedTxXdr || sig.signerAddress !== address) {
+    throw new WalletFailure(
+      isUserRejection(sig.error?.message)
+        ? "USER_REJECTED_SIGN"
+        : "WALLET_ACCOUNT_MISMATCH",
+      sig.error?.message || cancelFallback
+    );
+  }
+  return sig.signedTxXdr;
+}
+
 export const stellarService = {
   getContractAddress: () =>
     cachedPolicy?.data.activeContractId ||
@@ -349,34 +372,31 @@ export const stellarService = {
     return state(null);
   },
 
+  async signTransaction(xdr: string, address: string): Promise<string> {
+    return signWithVarial(xdr, address);
+  },
+
   async enableUsdcTrustline(
     address: string,
     assetIssuer?: string
   ): Promise<TrustlineSubmitResult> {
     const w = await varial();
     await ensureActiveWalletAddress(w, address);
-    const networkPassphrase = await checkNetwork(w);
+    await checkNetwork(w);
     const prep = await api<TrustlinePrepareResult>("wallet/trustline/prepare", {
       walletAddress: address,
       assetCode: "USDC",
       ...(assetIssuer ? { assetIssuer } : {}),
     });
-    const sig = await w.signTransaction(prep.xdr, {
+    const signedXdr = await signWithVarial(
+      prep.xdr,
       address,
-      networkPassphrase,
-    });
-    if (sig.error || !sig.signedTxXdr || sig.signerAddress !== address) {
-      throw new WalletFailure(
-        isUserRejection(sig.error?.message)
-          ? "USER_REJECTED_SIGN"
-          : "WALLET_ACCOUNT_MISMATCH",
-        sig.error?.message || "Bạn đã hủy ký giao dịch kích hoạt trustline USDC."
-      );
-    }
+      "Bạn đã hủy ký giao dịch kích hoạt trustline USDC."
+    );
     const res = await api<TrustlineSubmitResult>("wallet/trustline/submit", {
       walletAddress: address,
       hash: prep.hash,
-      signedXdr: sig.signedTxXdr,
+      signedXdr,
     });
     if (res.status === "Failed") {
       throw new ApiFailure(
@@ -396,27 +416,16 @@ export const stellarService = {
   ): Promise<PreparedIntent | SubmitTxResult> {
     const w = await varial();
     await ensureActiveWalletAddress(w, address);
-    const networkPassphrase = await checkNetwork(w);
+    await checkNetwork(w);
     const intent = await api<PreparedIntent>(
       "transactions/" + encodeURIComponent(id) + "/prepare",
       { ...command, walletAddress: address }
     );
     if (!intent.xdr) return intent;
-    const sig = await w.signTransaction(intent.xdr, {
-      address,
-      networkPassphrase,
-    });
-    if (sig.error || !sig.signedTxXdr || sig.signerAddress !== address) {
-      throw new WalletFailure(
-        isUserRejection(sig.error?.message)
-          ? "USER_REJECTED_SIGN"
-          : "WALLET_ACCOUNT_MISMATCH",
-        sig.error?.message || "Bạn đã hủy ký giao dịch trên ví Varial."
-      );
-    }
+    const signedXdr = await signWithVarial(intent.xdr, address);
     const submitted = await api<SubmitTxResult>(
       "transactions/" + encodeURIComponent(id) + "/submit",
-      { hash: intent.hash, signedXdr: sig.signedTxXdr, walletAddress: address }
+      { hash: intent.hash, signedXdr, walletAddress: address }
     );
     if (submitted.status === "Failed") {
       throw new ApiFailure(

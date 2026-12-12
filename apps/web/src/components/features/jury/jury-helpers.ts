@@ -7,8 +7,11 @@ import { ApiFailure } from "@/services/stellar.service";
 import type {
   JuryAssignmentStatus,
   JuryCaseStatus,
+  JuryClaimStatus,
   JurySide,
 } from "@/types/vpay";
+
+export const DEFAULT_JURY_STAKE_MINOR = "20000000"; // 2.00 USDC (7 decimals)
 
 export function formatUsdcMinor(
   minor: string | number | bigint | null | undefined
@@ -106,6 +109,25 @@ export function getAssignmentStatusMeta(status: JuryAssignmentStatus): {
   }
 }
 
+export function getClaimStatusMeta(status?: JuryClaimStatus | null): {
+  label: string;
+  variant: "warning" | "info" | "emerald" | "secondary" | "destructive" | "outline";
+} {
+  switch (status) {
+    case "LOCKED":
+      return { label: "Đang khóa on-chain", variant: "info" };
+    case "CLAIMABLE":
+      return { label: "Sẵn sàng nhận về ví", variant: "warning" };
+    case "CLAIMED":
+      return { label: "Đã nhận về ví", variant: "emerald" };
+    case "SLASHED":
+      return { label: "Bị khấu trừ", variant: "destructive" };
+    case "NONE":
+    default:
+      return { label: "Chưa cược", variant: "secondary" };
+  }
+}
+
 export function getSideLabel(side: JurySide | null | undefined): string {
   if (side === "BUYER") return "Người mua thắng";
   if (side === "SELLER") return "Người bán thắng";
@@ -188,33 +210,69 @@ export function previewRedactPii(input: string): {
   };
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(clean)) {
+    throw new Error("Salt không hợp lệ (cần đúng 64 ký tự hex / 32 bytes).");
+  }
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i += 1) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/**
+ * Generate a 32-byte random salt encoded as a 64-char lowercase hex string.
+ */
 export function generateVoteSalt(): string {
-  const bytes = new Uint8Array(16);
-  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(bytes);
+  const bytes = new Uint8Array(32);
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj?.getRandomValues) {
+    cryptoObj.getRandomValues(bytes);
   } else {
     for (let i = 0; i < bytes.length; i += 1) {
       bytes[i] = Math.floor(Math.random() * 256);
     }
   }
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return bytesToHex(bytes);
 }
 
+/**
+ * Shared commitment hash matching backend Node.js & Soroban VPayJuryContract:
+ *   caseIdBytes = sha256(utf8(caseId)) [32B]
+ *   sideByte    = Uint8Array([choice === "BUYER" ? 1 : 2]) [1B]
+ *   saltBytes   = hexToBytes(saltHex) [32B]
+ *   commitment  = sha256(concat(caseIdBytes, sideByte, saltBytes)) [32B hex]
+ */
 export async function computeVoteCommitmentHash(
   caseId: string,
-  jurorAccountId: string,
   choice: JurySide,
-  salt: string
+  saltHex: string
 ): Promise<string> {
-  const payload = `${caseId}:${jurorAccountId}:${choice}:${salt}`;
-  if (typeof window === "undefined" || !window.crypto?.subtle) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
     throw new Error("Trình duyệt không hỗ trợ mã hóa phiếu bầu kín SHA-256.");
   }
-  const encoded = new TextEncoder().encode(payload);
-  const digest = await window.crypto.subtle.digest("SHA-256", encoded);
-  return Array.from(new Uint8Array(digest), (b) =>
-    b.toString(16).padStart(2, "0")
-  ).join("");
+  const caseIdEncoded = new TextEncoder().encode(caseId);
+  const caseIdDigest = await subtle.digest("SHA-256", caseIdEncoded);
+  const caseIdBytes = new Uint8Array(caseIdDigest);
+  const sideByte = new Uint8Array([choice === "BUYER" ? 1 : 2]);
+  const saltBytes = hexToBytes(saltHex);
+
+  const preimage = new Uint8Array(
+    caseIdBytes.length + sideByte.length + saltBytes.length
+  );
+  preimage.set(caseIdBytes, 0);
+  preimage.set(sideByte, caseIdBytes.length);
+  preimage.set(saltBytes, caseIdBytes.length + sideByte.length);
+
+  const commitmentDigest = await subtle.digest("SHA-256", preimage);
+  return bytesToHex(new Uint8Array(commitmentDigest));
 }
 
 export const JURY_CATEGORIES = [

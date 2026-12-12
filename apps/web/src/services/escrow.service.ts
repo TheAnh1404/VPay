@@ -2,7 +2,7 @@ import {
   formatDurationVi,
   truncateMiddle,
 } from "@/lib/formatters";
-import { api, stellarService } from "@/services/stellar.service";
+import { ApiFailure, api, stellarService } from "@/services/stellar.service";
 import { walletForDeal } from "@/lib/wallet";
 import type {
   AdminDashboardOverview,
@@ -25,6 +25,8 @@ import type {
   HealthInfo,
   JurorProfileDTO,
   JuryCaseStatusDTO,
+  JuryClaimPrepareResult,
+  JuryClaimSubmitResult,
   JuryCourtroomDTO,
   JuryEngagementKind,
   JuryFeedPostDTO,
@@ -32,6 +34,9 @@ import type {
   JuryHistoryItemDTO,
   JuryInvitationDTO,
   JurySide,
+  JuryVotePreflightDTO,
+  JuryVotePrepareResult,
+  JuryVoteSubmitResult,
   LiveActivity,
   LiveAdminUser,
   LiveAlert,
@@ -931,6 +936,92 @@ export const escrowService = {
 
     getJuryEvidenceUrl: (caseId: string, evidenceId: string) =>
       `/api/v1/jury/cases/${enc(caseId)}/evidence/${enc(evidenceId)}`,
+
+    preflightVote: (caseId: string, walletAddress?: string) =>
+      api<JuryVotePreflightDTO>(
+        walletAddress
+          ? `jury/cases/${enc(caseId)}/vote/preflight?walletAddress=${enc(walletAddress)}`
+          : `jury/cases/${enc(caseId)}/vote/preflight`
+      ),
+
+    castVoteOnchain: async (
+      caseId: string,
+      input: {
+        walletAddress: string;
+        choice: JurySide;
+        salt: string;
+        commitmentHash: string;
+      }
+    ): Promise<JuryVoteSubmitResult> => {
+      const prep = await api<JuryVotePrepareResult>(
+        `jury/cases/${enc(caseId)}/vote/prepare`,
+        {
+          walletAddress: input.walletAddress,
+          commitmentHash: input.commitmentHash,
+        }
+      );
+      if (!prep.xdr) {
+        throw new Error("Không nhận được giao dịch Soroban để ký cược 2.00 USDC.");
+      }
+      const signedXdr = await stellarService.signTransaction(
+        prep.xdr,
+        input.walletAddress
+      );
+      const res = await api<JuryVoteSubmitResult>(
+        `jury/cases/${enc(caseId)}/vote/submit`,
+        {
+          walletAddress: input.walletAddress,
+          hash: prep.hash,
+          signedXdr,
+          choice: input.choice,
+          salt: input.salt,
+          commitmentHash: input.commitmentHash,
+        }
+      );
+      if (res.status === "Failed") {
+        throw new ApiFailure(
+          409,
+          "Giao dịch cược 2.00 USDC bị mạng Stellar từ chối.",
+          res.errorCode || "SIMULATION_FAILED",
+          res as unknown as Record<string, unknown>
+        );
+      }
+      return res;
+    },
+
+    claimReward: async (
+      caseId: string,
+      walletAddress: string
+    ): Promise<JuryClaimSubmitResult> => {
+      const prep = await api<JuryClaimPrepareResult>(
+        `jury/cases/${enc(caseId)}/claim/prepare`,
+        { walletAddress }
+      );
+      if (!prep.xdr) {
+        throw new Error("Không nhận được giao dịch Soroban để nhận thưởng.");
+      }
+      const signedXdr = await stellarService.signTransaction(
+        prep.xdr,
+        walletAddress
+      );
+      const res = await api<JuryClaimSubmitResult>(
+        `jury/cases/${enc(caseId)}/claim/submit`,
+        {
+          walletAddress,
+          hash: prep.hash,
+          signedXdr,
+        }
+      );
+      if (res.status === "Failed") {
+        throw new ApiFailure(
+          409,
+          "Giao dịch nhận thưởng về ví bị mạng Stellar từ chối.",
+          res.errorCode || "SIMULATION_FAILED",
+          res as unknown as Record<string, unknown>
+        );
+      }
+      return res;
+    },
 
     commitVote: (
       caseId: string,

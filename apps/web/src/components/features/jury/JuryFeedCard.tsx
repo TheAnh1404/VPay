@@ -136,7 +136,7 @@ export function JuryFeedCard({
               {post.fixedStakeMinor && (
                 <span className="inline-flex items-center gap-1 font-medium text-vpay-ink">
                   <Lock className="h-3.5 w-3.5 text-vpay-emerald" />
-                  Ký quỹ: {formatUsdcMinor(post.fixedStakeMinor)}
+                  Cược on-chain: {formatUsdcMinor(post.fixedStakeMinor)}
                 </span>
               )}
               {post.estimatedFeeRewardMinor && (

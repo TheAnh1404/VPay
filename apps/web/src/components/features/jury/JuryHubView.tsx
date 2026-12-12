@@ -42,7 +42,7 @@ const FEED_TABS: Array<{
     label: "Án được giao",
     emptyTitle: "Chưa có vụ án nào được giao cho bạn",
     emptyDescription:
-      "Hệ thống chỉ chọn ngẫu nhiên 9 thẩm phán khi bạn bật trạng thái Sẵn sàng và có đủ số dư ký quỹ. Bạn không thể tự chọn vụ án để đảm bảo công tâm.",
+      "Hệ thống chỉ chọn ngẫu nhiên 9 thẩm phán khi bạn bật trạng thái Sẵn sàng. Bạn không thể tự chọn vụ án để đảm bảo công tâm.",
   },
   {
     key: "community",
@@ -269,7 +269,6 @@ export function JuryHubView() {
       {/* Pinned Invitations for Selected Juror */}
       <JuryInvitationBanner
         invitations={invitations}
-        profile={profile}
         onChanged={handleRefreshAll}
       />
 
