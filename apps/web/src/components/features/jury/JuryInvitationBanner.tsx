@@ -163,13 +163,15 @@ export function JuryInvitationBanner({
                 </div>
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-white/65">
-                    Thù lao xử lý dự kiến
+                    Thưởng dự kiến từ quỹ thưởng
                   </div>
                   <div className="mt-0.5 font-mono-tabular text-sm font-bold text-vpay-lime">
                     +{formatUsdcMinor(inv.estimatedFeeRewardMinor)}
                   </div>
                   <div className="mt-0.5 text-[11px] text-white/70">
-                    Nhận lại gốc + phần thưởng chia từ phiếu sai khi thắng
+                    Nhận lại gốc + thưởng từ{" "}
+                    <code className="font-mono-tabular">slashed_pool + extra_fee_pool</code>{" "}
+                    (bằng 0 nếu 9-0 không có quỹ phí)
                   </div>
                 </div>
               </div>
@@ -261,7 +263,7 @@ export function JuryInvitationBanner({
                     </div>
                   </div>
                   <div>
-                    <div className="text-vpay-muted">Thù lao xử lý cơ bản</div>
+                    <div className="text-vpay-muted">Thưởng quỹ dự kiến</div>
                     <div className="mt-0.5 font-mono-tabular font-bold text-vpay-emerald">
                       +{formatUsdcMinor(selectedInvite.estimatedFeeRewardMinor)}
                     </div>
@@ -274,8 +276,10 @@ export function JuryInvitationBanner({
                     Không cần nạp ký quỹ trước: bạn chỉ ký ví Varial cược{" "}
                     <strong>2,00 USDC</strong> ngay lúc gửi phán quyết kín. Nếu
                     bỏ phiếu theo đa số công tâm, bạn nhận lại 2,00 USDC gốc +
-                    phần thưởng chia từ phiếu sai; nếu bỏ phiếu ngược đa số hoặc
-                    bỏ ngang, khoản cược sẽ bị khấu trừ.
+                    phần thưởng chia từ{" "}
+                    <code className="font-mono-tabular">slashed_pool + extra_fee_pool</code>{" "}
+                    (bằng 0 nếu đồng thuận 9-0 khi chưa có quỹ phí bổ sung); nếu
+                    bỏ phiếu ngược đa số hoặc bỏ ngang, khoản cược sẽ bị khấu trừ.
                   </span>
                 </div>
 

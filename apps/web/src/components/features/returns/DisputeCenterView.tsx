@@ -211,7 +211,7 @@ export function DisputeCenterView() {
             </Badge>
             <Badge variant="emerald">
               <Lock className="h-3 w-3" />
-              Ký quỹ Soroban XLM
+              Ký quỹ Soroban USDC / XLM
             </Badge>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-vpay-ink">

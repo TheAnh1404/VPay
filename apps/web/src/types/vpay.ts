@@ -265,6 +265,26 @@ export interface LiveEvidence {
   at: number; // Unix seconds
 }
 
+export interface JuryVerdictSettlementPayload {
+  action?: "decide" | string;
+  buyerShare: string;
+  needsReturn: boolean;
+  returnFeePayer?: "buyer" | "seller" | null;
+  rationale?: string;
+}
+
+export interface DealJuryVerdictSummary {
+  caseId: string;
+  status?: JuryCaseStatus | string;
+  winnerSide: JurySide | string;
+  buyerVotes: number;
+  sellerVotes: number;
+  settlementAction: "RELEASE_TO_SELLER" | "PENDING_RETURN" | "REFUND_TO_BUYER" | string;
+  settlementStatus: "PENDING" | "APPLIED" | "PENDING_ONCHAIN_EXECUTION" | string;
+  settlementPayload?: JuryVerdictSettlementPayload | string | null;
+  resolvedAt?: number | null;
+}
+
 export interface LiveOrder extends LiveDealSummary {
   financial: {
     asset?: EscrowAsset | string;
@@ -294,6 +314,8 @@ export interface LiveOrder extends LiveDealSummary {
   history: LiveActivity[];
   termsHistory: Array<{ version: number; hash: string; body: string }>;
   acceptances: Array<{ version: number; buyer: string; accepted: number }>;
+  juryCase?: DealJuryVerdictSummary | null;
+  settlementPayload?: JuryVerdictSettlementPayload | string | null;
 }
 
 export interface ReturnDelivery {

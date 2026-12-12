@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import Link from "next/link";
 import { AlertTriangle, Bell, CheckCircle2, Info, X } from "lucide-react";
+import { safeInternalHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 export type ToastTone = "default" | "emerald" | "warning" | "destructive";
@@ -141,7 +142,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 {toast.href && (
                   <div className="pt-0.5">
                     <Link
-                      href={toast.href}
+                      href={safeInternalHref(toast.href)}
                       onClick={() => dismissToast(toast.id)}
                       className="text-xs font-semibold text-vpay-emerald hover:underline"
                     >

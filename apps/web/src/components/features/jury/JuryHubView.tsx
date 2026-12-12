@@ -407,12 +407,18 @@ export function JuryHubView() {
                 liên hệ với hai bên mua/bán.
               </p>
               <p>
-                • Kể cả khi đồng thuận tuyệt đối <strong>9-0</strong>, mọi thẩm
-                phán vẫn nhận đủ thù lao xử lý cơ bản từ phí tranh chấp.
+                • Thưởng thêm cho nhóm đa số phụ thuộc vào tổng quỹ{" "}
+                <code className="font-mono-tabular text-vpay-ink">
+                  slashed_pool + extra_fee_pool
+                </code>{" "}
+                (khoản ký quỹ bị khấu trừ từ phiếu sai / quá hạn cộng quỹ phí
+                tranh chấp bổ sung nếu được nạp).
               </p>
               <p>
-                • Nếu có phiếu đi ngược đa số hoặc bỏ quá hạn, khoản ký quỹ vi phạm
-                sẽ được phân bổ thưởng thêm cho nhóm đa số công tâm.
+                • Nếu đồng thuận tuyệt đối <strong>9-0</strong> và không có quỹ
+                phí bổ sung (<code className="font-mono-tabular">extra_fee_pool = 0</code>),
+                thưởng thêm sẽ bằng <strong>0 USDC</strong> — các thẩm phán vẫn
+                nhận lại đầy đủ <strong>2,00 USDC</strong> tiền cược gốc.
               </p>
             </CardContent>
           </Card>

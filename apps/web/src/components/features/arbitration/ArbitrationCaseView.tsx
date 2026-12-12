@@ -17,6 +17,7 @@ import {
   Send,
   ShieldCheck,
   Truck,
+  Users,
   WalletCards,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -65,6 +66,7 @@ import {
   getUnixCountdownParts,
   truncateMiddle,
 } from "@/lib/formatters";
+import { extractPendingJuryVerdict } from "@/components/features/arb-ops/arb-ops-data";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { useWalletAccount } from "@/components/live/session";
@@ -111,6 +113,13 @@ export function ArbitrationCaseView({ caseId }: ArbitrationCaseViewProps) {
   const [previewId, setPreviewId] = useState<string | null>(null);
 
   const notes = useMemo(() => (order ? extractDisputeNotes(order) : []), [order]);
+  const pendingJuryVerdict = useMemo(
+    () =>
+      order
+        ? extractPendingJuryVerdict(order, getDealPrincipalMinor(order))
+        : null,
+    [order]
+  );
 
   if (loading) return <StateDisplay variant="loading" />;
 
@@ -285,6 +294,47 @@ export function ArbitrationCaseView({ caseId }: ArbitrationCaseViewProps) {
           <AlertDescription>
             Trọng tài viên hiện tại:{" "}
             {order.assigned ? truncateMiddle(order.assigned, 6, 4) : "Chưa phân công"}.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {pendingJuryVerdict?.isPendingOnchain && (
+        <Alert variant="emerald" className="border-vpay-emerald/40 bg-vpay-emerald/5">
+          <Users className="h-4 w-4 text-vpay-emerald" />
+          <AlertTitle className="flex flex-wrap items-center gap-2">
+            <span>
+              Hội đồng 9 Thẩm phán đã có phán quyết ({pendingJuryVerdict.buyerVotes}-
+              {pendingJuryVerdict.sellerVotes})
+            </span>
+            <Badge variant="warning" className="font-mono-tabular text-[10px]">
+              Chờ thực thi on-chain
+            </Badge>
+          </AlertTitle>
+          <AlertDescription className="mt-2 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-1 text-xs">
+              <p>
+                Kết luận:{" "}
+                <strong>
+                  {pendingJuryVerdict.winnerSide === "SELLER"
+                    ? "Người bán thắng (Giải ngân 100%)"
+                    : pendingJuryVerdict.needsReturn
+                      ? "Người mua thắng — Hoàn tiền & Yêu cầu trả hàng"
+                      : "Người mua thắng (Hoàn 100%)"}
+                </strong>{" "}
+                • Hồ sơ Hội đồng{" "}
+                <code className="font-mono-tabular">
+                  {truncateMiddle(pendingJuryVerdict.caseId, 8, 6)}
+                </code>
+              </p>
+            </div>
+            {inDecidePhase && isAssignedResolver && !declined && (
+              <Button variant="accent" size="sm" asChild className="shrink-0">
+                <Link href={VPAY_ROUTES.ARBITRATION_EXECUTE(order.id)}>
+                  <Gavel className="h-4 w-4" />
+                  Thực thi phán quyết Hội đồng on-chain
+                </Link>
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}

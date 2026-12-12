@@ -51,7 +51,7 @@ export function OnboardingClient() {
         <div className="space-y-2 border-b border-border pb-5">
           <Badge variant="emerald">Thiết lập ví Varial × Testnet</Badge>
           <h2 className="text-2xl font-bold tracking-tight text-vpay-ink">
-            Chuẩn bị ví trước khi giao dịch XLM
+            Chuẩn bị ví trước khi giao dịch USDC / XLM
           </h2>
           <p className="text-sm text-vpay-muted">
             Một ví Varial duy nhất dùng được cho cả vai trò Người mua và Người
