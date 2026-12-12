@@ -14,6 +14,7 @@ build/
 
 # Rust / Soroban targets
 target/
+test_snapshots/
 **/*.rs.bk
 
 # Environment files
