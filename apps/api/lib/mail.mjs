@@ -485,21 +485,18 @@ export async function sendTestNotificationEmail(user, webOrigin) {
   insist(acct.email_verified_at, 409, "Hãy xác minh email trước khi gửi email kiểm tra");
 
   const key = `test-mail:${user.accountId}`;
-  const time = now();
-  const attempt = await one("SELECT attempts,expires FROM password_attempts WHERE identifier=?", key);
-  if (attempt && Number(attempt.expires) > time && Number(attempt.attempts) >= 3) {
-    insist(false, 429, "Bạn đã gửi email kiểm tra nhiều lần. Vui lòng thử lại sau 15 phút.");
-  }
-  if (!attempt || Number(attempt.expires) <= time) {
-    await run(
-      "INSERT INTO password_attempts(identifier,attempts,expires) VALUES(?,1,?) ON CONFLICT(identifier) DO UPDATE SET attempts=1,expires=?",
+  await atomic(async () => {
+    const time = now();
+    await run("DELETE FROM password_attempts WHERE identifier=? AND expires<=?", key, time);
+    const row = await one(
+      `INSERT INTO password_attempts(identifier,attempts,expires) VALUES(?,1,?)
+       ON CONFLICT(identifier) DO UPDATE SET attempts=password_attempts.attempts+1
+       WHERE password_attempts.attempts<3 RETURNING attempts`,
       key,
       time + 900,
-      time + 900,
     );
-  } else {
-    await run("UPDATE password_attempts SET attempts=attempts+1 WHERE identifier=?", key);
-  }
+    insist(row, 429, "Bạn đã gửi email kiểm tra nhiều lần. Vui lòng thử lại sau 15 phút.");
+  });
 
   const link = new URL("/app/settings", webOrigin);
   const rendered = renderVPayEmail({

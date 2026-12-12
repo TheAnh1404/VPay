@@ -823,6 +823,36 @@ export async function archiveNotification(user, id) {
   return getUnreadNotificationCount(user);
 }
 
+export async function listNotificationsSince(user, sinceCreatedAt, limit = 100) {
+  const scope = inboxScopeClause(user);
+  const rows = await all(
+    `SELECT * FROM notifications
+     WHERE ${scope.where} AND archived_at IS NULL AND created_at >= ?
+     ORDER BY created_at ASC, id ASC
+     LIMIT ?`,
+    ...scope.args,
+    sinceCreatedAt,
+    limit,
+  );
+  return rows.map(serializeNotification);
+}
+
+function sanitizeAdminNotificationHref(raw) {
+  if (typeof raw !== "string") return "/app/notifications";
+  const candidate = raw.trim().slice(0, 200);
+  if (!/^\/(?![\\/])/.test(candidate) || /[\x00-\x1f\x7f]/.test(candidate)) {
+    return "/app/notifications";
+  }
+  try {
+    const parsed = new URL(candidate, "https://vpay.invalid");
+    if (parsed.origin !== "https://vpay.invalid") return "/app/notifications";
+    if (!/^\/(?![\\/])/.test(parsed.pathname)) return "/app/notifications";
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/app/notifications";
+  }
+}
+
 export async function sendAdminNotification(operator, body, mailQueueFn) {
   const scopeType = body?.scope === "all" ? "all" : "target";
   const category = ["ESCROW", "SHIPPING", "DISPUTE", "FINANCE", "SECURITY", "SYSTEM"].includes(body?.category)
@@ -831,7 +861,7 @@ export async function sendAdminNotification(operator, body, mailQueueFn) {
   const priority = ["NORMAL", "HIGH", "URGENT"].includes(body?.priority) ? body.priority : "NORMAL";
   const title = string(body?.title, 120);
   const message = string(body?.message, 1000);
-  const rawHref = typeof body?.href === "string" && body.href.trim().startsWith("/") ? body.href.trim().slice(0, 200) : "/app/notifications";
+  const rawHref = sanitizeAdminNotificationHref(body?.href);
   const sendEmail = Boolean(body?.sendEmail);
   const createdAt = now();
 

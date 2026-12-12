@@ -11,6 +11,7 @@ import {
   manageUser,
   origin,
   privileged,
+  recordPasswordAttempt,
   session,
   registerAccount,
   changeAccountPassword,
@@ -25,6 +26,7 @@ import {
 } from "./accounts.mjs";
 import {
   ApiError,
+  digest,
   equal,
   insist,
   integer,
@@ -42,6 +44,7 @@ import {
   getUnreadNotificationCount,
   listMailDeliveries,
   listNotificationInbox,
+  listNotificationsSince,
   markAllNotificationsRead,
   markNotificationRead,
   notificationBus,
@@ -127,6 +130,9 @@ const json = (obj, status = 200, headers = {}) =>
     status,
     headers: { "Cache-Control": "private, no-store", ...headers },
   });
+
+const activeSseStreams = new Map();
+const MAX_SSE_STREAMS_PER_ACTOR = 10;
 
 const operationalAlertKinds = new Set([
   "CarrierFailed",
@@ -241,12 +247,12 @@ export async function handle(req, rawPath = []) {
     }
     if (post && (key === "auth/register" || key === "auth/login")) {
       const registering = key === "auth/register";
-      const token = await (registering ? registerAccount(b) : loginAccount(b));
+      const token = await (registering ? registerAccount(b, req) : loginAccount(b, req));
       return json({ ok: true }, registering ? 201 : 200, { "Set-Cookie": cookie(token) });
     }
     if (post && key === "auth/email/verify") return json(await verifyAccountEmail(b));
     if (post && key === "auth/email/change/confirm") return json(await confirmAccountEmailChange(b));
-    if (post && key === "auth/password/request") return json(await requestPasswordReset(b), 202);
+    if (post && key === "auth/password/request") return json(await requestPasswordReset(b, req), 202);
     if (post && key === "auth/password/reset") return json(await resetPassword(b));
     if (post && path[0] === "invites" && path[2] === "opened" && path.length === 3) {
       const identity = await session(req).catch((error) => {
@@ -334,6 +340,19 @@ export async function handle(req, rawPath = []) {
       return json(await getUnreadNotificationCount(user));
     }
     if (!post && key === "notifications/stream") {
+      await recordPasswordAttempt(
+        digest(`rate:sse:${actor}`),
+        20,
+        60,
+        "Bạn mở quá nhiều kết nối thông báo. Vui lòng thử lại sau.",
+      );
+      const currentStreams = activeSseStreams.get(actor) ?? 0;
+      insist(
+        currentStreams < MAX_SSE_STREAMS_PER_ACTOR,
+        429,
+        "Đã đạt giới hạn kết nối thông báo đồng thời.",
+      );
+      activeSseStreams.set(actor, currentStreams + 1);
       const encoder = new TextEncoder();
       const recipientKey = recipientKeyForUser(user);
       const walletKeys = (user.wallets ?? (user.address ? [user.address] : [])).map(
@@ -342,21 +361,75 @@ export async function handle(req, rawPath = []) {
       let cleanup = null;
       const stream = new ReadableStream({
         start(controller) {
+          let closed = false;
+          let polling = false;
+          const streamStartAt = now();
+          let lastCreatedAt = streamStartAt;
+          const seenIds = new Set();
+          const rememberId = (id) => {
+            if (!id || seenIds.has(id)) return false;
+            seenIds.add(id);
+            if (seenIds.size > 500) {
+              seenIds.delete(seenIds.values().next().value);
+            }
+            return true;
+          };
           const push = (event, data) => {
+            if (closed) return;
             try {
               controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
             } catch {}
           };
-          const onItem = (item) => push("notification", item);
+          const onItem = (item) => {
+            if (!rememberId(item?.id)) return;
+            if (item.createdAt !== undefined && item.createdAt !== null) {
+              lastCreatedAt = Math.max(lastCreatedAt, Number(item.createdAt));
+            }
+            push("notification", item);
+          };
           if (recipientKey) notificationBus.on(`notify:${recipientKey}`, onItem);
           for (const wk of walletKeys) notificationBus.on(wk, onItem);
           const ping = setInterval(() => {
+            if (closed) return;
             try {
               controller.enqueue(encoder.encode(`: ping ${now()}\n\n`));
             } catch {}
           }, 25000);
+          ping.unref?.();
+          const pollDb = setInterval(async () => {
+            if (closed || polling) return;
+            polling = true;
+            try {
+              const querySince = Math.max(streamStartAt, lastCreatedAt - 2);
+              const items = await listNotificationsSince(user, querySince);
+              if (closed) return;
+              if (items.length === 0) {
+                lastCreatedAt = Math.max(lastCreatedAt, now() - 2);
+              } else {
+                for (const item of items) {
+                  if (rememberId(item.id)) {
+                    push("notification", item);
+                  }
+                  if (item.createdAt !== undefined && item.createdAt !== null) {
+                    lastCreatedAt = Math.max(lastCreatedAt, Number(item.createdAt));
+                  }
+                }
+              }
+            } catch {
+              // Ignore transient DB polling errors so SSE stays alive
+            } finally {
+              polling = false;
+            }
+          }, 2000);
+          pollDb.unref?.();
           cleanup = () => {
+            if (closed) return;
+            closed = true;
+            const count = activeSseStreams.get(actor) ?? 0;
+            if (count <= 1) activeSseStreams.delete(actor);
+            else activeSseStreams.set(actor, count - 1);
             clearInterval(ping);
+            clearInterval(pollDb);
             if (recipientKey) notificationBus.off(`notify:${recipientKey}`, onItem);
             for (const wk of walletKeys) notificationBus.off(wk, onItem);
             try {
@@ -486,7 +559,15 @@ export async function handle(req, rawPath = []) {
         },
       });
     }
-    if (key === "transactions" || key === "deals")
+    if (key === "transactions" || key === "deals") {
+      if (post) {
+        await recordPasswordAttempt(
+          digest(`rate:tx-create:${actor}`),
+          30,
+          60,
+          "Bạn tạo giao dịch quá nhanh. Vui lòng thử lại sau.",
+        );
+      }
       return json(
         post
           ? await create(selectWallet(user, b.walletAddress), b)
@@ -498,6 +579,7 @@ export async function handle(req, rawPath = []) {
             ),
         post ? 201 : 200,
       );
+    }
     if (
       post &&
       path.length === 3 &&
@@ -521,7 +603,15 @@ export async function handle(req, rawPath = []) {
       if (!post && key === "jury/feed") return json(await getJuryFeed(user, url.searchParams));
       if (post && path.length === 4 && path[1] === "feed" && path[3] === "engage")
         return json(await engageFeedPost(user, path[2], b));
-      if (post && key === "jury/cases") return json(await createJuryCase(user, b), 201);
+      if (post && key === "jury/cases") {
+        await recordPasswordAttempt(
+          digest(`rate:jury-case:${actor}`),
+          15,
+          60,
+          "Bạn tạo hồ sơ hội đồng quá nhanh. Vui lòng thử lại sau.",
+        );
+        return json(await createJuryCase(user, b), 201);
+      }
       if (!post && path.length === 4 && path[1] === "cases" && path[3] === "status")
         return json(await getJuryCaseStatus(user, path[2]));
       if (!post && path.length === 4 && path[1] === "cases" && path[3] === "courtroom")
