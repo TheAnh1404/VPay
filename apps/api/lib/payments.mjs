@@ -8,7 +8,7 @@ import {
   string,
 } from "./common.mjs";
 import { ensureTradingAllowed, privileged } from "./accounts.mjs";
-import { all, atomic, jsonText, log, one, run } from "./db.mjs";
+import { alert, all, atomic, jsonText, log, one, run } from "./db.mjs";
 import { access, deal } from "./deals.mjs";
 import { verifyQuoteHmac } from "./fx.mjs";
 import { checkAcceptedProposal } from "./agreements.mjs";
