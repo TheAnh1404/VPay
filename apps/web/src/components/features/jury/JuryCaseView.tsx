@@ -43,6 +43,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import {
   Select,
@@ -52,15 +53,19 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { useSession } from "@/components/live/session";
+import { isNotFoundError } from "@/lib/errors";
 import {
   formatAssetFromBaseUnits,
   formatUnixTimestampVi,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import { ApiFailure } from "@/services/stellar.service";
 import { cn } from "@/lib/utils";
@@ -123,6 +128,7 @@ function JuryCaseLoadingSkeleton() {
 
 export function JuryCaseView({ caseId }: JuryCaseViewProps) {
   const session = useSession();
+  const { pushToast } = useToast();
   const [courtroom, setCourtroom] = useState<JuryCourtroomDTO | null>(null);
   const [caseStatus, setCaseStatus] = useState<JuryCaseStatusDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -148,6 +154,8 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
   const [enablingTrustline, setEnablingTrustline] = useState(false);
 
   // Claim reward state
+  const [claimDialogOpen, setClaimDialogOpen] = useState(false);
+  const [claimTargetWallet, setClaimTargetWallet] = useState<string>("");
   const [claimingReward, setClaimingReward] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [lastClaimTxHash, setLastClaimTxHash] = useState<string | null>(null);
@@ -190,22 +198,66 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
     setError(null);
     setErrorCode(null);
     try {
+      let statusErr: unknown = null;
+      let courtroomErr: unknown = null;
       const [statusRes, courtroomRes] = await Promise.all([
         escrowService.jury.getCaseStatus(caseId).catch((err) => {
-          if (err instanceof ApiFailure && err.status === 404) throw err;
+          statusErr = err;
           return null;
         }),
         escrowService.jury.getCourtroom(caseId).catch((err) => {
-          if (err instanceof ApiFailure && (err.status === 403 || err.status === 404)) {
-            return null;
-          }
-          throw err;
+          courtroomErr = err;
+          return null;
         }),
       ]);
 
       if (!statusRes && !courtroomRes) {
+        const isExpectedAuthOrNotFound = (e: unknown) =>
+          e instanceof ApiFailure && (e.status === 403 || e.status === 404);
+
+        if (statusErr && !isExpectedAuthOrNotFound(statusErr)) {
+          if (statusErr instanceof ApiFailure) {
+            setErrorCode(statusErr.status);
+            setError(statusErr.message);
+          } else {
+            setError(
+              getJuryErrorMessage(
+                statusErr,
+                `Không thể tải thông tin hồ sơ ${TERMS.JURY}.`
+              )
+            );
+          }
+          return;
+        }
+        if (courtroomErr && !isExpectedAuthOrNotFound(courtroomErr)) {
+          if (courtroomErr instanceof ApiFailure) {
+            setErrorCode(courtroomErr.status);
+            setError(courtroomErr.message);
+          } else {
+            setError(
+              getJuryErrorMessage(
+                courtroomErr,
+                `Không thể tải thông tin hồ sơ ${TERMS.JURY}.`
+              )
+            );
+          }
+          return;
+        }
+        if (
+          (statusErr instanceof ApiFailure && statusErr.status === 403) ||
+          (courtroomErr instanceof ApiFailure && courtroomErr.status === 403)
+        ) {
+          setErrorCode(403);
+          setError(`Bạn không có quyền truy cập hồ sơ ${TERMS.JURY} này.`);
+          return;
+        }
+        if (isNotFoundError(statusErr) || isNotFoundError(courtroomErr)) {
+          setErrorCode(404);
+          setError(`Không tìm thấy hồ sơ ${TERMS.JURY} này.`);
+          return;
+        }
         setErrorCode(404);
-        setError("Không tìm thấy hồ sơ Hội đồng 9 người hoặc bạn không có quyền xem.");
+        setError(`Không tìm thấy hồ sơ ${TERMS.JURY} hoặc bạn không có quyền xem.`);
         return;
       }
 
@@ -217,7 +269,10 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
         setError(err.message);
       } else {
         setError(
-          getJuryErrorMessage(err, "Không thể tải thông tin vụ án Hội đồng.")
+          getJuryErrorMessage(
+            err,
+            `Không thể tải thông tin vụ án ${TERMS.JURY}.`
+          )
         );
       }
     } finally {
@@ -329,13 +384,19 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
         setLastStakeTxHash(res.stakeTxHash || res.hash || null);
       }
       setConfirmModalOpen(false);
-      setSealedToast("Phiếu bầu & cược 2.00 USDC đã được niêm phong on-chain");
+      const formattedStake = formatUsdcMinor(preflightStakeMinor);
+      setSealedToast(`Phiếu bầu & cược ${formattedStake} đã được niêm phong on-chain`);
+      pushToast({
+        tone: "emerald",
+        title: "Đã niêm phong phiếu bầu",
+        description: `Đã cược ${formattedStake} và gửi cam kết phiếu bầu kín.`,
+      });
       await loadData();
     } catch (err) {
       setVoteError(
         getJuryErrorMessage(
           err,
-          "Không thể ký ví Varial hoặc gửi giao dịch cược 2.00 USDC. Vui lòng thử lại."
+          `Không thể ký ${TERMS.VARIAL_WALLET} hoặc gửi giao dịch cược ${formatUsdcMinor(preflightStakeMinor)}. Vui lòng thử lại.`
         )
       );
     } finally {
@@ -343,14 +404,25 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
     }
   };
 
-  const handleClaimReward = async () => {
+  const openClaimDialog = () => {
+    setClaimError(null);
+    const defaultWallet =
+      courtroom?.voteWalletAddress && linkedWallets.includes(courtroom.voteWalletAddress)
+        ? courtroom.voteWalletAddress
+        : activeWallet || courtroom?.voteWalletAddress || "";
+    setClaimTargetWallet(defaultWallet);
+    setClaimDialogOpen(true);
+  };
+
+  const handleConfirmClaimReward = async () => {
     if (!courtroom) return;
     setClaimError(null);
     setClaimingReward(true);
     try {
-      let targetWallet = courtroom.voteWalletAddress || activeWallet;
+      let targetWallet = claimTargetWallet || courtroom.voteWalletAddress || activeWallet;
       if (!targetWallet) {
         targetWallet = await session.connect();
+        setClaimTargetWallet(targetWallet);
       }
       const res = await escrowService.jury.claimReward(
         courtroom.caseId,
@@ -359,12 +431,18 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
       if (res.claimTxHash || res.hash) {
         setLastClaimTxHash(res.claimTxHash || res.hash || null);
       }
+      setClaimDialogOpen(false);
+      pushToast({
+        tone: "emerald",
+        title: `Đã ${TERMS.CLAIM.toLowerCase()} về ví`,
+        description: `Đã chuyển ${formatUsdcMinor(claimableMinorBig)} về ví ${truncateMiddle(targetWallet, 6, 4)}.`,
+      });
       await loadData();
     } catch (err) {
       setClaimError(
         getJuryErrorMessage(
           err,
-          "Không thể ký nhận thưởng USDC về ví. Vui lòng kiểm tra ví Varial."
+          `Không thể ký ${TERMS.CLAIM.toLowerCase()} USDC về ví. Vui lòng kiểm tra ${TERMS.VARIAL_WALLET}.`
         )
       );
     } finally {
@@ -470,18 +548,21 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
     <div className="space-y-6">
       {/* Breadcrumb & Quick Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav className="flex flex-wrap items-center gap-1.5 text-xs text-vpay-muted">
+        <nav
+          aria-label="Đường dẫn điều hướng"
+          className="flex flex-wrap items-center gap-1.5 text-xs text-vpay-muted"
+        >
           <Link href={VPAY_ROUTES.APP_JURY} className="hover:text-vpay-ink">
-            Hội đồng Cộng đồng
+            {TERMS.JURY}
           </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="font-mono-tabular font-semibold text-vpay-ink">
             Hồ sơ #{caseId.slice(0, 8)}
           </span>
         </nav>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" asChild>
+          <Button variant="outline" size="sm" className="min-h-9" asChild>
             <Link href={VPAY_ROUTES.APP_JURY}>
               <ArrowLeft className="h-3.5 w-3.5" />
               Bảng tin Hội đồng
@@ -491,6 +572,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
             type="button"
             variant="outline"
             size="sm"
+            className="min-h-9"
             onClick={() => void loadData()}
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -506,12 +588,15 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
           <AlertTitle>{sealedToast}</AlertTitle>
           <AlertDescription className="mt-1 space-y-2 text-xs">
             <p>
-              Lựa chọn của bạn đã được mã hóa niêm phong cùng 2,00 USDC cược
-              on-chain và sẽ chỉ được mở cùng lúc khi đủ 9 phiếu hoặc đến hạn
-              tổng hợp.
+              Lựa chọn của bạn đã được mã hóa niêm phong cùng{" "}
+              <strong>{formatUsdcMinor(stakeMinorStr)}</strong> cược on-chain và
+              sẽ chỉ được mở cùng lúc khi đủ 9 phiếu hoặc đến hạn tổng hợp.
             </p>
             {effectiveStakeTxHash && (
-              <StellarTxBadge hash={effectiveStakeTxHash} label="Tx cược 2 USDC" />
+              <StellarTxBadge
+                hash={effectiveStakeTxHash}
+                label={`Tx cược ${formatUsdcMinor(stakeMinorStr)}`}
+              />
             )}
           </AlertDescription>
         </Alert>
@@ -664,6 +749,25 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
             </CardHeader>
 
             <CardContent className="space-y-4">
+              {/* Authority clarification: Jury votes, Arbitrator still signs final on-chain decision */}
+              <Alert
+                variant={
+                  caseStatus?.settlementStatus === "APPLIED" ? "info" : "warning"
+                }
+              >
+                <Scale className="h-4 w-4" />
+                <AlertTitle>
+                  {caseStatus?.settlementStatus === "APPLIED"
+                    ? `${TERMS.ARBITRATOR} đã ký xác nhận phán quyết cuối cùng`
+                    : `Chờ ${TERMS.ARBITRATOR} ký xác nhận cuối cùng trên Stellar`}
+                </AlertTitle>
+                <AlertDescription className="text-xs">
+                  {caseStatus?.settlementStatus === "APPLIED"
+                    ? `Sau khi ${TERMS.JURY} bỏ phiếu, ${TERMS.ARBITRATOR} đã ký xác nhận lệnh phân bổ cuối cùng lên sổ cái Stellar.`
+                    : `Sau khi ${TERMS.JURY} hoàn tất bỏ phiếu, ${TERMS.ARBITRATOR} vẫn là người kiểm tra và ký xác nhận phán quyết cuối cùng trên Stellar trước khi giao dịch chuyển tiền hoặc hoàn hàng được thực thi.`}
+                </AlertDescription>
+              </Alert>
+
               {/* Next Step for Buyer / Seller */}
               {caseStatus?.settlementAction === "RELEASE_TO_SELLER" && (
                 <Alert variant="emerald">
@@ -675,7 +779,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                       quỹ giao dịch được giải ngân theo kết quả phán quyết.
                     </span>
                     {activeDealId && (
-                      <Button size="sm" variant="outline" asChild>
+                      <Button size="sm" variant="outline" className="min-h-9" asChild>
                         <Link href={VPAY_ROUTES.APP_TX_DETAIL(activeDealId)}>
                           Xem chi tiết giao dịch
                         </Link>
@@ -689,7 +793,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                 <Alert variant="warning">
                   <RotateCcw className="h-4 w-4" />
                   <AlertTitle>
-                    Bước tiếp theo: Người mua gửi trả hàng (Pending Return)
+                    Bước tiếp theo: Người mua gửi trả hàng
                   </AlertTitle>
                   <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span>
@@ -699,7 +803,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                     </span>
                     {activeDealId && (
                       <div className="flex flex-wrap gap-2">
-                        <Button size="sm" variant="accent" asChild>
+                        <Button size="sm" variant="accent" className="min-h-9" asChild>
                           <Link
                             href={VPAY_ROUTES.APP_DISPUTE_RETURN_SUBMIT(
                               activeDealId
@@ -709,7 +813,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                             Khai vận đơn hoàn trả
                           </Link>
                         </Button>
-                        <Button size="sm" variant="outline" asChild>
+                        <Button size="sm" variant="outline" className="min-h-9" asChild>
                           <Link href={VPAY_ROUTES.APP_DISPUTE_RETURN(activeDealId)}>
                             <PackageCheck className="h-3.5 w-3.5" />
                             Theo dõi hoàn hàng
@@ -731,7 +835,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                       Người mua.
                     </span>
                     {activeDealId && (
-                      <Button size="sm" variant="outline" asChild>
+                      <Button size="sm" variant="outline" className="min-h-9" asChild>
                         <Link href={VPAY_ROUTES.APP_TX_DETAIL(activeDealId)}>
                           Xem biên nhận giao dịch
                         </Link>
@@ -758,10 +862,24 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                       </div>
                     </div>
                     <div>
-                      <div className="text-vpay-muted">Thưởng chia từ phiếu sai</div>
-                      <div className="mt-0.5 font-mono-tabular font-bold text-vpay-emerald">
-                        +{formatUsdcMinor(rewardShareBig)}
+                      <div className="text-vpay-muted">Thưởng chia từ quỹ</div>
+                      <div
+                        className={cn(
+                          "mt-0.5 font-mono-tabular font-bold",
+                          rewardShareBig > 0n
+                            ? "text-vpay-emerald"
+                            : "text-vpay-ink"
+                        )}
+                      >
+                        {rewardShareBig > 0n
+                          ? `+${formatUsdcMinor(rewardShareBig)}`
+                          : formatUsdcMinor(0)}
                       </div>
+                      {rewardShareBig === 0n && (
+                        <div className="mt-0.5 text-[11px] text-vpay-muted">
+                          Không có thưởng thêm (đồng thuận / không có quỹ phí)
+                        </div>
+                      )}
                     </div>
                     <div>
                       <div className="text-vpay-muted">Trạng thái nhận thưởng</div>
@@ -775,7 +893,10 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
 
                   {effectiveStakeTxHash && (
                     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5">
-                      <StellarTxBadge hash={effectiveStakeTxHash} label="Tx cược 2 USDC" />
+                      <StellarTxBadge
+                        hash={effectiveStakeTxHash}
+                        label={`Tx cược ${formatUsdcMinor(stakeMinorStr)}`}
+                      />
                       {effectiveClaimTxHash && claimStatus === "CLAIMED" && (
                         <StellarTxBadge hash={effectiveClaimTxHash} label="Tx nhận thưởng" />
                       )}
@@ -797,9 +918,18 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                           </span>
                           <span>+</span>
                           <span>
-                            Thưởng chia từ bên sai:{" "}
-                            <strong className="font-mono-tabular text-vpay-emerald">
-                              +{formatUsdcMinor(rewardShareBig)}
+                            Thưởng chia từ quỹ:{" "}
+                            <strong
+                              className={cn(
+                                "font-mono-tabular",
+                                rewardShareBig > 0n
+                                  ? "text-vpay-emerald"
+                                  : "text-vpay-ink"
+                              )}
+                            >
+                              {rewardShareBig > 0n
+                                ? `+${formatUsdcMinor(rewardShareBig)}`
+                                : formatUsdcMinor(0)}
                             </strong>
                           </span>
                           <span>=</span>
@@ -809,7 +939,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                         </div>
                         {(courtroom.voteWalletAddress || activeWallet) && (
                           <div className="text-[11px] text-vpay-muted">
-                            Ví nhận:{" "}
+                            Ví đã cược:{" "}
                             <code className="font-mono-tabular font-semibold text-vpay-ink">
                               {truncateMiddle(
                                 courtroom.voteWalletAddress || activeWallet,
@@ -824,14 +954,14 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                         type="button"
                         variant="accent"
                         disabled={claimingReward}
-                        onClick={() => void handleClaimReward()}
+                        onClick={openClaimDialog}
                       >
                         {claimingReward ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
                           <Wallet className="h-4 w-4" />
                         )}
-                        Nhận {formatUsdcMinor(claimableMinorBig)} về ví
+                        {TERMS.CLAIM} ({formatUsdcMinor(claimableMinorBig)})
                       </Button>
                     </div>
                   )}
@@ -968,9 +1098,18 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                   </div>
                   <div>
                     <div className="text-vpay-muted">Thù lao dự kiến</div>
-                    <div className="mt-0.5 font-mono-tabular font-bold text-vpay-emerald">
-                      +{formatUsdcMinor(courtroom.estimatedBaseRewardMinor)}
-                    </div>
+                    {BigInt(courtroom.estimatedBaseRewardMinor || "0") > 0n ? (
+                      <div className="mt-0.5 font-mono-tabular font-bold text-vpay-emerald">
+                        +{formatUsdcMinor(courtroom.estimatedBaseRewardMinor)}
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 font-mono-tabular font-semibold text-vpay-ink">
+                        {formatUsdcMinor(0)}
+                        <span className="block font-sans text-[11px] font-normal text-vpay-muted">
+                          Phụ thuộc quỹ phạt/phí (0 nếu đồng thuận 9-0)
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -979,15 +1118,15 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                   <div className="space-y-3 rounded-xl border border-vpay-emerald/35 bg-vpay-emerald/5 p-4">
                     <div className="flex items-center gap-2 text-sm font-bold text-vpay-emerald-deep">
                       <Lock className="h-4 w-4 text-vpay-emerald" />
-                      Phiếu bầu &amp; cược 2,00 USDC đã niêm phong
+                      Phiếu bầu &amp; cược {formatUsdcMinor(stakeMinorStr)} đã niêm phong
                     </div>
                     <p className="text-xs leading-relaxed text-vpay-muted">
                       Hệ thống đã ghi nhận phiếu bầu niêm phong on-chain lúc{" "}
                       <strong>
                         {formatUnixTimestampVi(courtroom.myCommit.committedAt)}
                       </strong>
-                      . Kết quả sẽ tự động mở và quyết toán khi đủ 9 phiếu hợp
-                      lệ.
+                      . Sau khi đủ 9 phiếu và chốt kết quả, {TERMS.ARBITRATOR} sẽ
+                      ký xác nhận phán quyết cuối cùng trên Stellar.
                     </p>
                     {courtroom.voteWalletAddress && (
                       <div className="text-[11px] text-vpay-muted">
@@ -1006,7 +1145,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                     {effectiveStakeTxHash && (
                       <StellarTxBadge
                         hash={effectiveStakeTxHash}
-                        label="Tx cược 2 USDC"
+                        label={`Tx cược ${formatUsdcMinor(stakeMinorStr)}`}
                         className="w-full justify-between"
                       />
                     )}
@@ -1017,7 +1156,8 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                     <AlertTitle>Đang chờ đủ 9 thẩm phán vào phiên</AlertTitle>
                     <AlertDescription className="text-xs">
                       Bạn đã nhận án xét xử thành công. Ngay khi đủ 9 vị trí chấp
-                      nhận, nút chọn phán quyết &amp; cược 2,00 USDC sẽ mở tự động.
+                      nhận, nút chọn phán quyết &amp; cược{" "}
+                      {formatUsdcMinor(stakeMinorStr)} sẽ mở tự động.
                     </AlertDescription>
                   </Alert>
                 ) : effectiveStatus === "Resolved" ? (
@@ -1025,7 +1165,8 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                     <CheckCircle2 className="h-4 w-4" />
                     <AlertTitle>Phiên xử án đã đóng</AlertTitle>
                     <AlertDescription className="text-xs">
-                      Vụ án đã hoàn tất tổng hợp phiếu bầu và công bố phán quyết.
+                      Vụ án đã hoàn tất tổng hợp phiếu bầu của {TERMS.JURY}.{" "}
+                      {TERMS.ARBITRATOR} sẽ ký xác nhận phán quyết cuối cùng trên Stellar.
                     </AlertDescription>
                   </Alert>
                 ) : (
@@ -1035,73 +1176,83 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                       Bước 1: Chọn phán quyết của bạn
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={!canCastVote}
-                      onClick={() => setSelectedChoice("BUYER")}
-                      className={cn(
-                        "flex w-full items-start gap-3 rounded-xl border-2 p-4 text-left transition-all",
-                        selectedChoice === "BUYER"
-                          ? "border-vpay-emerald bg-vpay-emerald/5 shadow-sm"
-                          : "border-border bg-surface-lowest hover:border-vpay-outline"
-                      )}
+                    <div
+                      role="radiogroup"
+                      aria-label="Chọn phán quyết của bạn"
+                      className="space-y-3"
                     >
-                      <div
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selectedChoice === "BUYER"}
+                        disabled={!canCastVote}
+                        onClick={() => setSelectedChoice("BUYER")}
                         className={cn(
-                          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+                          "flex w-full items-start gap-3 rounded-xl border-2 p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           selectedChoice === "BUYER"
-                            ? "border-vpay-emerald bg-vpay-emerald text-white"
-                            : "border-vpay-outline"
+                            ? "border-vpay-emerald bg-vpay-emerald/5 shadow-sm"
+                            : "border-border bg-surface-lowest hover:border-vpay-outline"
                         )}
                       >
-                        {selectedChoice === "BUYER" && (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="text-sm font-bold text-vpay-ink">
-                          Người mua thắng
+                        <div
+                          className={cn(
+                            "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+                            selectedChoice === "BUYER"
+                              ? "border-vpay-emerald bg-vpay-emerald text-white"
+                              : "border-vpay-outline"
+                          )}
+                        >
+                          {selectedChoice === "BUYER" && (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
                         </div>
-                        <p className="mt-0.5 text-xs text-vpay-muted">
-                          Chấp nhận khiếu nại của Người mua. Đơn hàng sẽ chuyển
-                          sang quy trình trả hàng / hoàn tiền ký quỹ.
-                        </p>
-                      </div>
-                    </button>
+                        <div>
+                          <div className="text-sm font-bold text-vpay-ink">
+                            Người mua thắng
+                          </div>
+                          <p className="mt-0.5 text-xs text-vpay-muted">
+                            Chấp nhận khiếu nại của Người mua. Đơn hàng sẽ chuyển
+                            sang quy trình trả hàng / {TERMS.REFUND.toLowerCase()} ký quỹ.
+                          </p>
+                        </div>
+                      </button>
 
-                    <button
-                      type="button"
-                      disabled={!canCastVote}
-                      onClick={() => setSelectedChoice("SELLER")}
-                      className={cn(
-                        "flex w-full items-start gap-3 rounded-xl border-2 p-4 text-left transition-all",
-                        selectedChoice === "SELLER"
-                          ? "border-vpay-emerald bg-vpay-emerald/5 shadow-sm"
-                          : "border-border bg-surface-lowest hover:border-vpay-outline"
-                      )}
-                    >
-                      <div
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selectedChoice === "SELLER"}
+                        disabled={!canCastVote}
+                        onClick={() => setSelectedChoice("SELLER")}
                         className={cn(
-                          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+                          "flex w-full items-start gap-3 rounded-xl border-2 p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           selectedChoice === "SELLER"
-                            ? "border-vpay-emerald bg-vpay-emerald text-white"
-                            : "border-vpay-outline"
+                            ? "border-vpay-emerald bg-vpay-emerald/5 shadow-sm"
+                            : "border-border bg-surface-lowest hover:border-vpay-outline"
                         )}
                       >
-                        {selectedChoice === "SELLER" && (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="text-sm font-bold text-vpay-ink">
-                          Người bán thắng
+                        <div
+                          className={cn(
+                            "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+                            selectedChoice === "SELLER"
+                              ? "border-vpay-emerald bg-vpay-emerald text-white"
+                              : "border-vpay-outline"
+                          )}
+                        >
+                          {selectedChoice === "SELLER" && (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
                         </div>
-                        <p className="mt-0.5 text-xs text-vpay-muted">
-                          Bác bỏ khiếu nại vì Người bán đã giao đúng cam kết. Tiền
-                          ký quỹ sẽ được giải ngân cho Người bán.
-                        </p>
-                      </div>
-                    </button>
+                        <div>
+                          <div className="text-sm font-bold text-vpay-ink">
+                            Người bán thắng
+                          </div>
+                          <p className="mt-0.5 text-xs text-vpay-muted">
+                            Bác bỏ khiếu nại vì Người bán đã giao đúng cam kết. Tiền
+                            ký quỹ sẽ được {TERMS.RELEASE.toLowerCase()} cho Người bán.
+                          </p>
+                        </div>
+                      </button>
+                    </div>
 
                     {votingCountdown.expired && (
                       <Alert variant="destructive">
@@ -1181,7 +1332,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                 </span>
               </div>
               {activeDealId && (
-                <Button variant="outline" size="sm" className="mt-2 w-full" asChild>
+                <Button variant="outline" size="sm" className="mt-2 min-h-9 w-full" asChild>
                   <Link href={VPAY_ROUTES.APP_DISPUTE_DETAIL(activeDealId)}>
                     Quay lại hồ sơ tranh chấp gốc
                   </Link>
@@ -1192,18 +1343,25 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
         </div>
       )}
 
-      {/* Step 2: 2-Step Confirmation Modal for Blind Vote + 2.00 USDC On-chain Stake */}
-      <Dialog open={confirmModalOpen} onOpenChange={setConfirmModalOpen}>
+      {/* Step 2: 2-Step Confirmation Modal for Blind Vote + On-chain Stake */}
+      <Dialog
+        open={confirmModalOpen}
+        onOpenChange={(open) => {
+          if (!open && submittingVote) return;
+          setConfirmModalOpen(open);
+        }}
+      >
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Lock className="h-5 w-5 text-vpay-emerald" />
-              Bước 2: Xác nhận phán quyết &amp; Cược 2,00 USDC
+              Bước 2: Xác nhận phán quyết &amp; Cược{" "}
+              {formatUsdcMinor(preflightStakeMinor)}
             </DialogTitle>
             <DialogDescription>
-              Bạn sẽ ký giao dịch Soroban trên ví Varial để chuyển cố định{" "}
-              <strong>2,00 USDC</strong> cùng mã cam kết ẩn danh vào hợp đồng
-              Hội đồng.
+              Bạn sẽ ký giao dịch trên {TERMS.VARIAL_WALLET} để chuyển cố định{" "}
+              <strong>{formatUsdcMinor(preflightStakeMinor)}</strong> cùng mã cam
+              kết ẩn danh vào hợp đồng {TERMS.JURY}.
             </DialogDescription>
           </DialogHeader>
 
@@ -1233,7 +1391,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                     type="button"
                     disabled={preflightLoading}
                     onClick={() => void runPreflight(activeWallet)}
-                    className="inline-flex items-center gap-1 font-semibold text-vpay-emerald hover:underline disabled:opacity-50"
+                    className="inline-flex min-h-9 items-center gap-1 rounded px-2 font-semibold text-vpay-emerald hover:underline disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${preflightLoading ? "animate-spin" : ""}`}
@@ -1247,12 +1405,13 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                 <div className="space-y-2 pt-1">
                   <p className="text-vpay-muted">
                     Tài khoản chưa liên kết ví Stellar. Hãy kết nối Varial để ký
-                    cược 2,00 USDC.
+                    cược {formatUsdcMinor(preflightStakeMinor)}.
                   </p>
                   <Button
                     type="button"
                     size="sm"
                     variant="accent"
+                    className="min-h-9"
                     disabled={connectingWallet}
                     onClick={() => void handleConnectWallet()}
                   >
@@ -1265,25 +1424,33 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                   </Button>
                 </div>
               ) : linkedWallets.length > 1 ? (
-                <Select
-                  value={activeWallet}
-                  onValueChange={(val) => setSelectedWallet(val)}
-                >
-                  <SelectTrigger className="h-8 font-mono-tabular text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {linkedWallets.map((addr) => (
-                      <SelectItem
-                        key={addr}
-                        value={addr}
-                        className="font-mono-tabular text-xs"
-                      >
-                        {truncateMiddle(addr, 8, 6)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="space-y-1">
+                  <Label htmlFor="vote-wallet-select" className="text-xs">
+                    Chọn ví cược
+                  </Label>
+                  <Select
+                    value={activeWallet}
+                    onValueChange={(val) => setSelectedWallet(val)}
+                  >
+                    <SelectTrigger
+                      id="vote-wallet-select"
+                      className="min-h-9 font-mono-tabular text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {linkedWallets.map((addr) => (
+                        <SelectItem
+                          key={addr}
+                          value={addr}
+                          className="font-mono-tabular text-xs"
+                        >
+                          {truncateMiddle(addr, 8, 6)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               ) : (
                 <div className="flex items-center justify-between rounded-lg border border-border bg-surface-lowest px-3 py-2">
                   <span className="text-vpay-muted">Ví đang chọn</span>
@@ -1327,7 +1494,7 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
                         type="button"
                         size="sm"
                         variant="accent"
-                        className="h-7 px-2.5 text-[11px]"
+                        className="min-h-9 px-2.5 text-xs"
                         disabled={enablingTrustline}
                         onClick={() => void handleEnableTrustline()}
                       >
@@ -1428,8 +1595,9 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
               />
               <span>
                 Tôi xác nhận đã xem xét công tâm toàn bộ điều khoản và chứng cứ
-                ẩn danh, đồng ý ký ví Varial chuyển <strong>2,00 USDC</strong>{" "}
-                vào Smart Contract Hội đồng cho đến khi quyết toán xong.
+                ẩn danh, đồng ý ký {TERMS.VARIAL_WALLET} chuyển{" "}
+                <strong>{formatUsdcMinor(preflightStakeMinor)}</strong> vào hợp
+                đồng {TERMS.JURY} cho đến khi quyết toán xong.
               </span>
             </label>
 
@@ -1466,11 +1634,100 @@ export function JuryCaseView({ caseId }: JuryCaseViewProps) {
               ) : (
                 <ShieldCheck className="h-4 w-4" />
               )}
-              Ký ví Varial &amp; Cược 2.00 USDC phán quyết
+              Ký {TERMS.VARIAL_WALLET} &amp; Cược{" "}
+              {formatUsdcMinor(preflightStakeMinor)}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Claim Reward Confirmation Dialog (with multi-wallet selector) */}
+      <ConfirmActionDialog
+        open={claimDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !claimingReward) setClaimDialogOpen(false);
+        }}
+        title={`Xác nhận ${TERMS.CLAIM} về ví`}
+        description="Hệ thống sẽ mở ví Varial để ký giao dịch rút gốc cược và phần thưởng hợp lệ từ hợp đồng Hội đồng Cộng đồng về ví Stellar của bạn."
+        tone="financial"
+        confirmLabel={`Ký ${TERMS.CLAIM} (${formatUsdcMinor(claimableMinorBig)})`}
+        busy={claimingReward}
+        onConfirm={handleConfirmClaimReward}
+      >
+        <div className="space-y-3 text-xs">
+          <div className="space-y-1.5 rounded-lg border border-border bg-surface-lowest p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-vpay-muted">Gốc cược hoàn lại:</span>
+              <span className="font-mono-tabular font-semibold text-vpay-ink">
+                {formatUsdcMinor(stakeBaseBig)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-vpay-muted">Thưởng chia từ quỹ:</span>
+              <span
+                className={cn(
+                  "font-mono-tabular font-semibold",
+                  rewardShareBig > 0n ? "text-vpay-emerald" : "text-vpay-ink"
+                )}
+              >
+                {rewardShareBig > 0n
+                  ? `+${formatUsdcMinor(rewardShareBig)}`
+                  : formatUsdcMinor(0)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-t border-border pt-1.5 font-bold text-vpay-ink">
+              <span>Tổng nhận về ví:</span>
+              <span className="font-mono-tabular text-sm text-vpay-emerald-deep">
+                {formatUsdcMinor(claimableMinorBig)}
+              </span>
+            </div>
+          </div>
+
+          {linkedWallets.length > 1 ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="claim-wallet-select" className="text-xs font-semibold">
+                Chọn ví Stellar nhận tiền
+              </Label>
+              <Select
+                value={claimTargetWallet || activeWallet}
+                onValueChange={setClaimTargetWallet}
+              >
+                <SelectTrigger
+                  id="claim-wallet-select"
+                  className="h-9 font-mono-tabular text-xs"
+                >
+                  <SelectValue placeholder="Chọn ví nhận thưởng" />
+                </SelectTrigger>
+                <SelectContent>
+                  {linkedWallets.map((addr) => (
+                    <SelectItem
+                      key={addr}
+                      value={addr}
+                      className="font-mono-tabular text-xs"
+                    >
+                      {truncateMiddle(addr, 10, 6)}
+                      {courtroom?.voteWalletAddress === addr ? " (Ví đã cược)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : (claimTargetWallet || activeWallet) ? (
+            <div className="flex items-center justify-between rounded-lg border border-border bg-surface-lowest px-3 py-2">
+              <span className="text-vpay-muted">Ví nhận tiền:</span>
+              <code className="font-mono-tabular font-semibold text-vpay-ink">
+                {truncateMiddle(claimTargetWallet || activeWallet, 8, 6)}
+              </code>
+            </div>
+          ) : null}
+
+          {claimError && (
+            <Alert variant="destructive">
+              <AlertDescription className="text-xs">{claimError}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+      </ConfirmActionDialog>
     </div>
   );
 }

@@ -26,6 +26,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -155,10 +156,10 @@ export function JurorProfileCard({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+          <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={onRetry}>
             Thử lại
           </Button>
-          <Button size="sm" variant="accent" asChild>
+          <Button size="sm" variant="accent" className="min-h-9" asChild>
             <Link href={VPAY_ROUTES.APP_SETTINGS}>Kiểm tra định danh</Link>
           </Button>
         </CardContent>
@@ -357,8 +358,9 @@ export function JurorProfileCard({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs text-vpay-muted hover:text-vpay-ink"
+                size="icon"
+                aria-label="Làm mới số dư ví Stellar"
+                className="min-h-9 min-w-9 text-xs text-vpay-muted hover:text-vpay-ink"
                 disabled={walletLoading}
                 onClick={() => void loadWalletOverview(activeWallet)}
               >
@@ -382,7 +384,7 @@ export function JurorProfileCard({
                 type="button"
                 variant="accent"
                 size="sm"
-                className="w-full"
+                className="min-h-9 w-full"
                 disabled={connectingWallet}
                 onClick={() => void handleConnectWallet()}
               >
@@ -398,14 +400,20 @@ export function JurorProfileCard({
             <>
               {linkedWallets.length > 1 ? (
                 <div className="space-y-1">
-                  <div className="text-[11px] font-medium text-vpay-muted">
+                  <Label
+                    htmlFor="juror-wallet-select"
+                    className="text-[11px] font-medium text-vpay-muted"
+                  >
                     Ví Stellar đang liên kết
-                  </div>
+                  </Label>
                   <Select
                     value={activeWallet}
                     onValueChange={setSelectedWallet}
                   >
-                    <SelectTrigger className="h-8 font-mono-tabular text-xs">
+                    <SelectTrigger
+                      id="juror-wallet-select"
+                      className="min-h-9 font-mono-tabular text-xs"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -469,7 +477,7 @@ export function JurorProfileCard({
                         type="button"
                         size="sm"
                         variant="accent"
-                        className="h-7 px-2.5 text-[11px]"
+                        className="min-h-9 px-2.5 text-xs"
                         disabled={enablingTrustline || !walletOverview.exists}
                         onClick={() => void handleEnableTrustline()}
                       >
@@ -551,7 +559,7 @@ export function JurorProfileCard({
             </div>
           </div>
 
-          <Button variant="outline" size="sm" className="w-full" asChild>
+          <Button variant="outline" size="sm" className="min-h-9 w-full" asChild>
             <Link href={VPAY_ROUTES.APP_JURY_HISTORY}>
               <History className="h-4 w-4" />
               Xem lịch sử &amp; nhận thưởng on-chain

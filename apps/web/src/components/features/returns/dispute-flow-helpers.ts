@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getDealPrincipalMinor } from "@/components/features/transactions/transaction-helpers";
+import {
+  getDealPrincipalMinor,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
+import { isFreshAuthError as _isFreshAuthError } from "@/lib/errors";
+import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS, phaseLabel as canonicalPhaseLabel } from "@/lib/terminology";
 import { ApiFailure, stellarService } from "@/services/stellar.service";
 import { escrowService } from "@/services/escrow.service";
 import type {
@@ -41,9 +47,7 @@ export function isDisputePhase(phase: string): boolean {
   return (DISPUTE_ACTIVE_PHASES as readonly string[]).includes(phase);
 }
 
-export function isFreshAuthError(err: unknown): boolean {
-  return err instanceof ApiFailure && err.status === 401;
-}
+export const isFreshAuthError = _isFreshAuthError;
 
 export function getErrorMessage(err: unknown, fallback = "Đã xảy ra lỗi."): string {
   if (err instanceof Error && err.message) return err.message;
@@ -122,13 +126,13 @@ export function checkDisputeEligibility(
     if (!isSeller) {
       return {
         eligible: false,
-        reason: "Ở giai đoạn kiểm tra hàng hoàn (ReturnInspect), chỉ Người bán có quyền mở khiếu nại thứ cấp.",
+        reason: `Ở giai đoạn ${canonicalPhaseLabel("ReturnInspect")}, chỉ Người bán có quyền mở ${TERMS.RETURN_DISPUTED.toLowerCase()}.`,
       };
     }
     if (order.deadline > 0 && nowSec >= order.deadline) {
       return {
         eligible: false,
-        reason: "Đã hết thời hạn kiểm tra hàng hoàn để mở khiếu nại.",
+        reason: `Đã hết thời hạn kiểm tra hàng hoàn để mở ${TERMS.RETURN_DISPUTED.toLowerCase()}.`,
       };
     }
     return { eligible: true };
@@ -138,7 +142,7 @@ export function checkDisputeEligibility(
     if (order.deadline > 0 && nowSec < order.deadline) {
       return {
         eligible: false,
-        reason: "Chỉ có thể khiếu nại quá hạn trả hàng khi đã đến hoặc quá hạn ReturnRequired.",
+        reason: `Chỉ có thể mở ${TERMS.RETURN_DISPUTED.toLowerCase()} khi đã đến hoặc quá hạn trả hàng.`,
       };
     }
     return { eligible: true };
@@ -158,10 +162,264 @@ export function canUploadEvidence(
   order: LiveOrder,
   userAddress: string
 ): boolean {
-  if (isTerminalPhase(order.phase)) return false;
-  if (order.seller === userAddress) return true;
-  if (order.buyer === userAddress && order.revision > 0) return true;
-  return false;
+  return getEvidenceUploadEligibility(order, userAddress).allowed;
+}
+
+export function getEvidenceUploadEligibility(
+  order: LiveOrder,
+  userAddress: string
+): { allowed: boolean; reason?: string } {
+  if (isTerminalPhase(order.phase)) {
+    return {
+      allowed: false,
+      reason: `${TERMS.DEAL} đã kết thúc (${canonicalPhaseLabel(order.phase)}) nên không thể bổ sung chứng cứ mới.`,
+    };
+  }
+  const isBuyer = order.buyer === userAddress;
+  const isSeller = order.seller === userAddress;
+  if (!isBuyer && !isSeller) {
+    return {
+      allowed: false,
+      reason: "Chỉ Người mua hoặc Người bán của giao dịch này mới có quyền tải lên bằng chứng.",
+    };
+  }
+  if (isBuyer && order.revision <= 0) {
+    return {
+      allowed: false,
+      reason: "Người mua chỉ có thể tải bằng chứng sau khi giao dịch đã được ký quỹ.",
+    };
+  }
+  return { allowed: true };
+}
+
+export function formatBytesVi(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2).replace(".", ",")} MiB`;
+}
+
+export function getDealFxParams(order: LiveOrder): {
+  fxRateNum: string | null;
+  fxRateDen: string | null;
+  vndTotal: string | null;
+} {
+  const vndInfo = getDealVndInfo(order);
+  const fxRateNum =
+    order.activeQuote?.fxRateNum ??
+    order.indicativeFx?.fxRateNum ??
+    order.indicativeFx?.vndPerUsdc ??
+    null;
+  const fxRateDen =
+    order.activeQuote?.fxRateDen ??
+    order.indicativeFx?.fxRateDen ??
+    "1";
+  return {
+    fxRateNum,
+    fxRateDen,
+    vndTotal: vndInfo.mode === "locked" ? vndInfo.vndAmount : null,
+  };
+}
+
+export interface NextStepGuidance {
+  phaseText: string;
+  actionTitle: string;
+  actionDescription: string;
+  deciderLabel: string;
+  deadlineUnix: number;
+  tone: "info" | "warning" | "emerald" | "destructive";
+  ctaLabel?: string;
+  ctaHref?: string;
+}
+
+export function getNextStepGuidance(
+  order: LiveOrder,
+  userAddress?: string | null
+): NextStepGuidance {
+  const isBuyer = Boolean(userAddress && order.buyer === userAddress);
+  const isSeller = Boolean(userAddress && order.seller === userAddress);
+  const returnShipment = order.shipments.find((s) => s.leg === "return");
+  const phaseText = canonicalPhaseLabel(order.phase);
+  const jury = order.juryCase;
+
+  if (order.phase === "Disputed") {
+    if (jury && jury.status === "Resolved" && jury.settlementStatus !== "APPLIED") {
+      return {
+        phaseText,
+        actionTitle: `${TERMS.JURY} đã bỏ phiếu — chờ ${TERMS.ARBITRATOR} ký cuối`,
+        actionDescription:
+          "Hội đồng Cộng đồng (9 thành viên) đã chốt kết quả bỏ phiếu. Theo quy trình an toàn, Trọng tài viên VPay sẽ kiểm tra và ký xác nhận lệnh phân bổ cuối cùng trên Stellar.",
+        deciderLabel: `${TERMS.JURY} (đã bỏ phiếu) → ${TERMS.ARBITRATOR} ký on-chain`,
+        deadlineUnix: order.deadline,
+        tone: "warning",
+        ctaLabel: "Xem hồ sơ & thỏa thuận",
+        ctaHref: VPAY_ROUTES.APP_DISPUTE_DETAIL(order.id),
+      };
+    }
+
+    if (jury && jury.status !== "Resolved") {
+      return {
+        phaseText,
+        actionTitle: `${TERMS.JURY} đang xét xử kín`,
+        actionDescription:
+          "Hồ sơ đang được 9 thành viên Hội đồng Cộng đồng xem xét bỏ phiếu kín. Sau khi Hội đồng bỏ phiếu xong, Trọng tài viên vẫn ký xác nhận quyết định cuối cùng trên Stellar.",
+        deciderLabel: `${TERMS.JURY} → ${TERMS.ARBITRATOR} ký cuối`,
+        deadlineUnix: order.deadline,
+        tone: "info",
+        ctaLabel: "Theo dõi phiên Hội đồng",
+        ctaHref: VPAY_ROUTES.APP_JURY_CASE(jury.caseId),
+      };
+    }
+
+    if (!order.assigned) {
+      return {
+        phaseText,
+        actionTitle: `Chờ phân công ${TERMS.ARBITRATOR}`,
+        actionDescription:
+          "Hồ sơ khiếu nại đã khóa giải ngân. Trong lúc chờ phân công Trọng tài viên, hai bên có thể bổ sung bằng chứng, gửi giải trình hoặc đề xuất thỏa thuận.",
+        deciderLabel: `${TERMS.ARBITRATOR} VPay (hoặc ${TERMS.JURY} nếu chuyển xét xử)`,
+        deadlineUnix: order.deadline,
+        tone: "warning",
+        ctaLabel: "Bổ sung bằng chứng",
+        ctaHref: VPAY_ROUTES.APP_DISPUTE_EVIDENCE(order.id),
+      };
+    }
+
+    return {
+      phaseText,
+      actionTitle: `${TERMS.ARBITRATOR} đang xem xét hồ sơ ${TERMS.DISPUTE.toLowerCase()}`,
+      actionDescription:
+        "Hãy bổ sung đầy đủ ảnh/video bằng chứng hoặc gửi giải trình phản hồi. Hai bên cũng có thể đề xuất thỏa thuận trực tiếp trước khi Trọng tài viên ra phán quyết.",
+      deciderLabel: `${TERMS.ARBITRATOR} VPay`,
+      deadlineUnix: order.deadline,
+      tone: "warning",
+      ctaLabel: isBuyer || isSeller ? "Gửi giải trình" : "Xem hồ sơ",
+      ctaHref:
+        isBuyer || isSeller
+          ? VPAY_ROUTES.APP_DISPUTE_RESPOND(order.id)
+          : VPAY_ROUTES.APP_DISPUTE_DETAIL(order.id),
+    };
+  }
+
+  if (order.phase === "ReturnRequired") {
+    if (isBuyer) {
+      return returnShipment
+        ? {
+            phaseText,
+            actionTitle: "Đang vận chuyển hàng hoàn về Người bán",
+            actionDescription:
+              "Bạn đã khai báo vận đơn hoàn. Hãy theo dõi hành trình giao nhận; khi hàng tới nơi, Người bán sẽ kiểm tra để hoàn tất hoàn tiền.",
+            deciderLabel: "Đơn vị vận chuyển → Người bán kiểm tra",
+            deadlineUnix: order.deadline,
+            tone: "info",
+            ctaLabel: "Theo dõi lộ trình hoàn hàng",
+            ctaHref: VPAY_ROUTES.APP_DISPUTE_RETURN(order.id),
+          }
+        : {
+            phaseText,
+            actionTitle: "Bạn cần gửi hàng hoàn & khai báo vận đơn",
+            actionDescription:
+              "Theo phán quyết, tiền hoàn chỉ được giải ngân sau khi bạn gửi trả hàng đúng địa chỉ và khai báo mã vận đơn trước thời hạn.",
+            deciderLabel: "Người mua gửi hàng → Người bán kiểm tra",
+            deadlineUnix: order.deadline,
+            tone: "destructive",
+            ctaLabel: "Gửi vận đơn hoàn ngay",
+            ctaHref: VPAY_ROUTES.APP_DISPUTE_RETURN_SUBMIT(order.id),
+          };
+    }
+    if (isSeller) {
+      return {
+        phaseText,
+        actionTitle: returnShipment
+          ? "Chờ nhận kiện hàng hoàn từ Người mua"
+          : "Cập nhật địa chỉ & chờ Người mua gửi hàng hoàn",
+        actionDescription: returnShipment
+          ? "Người mua đã khai báo vận đơn hoàn. Khi nhận được kiện hàng, bạn sẽ kiểm tra và xác nhận hoàn tất."
+          : "Hãy kiểm tra/cập nhật địa chỉ nhận hàng hoàn để Người mua gửi trả đúng nơi. Nếu quá hạn mà chưa có vận đơn, bạn có thể mở Khiếu nại hàng hoàn.",
+        deciderLabel: "Người mua gửi hàng hoàn",
+        deadlineUnix: order.deadline,
+        tone: "warning",
+        ctaLabel: "Xem lộ trình & địa chỉ hoàn",
+        ctaHref: VPAY_ROUTES.APP_DISPUTE_RETURN(order.id),
+      };
+    }
+    return {
+      phaseText,
+      actionTitle: "Đang chờ Người mua hoàn trả hàng",
+      actionDescription: "Người mua cần gửi hàng hoàn trước thời hạn quy định.",
+      deciderLabel: "Người mua gửi hàng",
+      deadlineUnix: order.deadline,
+      tone: "info",
+      ctaLabel: "Xem lộ trình hoàn hàng",
+      ctaHref: VPAY_ROUTES.APP_DISPUTE_RETURN(order.id),
+    };
+  }
+
+  if (order.phase === "ReturnInspect") {
+    if (isSeller) {
+      return {
+        phaseText,
+        actionTitle: "Bạn cần kiểm tra hàng hoàn trước hạn",
+        actionDescription:
+          "Kiện hàng hoàn đã tới nơi. Hãy kiểm tra tình trạng thực tế và xác nhận Giải ngân/Hoàn tiền theo phán quyết, hoặc mở Khiếu nại hàng hoàn nếu phát hiện hư hỏng/sai lệch.",
+        deciderLabel: "Người bán kiểm tra (hoặc Trọng tài viên nếu có khiếu nại hàng hoàn)",
+        deadlineUnix: order.deadline,
+        tone: "destructive",
+        ctaLabel: "Kiểm tra hàng hoàn",
+        ctaHref: VPAY_ROUTES.APP_DISPUTE_RETURN_INSPECT(order.id),
+      };
+    }
+    return {
+      phaseText,
+      actionTitle: "Người bán đang kiểm tra hàng hoàn",
+      actionDescription:
+        "Người bán đang đối chiếu kiện hàng hoàn trước hạn. Nếu không phát sinh Khiếu nại hàng hoàn, hệ thống sẽ hoàn tất phân bổ theo phán quyết.",
+      deciderLabel: "Người bán kiểm tra",
+      deadlineUnix: order.deadline,
+      tone: "info",
+      ctaLabel: "Xem lộ trình hoàn hàng",
+      ctaHref: VPAY_ROUTES.APP_DISPUTE_RETURN(order.id),
+    };
+  }
+
+  if (order.phase === "ReturnDisputed") {
+    return {
+      phaseText,
+      actionTitle: `${TERMS.RETURN_DISPUTED} — Chờ ${TERMS.ARBITRATOR} tái phân xử`,
+      actionDescription:
+        "Đã phát sinh khiếu nại đối với kiện hàng hoàn hoặc quá hạn hoàn trả. Hai bên có thể bổ sung chứng cứ và giải trình để Trọng tài viên đưa ra phán quyết cuối cùng.",
+      deciderLabel: `${TERMS.ARBITRATOR} VPay`,
+      deadlineUnix: order.deadline,
+      tone: "destructive",
+      ctaLabel: "Mở trang Khiếu nại hàng hoàn",
+      ctaHref: VPAY_ROUTES.APP_DISPUTE_SECONDARY(order.id),
+    };
+  }
+
+  if (isTerminalPhase(order.phase)) {
+    return {
+      phaseText,
+      actionTitle: `Giao dịch đã kết thúc (${phaseText})`,
+      actionDescription:
+        "Hợp đồng ký quỹ đã hoàn tất phân bổ trên sổ cái Stellar. Bạn có thể xem lại phán quyết, bằng chứng và biên nhận giao dịch.",
+      deciderLabel: "Đã hoàn tất trên Stellar",
+      deadlineUnix: 0,
+      tone: "emerald",
+      ctaLabel: "Xem chi tiết giao dịch gốc",
+      ctaHref: VPAY_ROUTES.APP_TX_DETAIL(order.id),
+    };
+  }
+
+  return {
+    phaseText,
+    actionTitle: `Trạng thái hiện tại: ${phaseText}`,
+    actionDescription: "Theo dõi thông tin hồ sơ và các mốc thời hạn bên dưới.",
+    deciderLabel: `${TERMS.ARBITRATOR} / Hệ thống VPay`,
+    deadlineUnix: order.deadline,
+    tone: "info",
+    ctaLabel: "Xem giao dịch gốc",
+    ctaHref: VPAY_ROUTES.APP_TX_DETAIL(order.id),
+  };
 }
 
 export async function fileToBase64(file: File): Promise<string> {
@@ -333,9 +591,9 @@ export function extractDecisionSummary(order: LiveOrder): ParsedDecisionInfo {
     buyerShareStroops,
     sellerShareStroops,
     needsReturn,
-    returnFeePayer: matchingPayload?.needsReturn &&
-      (matchingPayload.returnFeePayer === "buyer" || matchingPayload.returnFeePayer === "seller")
-      ? matchingPayload.returnFeePayer
+    returnFeePayer: needsReturn &&
+      (confirmedBody.returnFeePayer === "buyer" || confirmedBody.returnFeePayer === "seller")
+      ? confirmedBody.returnFeePayer
       : undefined,
     decidedAt: decideLedger?.at ?? decideIntent?.created,
     txHash: typeof matchingPayload?.hash === "string" ? matchingPayload.hash : decideLedger?.hash ?? decideIntent?.hash,

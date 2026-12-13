@@ -24,18 +24,15 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+  ResponsiveTable,
+  type ResponsiveTableColumn,
+} from "@/components/shared/ResponsiveTable";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
   getDealAsset,
   getDealPrincipalMinor,
@@ -48,6 +45,7 @@ import {
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
@@ -73,27 +71,27 @@ const TAB_CONFIG: Array<{
   {
     key: "ALL",
     label: "Tất cả vụ việc",
-    description: "Toàn bộ giao dịch đã hoặc đang phát sinh khiếu nại và phân xử",
+    description: `Toàn bộ ${TERMS.DEAL.toLowerCase()} đã hoặc đang phát sinh ${TERMS.DISPUTE.toLowerCase()} và phân xử`,
   },
   {
     key: "DISPUTED",
-    label: "Đang phân xử",
-    description: "Hồ sơ ở trạng thái Disputed đang chờ bổ sung chứng cứ hoặc phán quyết",
+    label: `Đang ${TERMS.DISPUTE.toLowerCase()}`,
+    description: "Hồ sơ đang khóa giải ngân chờ bổ sung bằng chứng hoặc phán quyết",
   },
   {
     key: "RETURN_FLOW",
     label: "Hoàn trả hàng",
-    description: "Hồ sơ đang ở giai đoạn gửi trả hàng (ReturnRequired / ReturnInspect)",
+    description: "Hồ sơ đang ở giai đoạn gửi trả hàng hoặc kiểm tra hàng hoàn",
   },
   {
     key: "RETURN_DISPUTED",
-    label: "Tái phân xử",
-    description: "Khiếu nại thứ cấp liên quan hàng hoàn (ReturnDisputed)",
+    label: TERMS.RETURN_DISPUTED,
+    description: "Khiếu nại phát sinh đối với kiện hàng hoàn trả",
   },
   {
     key: "RESOLVED",
     label: "Đã quyết toán",
-    description: "Vụ việc đã tất toán on-chain (Released / Refunded / Split)",
+    description: `Vụ việc đã tất toán hoàn tất (${TERMS.RELEASE} / ${TERMS.REFUND} / ${TERMS.SPLIT})`,
   },
 ];
 
@@ -128,7 +126,7 @@ export function DisputeCenterView() {
       const rows = await escrowService.listDeals({ cases: true });
       setDeals(rows);
     } catch (err) {
-      setError(getErrorMessage(err, "Không thể tải danh sách khiếu nại."));
+      setError(getErrorMessage(err, `Không thể tải danh sách ${TERMS.DISPUTE.toLowerCase()}.`));
     } finally {
       setLoading(false);
     }
@@ -180,6 +178,110 @@ export function DisputeCenterView() {
     return { usdc: usdc.toString(), xlm: xlm.toString() };
   }, [deals]);
 
+  const columns = useMemo<ResponsiveTableColumn<LiveDealSummary>[]>(
+    () => [
+      {
+        key: "id",
+        header: `Mã ${TERMS.DEAL.toLowerCase()}`,
+        cell: (deal) => (
+          <div>
+            <Link
+              href={VPAY_ROUTES.APP_DISPUTE_DETAIL(deal.id)}
+              className="font-mono-tabular font-semibold text-vpay-ink hover:text-vpay-emerald hover:underline"
+            >
+              {truncateMiddle(deal.id, 6, 4)}
+            </Link>
+            <div className="mt-0.5 font-mono-tabular text-[11px] text-vpay-muted">
+              Phiên bản #{deal.revision}
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "title",
+        header: "Sản phẩm / Vai trò",
+        cell: (deal) => {
+          const isSeller = deal.seller === walletForDeal(user, deal);
+          return (
+            <div>
+              <div className="max-w-xs truncate font-medium text-vpay-ink">
+                {deal.terms.title}
+              </div>
+              <div className="mt-0.5 text-xs text-vpay-muted">
+                Vai trò của bạn:{" "}
+                <span className="font-medium text-vpay-ink">
+                  {isSeller ? "Người bán" : "Người mua"}
+                </span>
+                {deal.assigned && (
+                  <>
+                    {" "}
+                    • {TERMS.ARBITRATOR}: {truncateMiddle(deal.assigned, 5, 4)}
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: "amount",
+        header: "Giá trị ký quỹ",
+        cell: (deal) => (
+          <EscrowAmount
+            amount={getDealPrincipalMinor(deal)}
+            asset={getDealAsset(deal)}
+            vndAmount={getDealVndInfo(deal).vndAmount}
+            vndLabelMode={getDealVndInfo(deal).mode}
+            size="sm"
+          />
+        ),
+      },
+      {
+        key: "phase",
+        header: "Trạng thái",
+        cell: (deal) => <StatusBadge status={deal.phase} />,
+      },
+      {
+        key: "deadline",
+        header: "Hạn xử lý",
+        cell: (deal) => {
+          if (isTerminalPhase(deal.phase)) {
+            return <span className="text-xs text-vpay-muted">Đã tất toán</span>;
+          }
+          if (!deal.deadline) {
+            return <span className="text-xs text-vpay-muted">—</span>;
+          }
+          const countdown = getUnixCountdownParts(deal.deadline);
+          return (
+            <div className="space-y-0.5 text-xs">
+              <div className="inline-flex items-center gap-1 font-mono-tabular font-medium text-vpay-ink">
+                <Clock className="h-3.5 w-3.5 text-vpay-muted" />
+                {countdown.expired ? "Đến hạn" : countdown.label}
+              </div>
+              <div className="text-[11px] text-vpay-muted">
+                {formatUnixTimestampVi(deal.deadline)}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: "actions",
+        header: "Thao tác",
+        className: "text-right",
+        cell: (deal) => (
+          <Button variant="outline" size="sm" className="min-h-9" asChild>
+            <Link href={VPAY_ROUTES.APP_DISPUTE_DETAIL(deal.id)}>
+              Mở hồ sơ
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </Button>
+        ),
+      },
+    ],
+    [user]
+  );
+
   const activeTabMeta = TAB_CONFIG.find((t) => t.key === activeTab)!;
 
   if (loading) {
@@ -207,19 +309,19 @@ export function DisputeCenterView() {
           <div className="flex flex-wrap items-center gap-2">
             <Badge className="bg-vpay-charcoal text-vpay-lime">
               <Scale className="h-3.5 w-3.5" />
-              Trung tâm Tranh chấp & Hoàn hàng
+              Trung tâm {TERMS.DISPUTE} &amp; Hoàn hàng
             </Badge>
             <Badge variant="emerald">
               <Lock className="h-3 w-3" />
-              Ký quỹ Soroban USDC / XLM
+              Ký quỹ bảo vệ USDC
             </Badge>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-vpay-ink">
-            Quản lý Khiếu nại, Chứng cứ & Hoàn trả hàng
-          </h1>
+          <h2 className="text-xl font-bold tracking-tight text-vpay-ink sm:text-2xl">
+            Quản lý {TERMS.DISPUTE}, Bằng chứng &amp; Hoàn trả hàng
+          </h2>
           <p className="max-w-2xl text-sm text-vpay-muted">
-            Theo dõi toàn bộ hồ sơ tranh chấp của bạn, bổ sung tệp chứng cứ SHA-256,
-            phản hồi giải trình và thực hiện quy trình hoàn trả hàng trên Stellar Testnet.
+            Theo dõi toàn bộ hồ sơ {TERMS.DISPUTE.toLowerCase()} của bạn, bổ sung tệp bằng
+            chứng SHA-256, gửi giải trình và thực hiện quy trình hoàn trả hàng an toàn.
           </p>
         </div>
 
@@ -235,12 +337,12 @@ export function DisputeCenterView() {
           <Button variant="outline" asChild>
             <Link href={VPAY_ROUTES.APP_JURY}>
               <Users className="h-4 w-4 text-vpay-emerald" />
-              Hội đồng Cộng đồng
+              {TERMS.JURY}
             </Link>
           </Button>
           <Button variant="accent" asChild>
             <Link href={VPAY_ROUTES.APP_TRANSACTIONS()}>
-              Chọn giao dịch để khiếu nại
+              Chọn {TERMS.DEAL.toLowerCase()} để khiếu nại
               <ArrowUpRight className="h-4 w-4" />
             </Link>
           </Button>
@@ -278,7 +380,7 @@ export function DisputeCenterView() {
               {tabCounts.DISPUTED + tabCounts.RETURN_DISPUTED} hồ sơ
             </div>
             <p className="mt-1 text-xs text-vpay-muted">
-              Khóa giải ngân chờ trọng tài viên
+              Khóa giải ngân chờ {TERMS.ARBITRATOR}
             </p>
           </CardContent>
         </Card>
@@ -295,7 +397,7 @@ export function DisputeCenterView() {
               {tabCounts.RETURN_FLOW} hồ sơ
             </div>
             <p className="mt-1 text-xs text-vpay-muted">
-              ReturnRequired / ReturnInspect
+              Đang gửi trả hoặc kiểm tra hàng hoàn
             </p>
           </CardContent>
         </Card>
@@ -324,13 +426,13 @@ export function DisputeCenterView() {
               )}
             </div>
             <p className="mt-1 text-xs text-vpay-muted">
-              Bảo vệ trong hợp đồng Soroban
+              Đang bảo vệ an toàn trong hợp đồng ký quỹ
             </p>
           </CardContent>
         </Card>
       </div>
 
-      {/* Filter Tabs + Search + Table */}
+      {/* Filter Tabs + Search + ResponsiveTable */}
       <Card>
         <CardHeader className="space-y-4">
           <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
@@ -340,131 +442,53 @@ export function DisputeCenterView() {
             </div>
 
             <div className="relative w-full lg:w-72">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-vpay-muted" />
+              <Label htmlFor="dispute-center-search" className="sr-only">
+                Tìm kiếm hồ sơ khiếu nại
+              </Label>
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-vpay-muted"
+                aria-hidden="true"
+              />
               <Input
+                id="dispute-center-search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã giao dịch hoặc tên hàng..."
+                placeholder={`Tìm mã ${TERMS.DEAL.toLowerCase()} hoặc tên hàng...`}
                 className="pl-9"
               />
             </div>
           </div>
 
-          <Tabs
+          <SegmentedTabs
             value={activeTab}
-            onValueChange={(v) => setActiveTab(v as DisputeTabKey)}
-          >
-            <TabsList className="h-auto flex-wrap justify-start gap-1">
-              {TAB_CONFIG.map((tab) => (
-                <TabsTrigger key={tab.key} value={tab.key} className="gap-1.5">
-                  <span>{tab.label}</span>
-                  <span className="rounded bg-surface-container px-1.5 py-0.5 font-mono-tabular text-[10px]">
-                    {tabCounts[tab.key]}
-                  </span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+            onValueChange={setActiveTab}
+            ariaLabel="Lọc danh sách hồ sơ khiếu nại"
+            size="sm"
+            items={TAB_CONFIG.map((tab) => ({
+              value: tab.key,
+              label: tab.label,
+              count: tabCounts[tab.key],
+            }))}
+          />
         </CardHeader>
 
         <CardContent>
-          {filteredDeals.length === 0 ? (
-            <StateDisplay
-              variant="empty"
-              compact
-              title="Chưa có hồ sơ khiếu nại phù hợp"
-              description="Bạn chưa có giao dịch tranh chấp nào trong mục này. Khi phát sinh sự cố ở giao dịch đã ký quỹ, hãy mở khiếu nại từ trang chi tiết giao dịch."
-              actionLabel="Xem danh sách giao dịch"
-              actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Mã giao dịch</TableHead>
-                    <TableHead>Sản phẩm / Vai trò</TableHead>
-                    <TableHead>Giá trị ký quỹ</TableHead>
-                    <TableHead>Trạng thái</TableHead>
-                    <TableHead>Hạn xử lý</TableHead>
-                    <TableHead className="text-right">Thao tác</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredDeals.map((deal) => {
-                    const isSeller = deal.seller === walletForDeal(user, deal);
-                    const countdown = getUnixCountdownParts(deal.deadline);
-                    return (
-                      <TableRow key={deal.id}>
-                        <TableCell>
-                          <Link
-                            href={VPAY_ROUTES.APP_DISPUTE_DETAIL(deal.id)}
-                            className="font-mono-tabular font-semibold text-vpay-ink hover:text-vpay-emerald hover:underline"
-                          >
-                            {truncateMiddle(deal.id, 6, 4)}
-                          </Link>
-                          <div className="mt-0.5 font-mono-tabular text-[11px] text-vpay-muted">
-                            Rev #{deal.revision}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="max-w-xs truncate font-medium text-vpay-ink">
-                            {deal.terms.title}
-                          </div>
-                          <div className="mt-0.5 text-xs text-vpay-muted">
-                            Vai trò của bạn:{" "}
-                            <span className="font-medium text-vpay-ink">
-                              {isSeller ? "Người bán" : "Người mua"}
-                            </span>
-                            {deal.assigned && (
-                              <> • Trọng tài: {truncateMiddle(deal.assigned, 5, 4)}</>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <EscrowAmount
-                            amount={getDealPrincipalMinor(deal)}
-                            asset={getDealAsset(deal)}
-                            vndAmount={getDealVndInfo(deal).vndAmount}
-                            vndLabelMode={getDealVndInfo(deal).mode}
-                            size="sm"
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge status={deal.phase} />
-                        </TableCell>
-                        <TableCell>
-                          {isTerminalPhase(deal.phase) ? (
-                            <span className="text-xs text-vpay-muted">Đã tất toán</span>
-                          ) : deal.deadline ? (
-                            <div className="space-y-0.5 text-xs">
-                              <div className="inline-flex items-center gap-1 font-mono-tabular font-medium text-vpay-ink">
-                                <Clock className="h-3.5 w-3.5 text-vpay-muted" />
-                                {countdown.expired ? "Đến hạn" : countdown.label}
-                              </div>
-                              <div className="text-[11px] text-vpay-muted">
-                                {formatUnixTimestampVi(deal.deadline)}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-vpay-muted">—</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button variant="outline" size="sm" asChild>
-                            <Link href={VPAY_ROUTES.APP_DISPUTE_DETAIL(deal.id)}>
-                              Mở hồ sơ
-                              <ArrowUpRight className="h-3.5 w-3.5" />
-                            </Link>
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+          <ResponsiveTable
+            rows={filteredDeals}
+            getKey={(deal) => deal.id}
+            columns={columns}
+            caption={`Danh sách hồ sơ ${TERMS.DISPUTE.toLowerCase()}`}
+            empty={
+              <StateDisplay
+                variant="empty"
+                compact
+                title={`Chưa có hồ sơ ${TERMS.DISPUTE.toLowerCase()} phù hợp`}
+                description={`Bạn chưa có ${TERMS.DEAL.toLowerCase()} tranh chấp nào trong mục này. Khi phát sinh sự cố ở ${TERMS.DEAL.toLowerCase()} đã ký quỹ, hãy mở khiếu nại từ trang chi tiết.`}
+                actionLabel={`Xem danh sách ${TERMS.DEAL.toLowerCase()}`}
+                actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+              />
+            }
+          />
         </CardContent>
       </Card>
     </div>

@@ -9,8 +9,8 @@ export default async function Page({
   const { id } = await params;
   return (
     <AppShell
-      pageTitle="Trung tâm Bằng chứng SHA-256"
-      pageSubtitle="Tải lên và đối chiếu chứng cứ bất biến (PNG, JPEG, PDF, WebM ≤ 5 MiB)"
+      pageTitle="Trung tâm Bằng chứng"
+      pageSubtitle="Tải lên và kiểm tra toàn vẹn bằng chứng SHA-256 (PNG, JPEG, PDF, WebM ≤ 5 MiB)"
     >
       <EvidenceCenterView disputeId={decodeURIComponent(id)} />
     </AppShell>

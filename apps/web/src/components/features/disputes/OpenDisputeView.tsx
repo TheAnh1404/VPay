@@ -27,9 +27,12 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
+import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { TechDetails } from "@/components/shared/TechDetails";
 import {
   getDealAsset,
   getDealPrincipalMinor,
@@ -37,6 +40,7 @@ import {
 } from "@/components/features/transactions/transaction-helpers";
 import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
@@ -92,13 +96,14 @@ const REASON_PRESETS = [
     code: "OTHER",
     title: "Vấn đề phát sinh khác",
     description:
-      "Các lý do khác cần khóa giải ngân trên hợp đồng Soroban để phân xử.",
+      "Các lý do khác cần tạm khóa giải ngân để Trọng tài viên phân xử.",
     icon: HelpCircle,
   },
 ] as const;
 
 export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
   const router = useRouter();
+  const { pushToast } = useToast();
   const { user } = useAccount();
   const { order, loading, error, errorStatus, refresh } = useLiveOrder(txId, 0);
 
@@ -107,6 +112,7 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
   );
   const [reasonDetail, setReasonDetail] = useState("");
   const [requestText, setRequestText] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -131,6 +137,7 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
   const wallet = walletForDeal(user, order);
   const eligibility = checkDisputeEligibility(order, wallet ?? "");
   const dealAsset = getDealAsset(order);
+  const vndInfo = getDealVndInfo(order);
   const maxReasonDetailLength = Math.max(
     100,
     MAX_DISPUTE_TEXT_LENGTH - selectedPreset.length - 2
@@ -139,17 +146,15 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
     ? `${selectedPreset}: ${reasonDetail.trim()}`
     : selectedPreset;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleValidateAndOpenConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
 
-    const combinedReason = reasonDetail.trim()
-      ? `${selectedPreset}: ${reasonDetail.trim()}`
-      : selectedPreset;
+    const combinedReason = combinedReasonPreview;
     const trimmedRequest = requestText.trim();
 
     if (combinedReason.length < 5) {
-      setSubmitError("Vui lòng nhập rõ lý do mở khiếu nại.");
+      setSubmitError(`Vui lòng nhập rõ lý do mở ${TERMS.DISPUTE.toLowerCase()}.`);
       return;
     }
     if (combinedReason.length > MAX_DISPUTE_TEXT_LENGTH) {
@@ -169,19 +174,31 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
       return;
     }
 
+    setConfirmOpen(true);
+  };
+
+  const handleConfirmDispute = async () => {
+    setSubmitError(null);
     setSubmitting(true);
     try {
       if (!wallet) throw new Error("Không tìm thấy ví của giao dịch.");
       await escrowService.invokeAction(txId, wallet, {
         action: "dispute",
-        reason: combinedReason.slice(0, MAX_DISPUTE_TEXT_LENGTH),
-        request: trimmedRequest.slice(0, MAX_DISPUTE_TEXT_LENGTH),
+        reason: combinedReasonPreview.slice(0, MAX_DISPUTE_TEXT_LENGTH),
+        request: requestText.trim().slice(0, MAX_DISPUTE_TEXT_LENGTH),
+      });
+      setConfirmOpen(false);
+      pushToast({
+        tone: "emerald",
+        title: `Đã mở ${TERMS.DISPUTE}`,
+        description: `Khoản ký quỹ đã được khóa an toàn để ${TERMS.ARBITRATOR} xem xét.`,
       });
       router.push(VPAY_ROUTES.APP_DISPUTE_DETAIL(txId));
     } catch (err) {
       setSubmitError(
-        getErrorMessage(err, "Không thể ký lệnh mở khiếu nại trên Soroban.")
+        getErrorMessage(err, `Không thể ký lệnh mở ${TERMS.DISPUTE.toLowerCase()}.`)
       );
+      setConfirmOpen(false);
     } finally {
       setSubmitting(false);
     }
@@ -190,25 +207,28 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav className="flex flex-wrap items-center gap-1.5 text-xs text-vpay-muted">
+        <nav
+          aria-label="Đường dẫn điều hướng"
+          className="flex flex-wrap items-center gap-1.5 text-xs text-vpay-muted"
+        >
           <Link href={VPAY_ROUTES.APP_DASHBOARD} className="hover:text-vpay-ink">
             Tổng quan
           </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           <Link
             href={VPAY_ROUTES.APP_TX_DETAIL(txId)}
             className="font-mono-tabular hover:text-vpay-ink"
           >
             {truncateMiddle(txId, 6, 4)}
           </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <span className="font-medium text-vpay-ink">Mở khiếu nại</span>
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="font-medium text-vpay-ink">Mở {TERMS.DISPUTE}</span>
         </nav>
 
-        <Button variant="outline" size="sm" asChild>
+        <Button variant="outline" size="sm" className="min-h-9" asChild>
           <Link href={VPAY_ROUTES.APP_TX_DETAIL(txId)}>
             <ArrowLeft className="h-4 w-4" />
-            Quay lại giao dịch
+            Quay lại {TERMS.DEAL.toLowerCase()}
           </Link>
         </Button>
       </div>
@@ -231,9 +251,9 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
           </div>
           <EscrowAmount
             amount={getDealPrincipalMinor(order)}
-            asset={getDealAsset(order)}
-            vndAmount={getDealVndInfo(order).vndAmount}
-            vndLabelMode={getDealVndInfo(order).mode}
+            asset={dealAsset}
+            vndAmount={vndInfo.vndAmount}
+            vndLabelMode={vndInfo.mode}
             size="lg"
             showNetwork
           />
@@ -243,21 +263,23 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
       {!eligibility.eligible ? (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>Chưa đủ điều kiện mở khiếu nại ở trạng thái này</AlertTitle>
+          <AlertTitle>
+            Chưa đủ điều kiện mở {TERMS.DISPUTE.toLowerCase()} ở trạng thái này
+          </AlertTitle>
           <AlertDescription className="mt-2 space-y-3">
             <p>{eligibility.reason}</p>
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" asChild>
+              <Button variant="outline" size="sm" className="min-h-9" asChild>
                 <Link href={VPAY_ROUTES.APP_TX_DETAIL(txId)}>
-                  Về chi tiết giao dịch
+                  Về chi tiết {TERMS.DEAL.toLowerCase()}
                 </Link>
               </Button>
               {["Disputed", "ReturnRequired", "ReturnInspect", "ReturnDisputed"].includes(
                 order.phase
               ) && (
-                <Button variant="accent" size="sm" asChild>
+                <Button variant="accent" size="sm" className="min-h-9" asChild>
                   <Link href={VPAY_ROUTES.APP_DISPUTE_DETAIL(txId)}>
-                    Mở hồ sơ khiếu nại hiện tại
+                    Mở hồ sơ {TERMS.DISPUTE.toLowerCase()} hiện tại
                   </Link>
                 </Button>
               )}
@@ -265,61 +287,70 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
           </AlertDescription>
         </Alert>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleValidateAndOpenConfirm} className="space-y-6">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
                 <Scale className="h-4 w-4 text-vpay-emerald" />
-                1. Chọn nhóm lý do khiếu nại
+                1. Chọn nhóm lý do {TERMS.DISPUTE.toLowerCase()}
               </CardTitle>
               <CardDescription>
-                Lệnh <code className="font-mono-tabular">dispute</code> sẽ được ký bằng
-                ví Varial để khóa quyết toán trên hợp đồng Soroban.
+                Xác nhận bằng {TERMS.VARIAL_WALLET} để tạm khóa {TERMS.RELEASE.toLowerCase()} và
+                chuyển hồ sơ sang quy trình phân xử.
               </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {REASON_PRESETS.map((opt) => {
-                const Icon = opt.icon;
-                const active = selectedPreset === opt.title;
-                return (
-                  <button
-                    key={opt.code}
-                    type="button"
-                    onClick={() => setSelectedPreset(opt.title)}
-                    className={`flex flex-col items-start gap-2 rounded-xl border p-4 text-left transition-all ${
-                      active
-                        ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
-                        : "border-border bg-surface-low/40 hover:bg-surface-lowest"
-                    }`}
-                  >
-                    <div
-                      className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+            <CardContent>
+              <div
+                role="radiogroup"
+                aria-label={`Nhóm lý do ${TERMS.DISPUTE.toLowerCase()}`}
+                className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+              >
+                {REASON_PRESETS.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = selectedPreset === opt.title;
+                  return (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setSelectedPreset(opt.title)}
+                      className={`flex flex-col items-start gap-2 rounded-xl border p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                         active
-                          ? "bg-primary text-vpay-lime"
-                          : "bg-surface-container text-vpay-muted"
+                          ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
+                          : "border-border bg-surface-low/40 hover:bg-surface-lowest"
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div className="text-sm font-semibold text-vpay-ink">
-                      {opt.title}
-                    </div>
-                    <p className="text-xs leading-relaxed text-vpay-muted">
-                      {opt.description}
-                    </p>
-                  </button>
-                );
-              })}
+                      <div
+                        className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+                          active
+                            ? "bg-primary text-vpay-lime"
+                            : "bg-surface-container text-vpay-muted"
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <div className="text-sm font-semibold text-vpay-ink">
+                        {opt.title}
+                      </div>
+                      <p className="text-xs leading-relaxed text-vpay-muted">
+                        {opt.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
               <CardTitle className="text-base">
-                2. Chi tiết sự cố & Yêu cầu giải quyết
+                2. Chi tiết sự cố &amp; Yêu cầu giải quyết
               </CardTitle>
               <CardDescription>
-                Sau khi mở khiếu nại, bạn có thể tải thêm hình ảnh/PDF/WebM làm bằng chứng SHA-256.
+                Sau khi mở {TERMS.DISPUTE.toLowerCase()}, bạn có thể bổ sung ảnh, PDF hoặc
+                video chứng cứ và đề xuất thỏa thuận trực tiếp.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -356,7 +387,7 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
                   maxLength={MAX_DISPUTE_TEXT_LENGTH}
                   value={requestText}
                   onChange={(e) => setRequestText(e.target.value)}
-                  placeholder={`Ví dụ: Hoàn 100% ${dealAsset} sau khi trả hàng, hoặc khấu trừ một phần chi phí khắc phục...`}
+                  placeholder={`Ví dụ: ${TERMS.REFUND} 100% ${dealAsset} sau khi trả hàng, hoặc khấu trừ một phần chi phí khắc phục...`}
                   required
                 />
               </div>
@@ -364,7 +395,7 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
               {submitError && (
                 <Alert variant="destructive">
                   <AlertTriangle className="h-4 w-4" />
-                  <AlertTitle>Không thể gửi khiếu nại</AlertTitle>
+                  <AlertTitle>Không thể gửi {TERMS.DISPUTE.toLowerCase()}</AlertTitle>
                   <AlertDescription>{submitError}</AlertDescription>
                 </Alert>
               )}
@@ -373,10 +404,10 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
                 <div className="flex items-start gap-2.5 text-xs text-vpay-muted">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
                   <span>
-                    Ví Varial sẽ yêu cầu ký giao dịch Soroban{" "}
-                    <strong className="text-vpay-ink">dispute</strong>. Quỹ{" "}
-                    {dealAsset} vẫn được giữ nguyên trong smart contract cho tới
-                    khi có phán quyết.
+                    Hệ thống sẽ yêu cầu bạn ký xác nhận trên{" "}
+                    <strong className="text-vpay-ink">{TERMS.VARIAL_WALLET}</strong>. Quỹ{" "}
+                    {dealAsset} vẫn được giữ an toàn trong hợp đồng ký quỹ cho tới khi có
+                    phán quyết hoặc thỏa thuận giữa hai bên.
                   </span>
                 </div>
                 <Button
@@ -385,15 +416,60 @@ export function OpenDisputeView({ txId }: OpenDisputeViewProps) {
                   disabled={submitting}
                   className="shrink-0"
                 >
-                  {submitting
-                    ? "Đang chuẩn bị & ký Varial..."
-                    : "Ký khóa quyết toán & Mở khiếu nại"}
+                  Tiếp tục: Khóa giải ngân &amp; Mở {TERMS.DISPUTE.toLowerCase()}
                 </Button>
               </div>
+
+              <TechDetails summary="Chi tiết kỹ thuật khi mở khiếu nại">
+                <p>
+                  Thao tác này gửi lệnh <code className="font-mono-tabular">dispute</code> tới
+                  hợp đồng ký quỹ Soroban trên Stellar Testnet để chuyển trạng thái giao dịch
+                  sang <code className="font-mono-tabular">Disputed</code> và tạm dừng tự động
+                  giải ngân.
+                </p>
+              </TechDetails>
             </CardContent>
           </Card>
         </form>
       )}
+
+      <ConfirmActionDialog
+        open={confirmOpen}
+        onOpenChange={(open) => {
+          if (!open && !submitting) setConfirmOpen(false);
+        }}
+        title={`Xác nhận khóa giải ngân & mở ${TERMS.DISPUTE}`}
+        description={`Bạn sắp khóa khoản tiền ký quỹ để chuyển hồ sơ cho ${TERMS.ARBITRATOR} phân xử. Sau khi xác nhận, chỉ khi có phán quyết hoặc thỏa thuận hợp lệ quỹ mới được phân bổ.`}
+        tone="financial"
+        confirmLabel={`Ký ${TERMS.VARIAL_WALLET} & Mở ${TERMS.DISPUTE}`}
+        busy={submitting}
+        onConfirm={handleConfirmDispute}
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+            <span className="text-vpay-muted">Giá trị ký quỹ sẽ được khóa:</span>
+            <EscrowAmount
+              amount={getDealPrincipalMinor(order)}
+              asset={dealAsset}
+              vndAmount={vndInfo.vndAmount}
+              vndLabelMode={vndInfo.mode}
+              size="md"
+            />
+          </div>
+          <div>
+            <div className="font-semibold text-vpay-muted">Lý do:</div>
+            <p className="mt-0.5 whitespace-pre-wrap text-vpay-ink">
+              {combinedReasonPreview}
+            </p>
+          </div>
+          <div>
+            <div className="font-semibold text-vpay-muted">Yêu cầu xử lý:</div>
+            <p className="mt-0.5 whitespace-pre-wrap text-vpay-ink">
+              {requestText.trim()}
+            </p>
+          </div>
+        </div>
+      </ConfirmActionDialog>
     </div>
   );
 }

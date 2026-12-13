@@ -9,8 +9,8 @@ export default async function Page({
   const { id } = await params;
   return (
     <AppShell
-      pageTitle="Tái phân xử hàng hoàn (ReturnDisputed)"
-      pageSubtitle="Theo dõi bằng chứng, giải trình và phán quyết cuối cùng cho kiện hoàn"
+      pageTitle="Khiếu nại hàng hoàn"
+      pageSubtitle="Theo dõi bằng chứng, giải trình và phán quyết cuối cùng cho kiện hàng hoàn"
     >
       <SecondaryDisputeView disputeId={decodeURIComponent(id)} />
     </AppShell>

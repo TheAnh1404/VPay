@@ -9,8 +9,8 @@ export default async function Page({
   const { id } = await params;
   return (
     <AppShell
-      pageTitle="Hồ sơ Hội đồng 9 Thẩm phán"
-      pageSubtitle="Phòng xử án bỏ phiếu kín & theo dõi tiến độ giải quyết tranh chấp"
+      pageTitle="Hồ sơ Hội đồng Cộng đồng"
+      pageSubtitle="Phòng xử án bỏ phiếu kín & theo dõi tiến độ giải quyết khiếu nại"
     >
       <JuryCaseView caseId={decodeURIComponent(id)} />
     </AppShell>

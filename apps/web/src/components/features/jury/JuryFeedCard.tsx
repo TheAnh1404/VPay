@@ -164,7 +164,7 @@ export function JuryFeedCard({
             {post.myAssignmentStatus === "ACCEPTED" ||
             post.myAssignmentStatus === "COMMITTED" ||
             post.myAssignmentStatus === "SETTLED" ? (
-              <Button size="sm" variant="accent" asChild>
+              <Button size="sm" variant="accent" className="min-h-9" asChild>
                 <Link href={VPAY_ROUTES.APP_JURY_CASE(post.caseId)}>
                   <Gavel className="h-3.5 w-3.5" />
                   {post.myAssignmentStatus === "ACCEPTED"
@@ -229,16 +229,17 @@ export function JuryFeedCard({
             type="button"
             variant="ghost"
             size="sm"
+            aria-pressed={isHelpful}
             disabled={engagingKind !== null}
             onClick={() => onEngage(post.id, "HELPFUL")}
             className={cn(
-              "h-8 gap-1.5 px-2.5 text-xs",
+              "h-9 gap-1.5 px-2.5 text-xs",
               isHelpful
                 ? "bg-vpay-emerald/10 font-semibold text-vpay-emerald"
                 : "text-vpay-muted"
             )}
           >
-            <ThumbsUp className="h-3.5 w-3.5" />
+            <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
             Hữu ích ({post.helpfulCount})
           </Button>
 
@@ -246,16 +247,17 @@ export function JuryFeedCard({
             type="button"
             variant="ghost"
             size="sm"
+            aria-pressed={isBookmarked}
             disabled={engagingKind !== null}
             onClick={() => onEngage(post.id, "BOOKMARK")}
             className={cn(
-              "h-8 gap-1.5 px-2.5 text-xs",
+              "h-9 gap-1.5 px-2.5 text-xs",
               isBookmarked
                 ? "bg-vpay-lime/40 font-semibold text-vpay-lime-ink"
                 : "text-vpay-muted"
             )}
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
             Lưu bài ({post.bookmarkCount})
           </Button>
 
@@ -263,16 +265,17 @@ export function JuryFeedCard({
             type="button"
             variant="ghost"
             size="sm"
+            aria-pressed={isFollowing}
             disabled={engagingKind !== null}
             onClick={() => onEngage(post.id, "FOLLOW")}
             className={cn(
-              "h-8 gap-1.5 px-2.5 text-xs",
+              "h-9 gap-1.5 px-2.5 text-xs",
               isFollowing
                 ? "bg-surface-container font-semibold text-vpay-ink"
                 : "text-vpay-muted"
             )}
           >
-            <BellPlus className="h-3.5 w-3.5" />
+            <BellPlus className="h-3.5 w-3.5" aria-hidden="true" />
             {isFollowing ? "Đang theo dõi" : "Theo dõi tiến độ"}
           </Button>
         </div>

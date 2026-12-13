@@ -14,8 +14,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/components/ui/toast";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { escrowService } from "@/services/escrow.service";
 import type {
@@ -29,7 +31,12 @@ import { JurorProfileCard } from "@/components/features/jury/JurorProfileCard";
 import { JuryInvitationBanner } from "@/components/features/jury/JuryInvitationBanner";
 import { JuryFeedCard } from "@/components/features/jury/JuryFeedCard";
 import { EscalateToJuryModal } from "@/components/features/jury/EscalateToJuryModal";
-import { getJuryErrorMessage } from "@/components/features/jury/jury-helpers";
+import {
+  DEFAULT_JURY_STAKE_MINOR,
+  formatUsdcMinor,
+  getJuryErrorMessage,
+} from "@/components/features/jury/jury-helpers";
+import { TERMS } from "@/lib/terminology";
 
 const FEED_TABS: Array<{
   key: JuryFeedTab;
@@ -91,6 +98,7 @@ function FeedLoadingSkeleton() {
 }
 
 export function JuryHubView() {
+  const { pushToast } = useToast();
   const [activeTab, setActiveTab] = useState<JuryFeedTab>("community");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -212,8 +220,15 @@ export function JuryHubView() {
           };
         })
       );
-    } catch {
-      // Keep UI responsive; engagement failure is non-fatal
+    } catch (err) {
+      pushToast({
+        tone: "destructive",
+        title: "Không thể cập nhật tương tác",
+        description: getJuryErrorMessage(
+          err,
+          "Vui lòng đăng nhập và thử lại sau."
+        ),
+      });
     } finally {
       setEngagingPostId(null);
       setEngagingKind(null);
@@ -240,9 +255,9 @@ export function JuryHubView() {
               Bỏ phiếu kín • Ẩn danh PII
             </Badge>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-vpay-ink">
-            Bảng tin Khiếu nại &amp; Xét xử Cộng đồng
-          </h1>
+          <h2 className="text-xl font-bold tracking-tight text-vpay-ink sm:text-2xl">
+            Bảng tin {TERMS.DISPUTE} &amp; Xét xử Cộng đồng
+          </h2>
           <p className="max-w-2xl text-sm text-vpay-muted">
             Theo dõi các vụ việc khiếu nại đã ẩn danh hóa thông tin cá nhân, hoặc
             tham gia Hội đồng 9 người ngẫu nhiên để bảo vệ giao dịch minh bạch và
@@ -277,32 +292,32 @@ export function JuryHubView() {
         {/* Left/Main Column: Social Feed */}
         <div className="space-y-4 lg:col-span-8">
           <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface-lowest p-3.5 shadow-card sm:flex-row sm:items-center sm:justify-between">
-            <Tabs
+            <SegmentedTabs
               value={activeTab}
-              onValueChange={(v) => setActiveTab(v as JuryFeedTab)}
-              className="w-full sm:w-auto"
-            >
-              <TabsList className="grid w-full grid-cols-3 sm:inline-flex">
-                <TabsTrigger value="assigned" className="text-xs sm:text-sm">
-                  Dành cho bạn
-                  {invitations.length > 0 && (
-                    <span className="ml-1.5 rounded-full bg-vpay-lime px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-vpay-lime-ink">
-                      {invitations.length}
-                    </span>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="community" className="text-xs sm:text-sm">
-                  Cộng đồng minh bạch
-                </TabsTrigger>
-                <TabsTrigger value="resolved" className="text-xs sm:text-sm">
-                  Đã có phán quyết
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+              onValueChange={setActiveTab}
+              ariaLabel={`Danh mục bảng tin ${TERMS.JURY}`}
+              size="sm"
+              items={[
+                {
+                  value: "assigned",
+                  label: "Dành cho bạn",
+                  count: invitations.length > 0 ? invitations.length : undefined,
+                },
+                { value: "community", label: "Cộng đồng minh bạch" },
+                { value: "resolved", label: "Đã có phán quyết" },
+              ]}
+            />
 
             <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-vpay-muted" />
+              <Label htmlFor="jury-hub-search" className="sr-only">
+                Tìm kiếm hồ sơ trên bảng tin
+              </Label>
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-vpay-muted"
+                aria-hidden="true"
+              />
               <Input
+                id="jury-hub-search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Tìm theo nội dung, danh mục..."
@@ -404,21 +419,23 @@ export function JuryHubView() {
               </div>
               <p>
                 • Mỗi vụ án chọn ngẫu nhiên <strong>9 thẩm phán</strong> không có
-                liên hệ với hai bên mua/bán.
+                liên hệ với hai bên mua/bán. Sau khi {TERMS.JURY} bỏ phiếu xong,{" "}
+                {TERMS.ARBITRATOR} vẫn ký xác nhận phán quyết cuối cùng trên Stellar.
               </p>
               <p>
-                • Thưởng thêm cho nhóm đa số phụ thuộc vào tổng quỹ{" "}
-                <code className="font-mono-tabular text-vpay-ink">
-                  slashed_pool + extra_fee_pool
-                </code>{" "}
-                (khoản ký quỹ bị khấu trừ từ phiếu sai / quá hạn cộng quỹ phí
-                tranh chấp bổ sung nếu được nạp).
+                • Phần thưởng thêm cho nhóm bỏ phiếu theo đa số được chia từ
+                quỹ khấu trừ (nếu có phiếu sai/quá hạn) và quỹ phí bổ sung của hồ sơ.
               </p>
               <p>
                 • Nếu đồng thuận tuyệt đối <strong>9-0</strong> và không có quỹ
-                phí bổ sung (<code className="font-mono-tabular">extra_fee_pool = 0</code>),
-                thưởng thêm sẽ bằng <strong>0 USDC</strong> — các thẩm phán vẫn
-                nhận lại đầy đủ <strong>2,00 USDC</strong> tiền cược gốc.
+                phí bổ sung, thưởng thêm là <strong>0 USDC</strong> — các thành viên vẫn
+                nhận lại đầy đủ{" "}
+                <strong>
+                  {formatUsdcMinor(
+                    profile?.fixedStakeMinor || DEFAULT_JURY_STAKE_MINOR
+                  )}
+                </strong>{" "}
+                tiền cược gốc.
               </p>
             </CardContent>
           </Card>

@@ -31,9 +31,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import type { JuryInvitationDTO } from "@/types/vpay";
 import {
+  DEFAULT_JURY_STAKE_MINOR,
   formatUsdcMinor,
   getCountdownInfo,
   getJuryErrorMessage,
@@ -155,23 +157,27 @@ export function JuryInvitationBanner({
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-white">
                     <Lock className="h-3.5 w-3.5 text-vpay-lime" />
-                    {formatUsdcMinor(inv.fixedStakeMinor || "20000000")}
+                    {formatUsdcMinor(inv.fixedStakeMinor || DEFAULT_JURY_STAKE_MINOR)}
                   </div>
                   <div className="mt-0.5 text-[11px] text-white/70">
-                    Cược trực tiếp từ ví Varial lúc gửi phán quyết (không cần nạp sẵn)
+                    Cược trực tiếp từ {TERMS.VARIAL_WALLET} lúc gửi phán quyết (không cần nạp sẵn)
                   </div>
                 </div>
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-white/65">
                     Thưởng dự kiến từ quỹ thưởng
                   </div>
-                  <div className="mt-0.5 font-mono-tabular text-sm font-bold text-vpay-lime">
-                    +{formatUsdcMinor(inv.estimatedFeeRewardMinor)}
-                  </div>
+                  {BigInt(inv.estimatedFeeRewardMinor || "0") > 0n ? (
+                    <div className="mt-0.5 font-mono-tabular text-sm font-bold text-vpay-lime">
+                      +{formatUsdcMinor(inv.estimatedFeeRewardMinor)}
+                    </div>
+                  ) : (
+                    <div className="mt-0.5 font-mono-tabular text-sm font-bold text-white">
+                      {formatUsdcMinor(0)}
+                    </div>
+                  )}
                   <div className="mt-0.5 text-[11px] text-white/70">
-                    Nhận lại gốc + thưởng từ{" "}
-                    <code className="font-mono-tabular">slashed_pool + extra_fee_pool</code>{" "}
-                    (bằng 0 nếu 9-0 không có quỹ phí)
+                    Nhận lại gốc + thưởng chia từ quỹ khấu trừ &amp; quỹ phí (0 USDC nếu đồng thuận 9-0 không có quỹ phí)
                   </div>
                 </div>
               </div>
@@ -181,7 +187,7 @@ export function JuryInvitationBanner({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="text-white/80 hover:bg-white/10 hover:text-white"
+                  className="min-h-9 text-white/80 hover:bg-white/10 hover:text-white"
                   disabled={submittingAction !== null}
                   onClick={() => {
                     setActionError(null);
@@ -194,7 +200,7 @@ export function JuryInvitationBanner({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="border-white/25 bg-transparent text-white hover:bg-white/10"
+                  className="min-h-9 border-white/25 bg-transparent text-white hover:bg-white/10"
                   disabled={submittingAction !== null || countdown.expired}
                   onClick={() => void handleDecline(inv)}
                 >
@@ -209,6 +215,7 @@ export function JuryInvitationBanner({
                   type="button"
                   variant="accent"
                   size="sm"
+                  className="min-h-9"
                   disabled={submittingAction !== null || countdown.expired}
                   onClick={() => void handleAccept(inv)}
                 >
@@ -229,7 +236,7 @@ export function JuryInvitationBanner({
       <Dialog
         open={selectedInvite !== null}
         onOpenChange={(open) => {
-          if (!open) setSelectedInvite(null);
+          if (!open && submittingAction === null) setSelectedInvite(null);
         }}
       >
         <DialogContent className="max-w-lg">
@@ -259,13 +266,23 @@ export function JuryInvitationBanner({
                   <div>
                     <div className="text-vpay-muted">Cược khi bỏ phiếu</div>
                     <div className="mt-0.5 font-mono-tabular font-bold text-vpay-ink">
-                      {formatUsdcMinor(selectedInvite.fixedStakeMinor || "20000000")}
+                      {formatUsdcMinor(
+                        selectedInvite.fixedStakeMinor || DEFAULT_JURY_STAKE_MINOR
+                      )}
                     </div>
                   </div>
                   <div>
                     <div className="text-vpay-muted">Thưởng quỹ dự kiến</div>
-                    <div className="mt-0.5 font-mono-tabular font-bold text-vpay-emerald">
-                      +{formatUsdcMinor(selectedInvite.estimatedFeeRewardMinor)}
+                    <div
+                      className={`mt-0.5 font-mono-tabular font-bold ${
+                        BigInt(selectedInvite.estimatedFeeRewardMinor || "0") > 0n
+                          ? "text-vpay-emerald"
+                          : "text-vpay-ink"
+                      }`}
+                    >
+                      {BigInt(selectedInvite.estimatedFeeRewardMinor || "0") > 0n
+                        ? `+${formatUsdcMinor(selectedInvite.estimatedFeeRewardMinor)}`
+                        : formatUsdcMinor(0)}
                     </div>
                   </div>
                 </div>
@@ -273,13 +290,16 @@ export function JuryInvitationBanner({
                 <div className="flex items-start gap-2 rounded-lg border border-vpay-emerald/25 bg-vpay-emerald/5 p-3 text-xs text-vpay-emerald-deep">
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
                   <span>
-                    Không cần nạp ký quỹ trước: bạn chỉ ký ví Varial cược{" "}
-                    <strong>2,00 USDC</strong> ngay lúc gửi phán quyết kín. Nếu
-                    bỏ phiếu theo đa số công tâm, bạn nhận lại 2,00 USDC gốc +
-                    phần thưởng chia từ{" "}
-                    <code className="font-mono-tabular">slashed_pool + extra_fee_pool</code>{" "}
-                    (bằng 0 nếu đồng thuận 9-0 khi chưa có quỹ phí bổ sung); nếu
-                    bỏ phiếu ngược đa số hoặc bỏ ngang, khoản cược sẽ bị khấu trừ.
+                    Không cần nạp ký quỹ trước: bạn chỉ ký {TERMS.VARIAL_WALLET} cược{" "}
+                    <strong>
+                      {formatUsdcMinor(
+                        selectedInvite.fixedStakeMinor || DEFAULT_JURY_STAKE_MINOR
+                      )}
+                    </strong>{" "}
+                    ngay lúc gửi phán quyết kín. Nếu bỏ phiếu theo đa số công tâm, bạn nhận
+                    lại đủ gốc + thưởng chia từ quỹ khấu trừ &amp; quỹ phí (bằng 0 nếu đồng
+                    thuận 9-0 khi chưa có quỹ phí bổ sung); nếu bỏ phiếu ngược đa số hoặc quá
+                    hạn, khoản cược sẽ bị khấu trừ.
                   </span>
                 </div>
 

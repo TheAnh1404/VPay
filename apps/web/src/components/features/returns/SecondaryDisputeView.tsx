@@ -23,11 +23,15 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
-import { getDealAsset } from "@/components/features/transactions/transaction-helpers";
+import {
+  getDealAsset,
+  getDealVndInfo,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   extractDecisionSummary,
   extractDisputeNotes,
@@ -36,6 +40,7 @@ import {
 } from "@/components/features/returns/dispute-flow-helpers";
 import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS, phaseLabel as canonicalPhaseLabel } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
@@ -46,6 +51,7 @@ interface SecondaryDisputeViewProps {
 }
 
 export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
+  const { pushToast } = useToast();
   const { user } = useAccount();
   const { order, loading, error, errorStatus, refresh } = useLiveOrder(
     disputeId,
@@ -97,6 +103,10 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
       });
       setNoteContent("");
       setSubmitOk(true);
+      pushToast({
+        tone: "emerald",
+        title: "Đã gửi giải trình",
+      });
       await refresh();
     } catch (err) {
       setSubmitError(getErrorMessage(err, "Không thể gửi phản hồi."));
@@ -107,18 +117,18 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
 
   return (
     <div className="space-y-6">
-      <DisputeSubNav order={order} currentScreenLabel="Tái phân xử hàng hoàn" />
+      <DisputeSubNav order={order} currentScreenLabel={TERMS.RETURN_DISPUTED} />
 
       <Alert variant={order.phase === "ReturnDisputed" ? "destructive" : "default"}>
         <Scale className="h-4 w-4" />
         <AlertTitle className="flex flex-wrap items-center gap-2">
-          <span>Trạng thái tái phân xử (ReturnDisputed)</span>
+          <span>{TERMS.RETURN_DISPUTED}</span>
           <StatusBadge status={order.phase} />
         </AlertTitle>
         <AlertDescription className="mt-1">
           {order.phase === "ReturnDisputed"
-            ? "Phát sinh khiếu nại đối với kiện hàng hoàn hoặc quá hạn hoàn hàng. Quỹ ký quỹ đang khóa để Trọng tài viên đánh giá lần cuối trước khi quyết toán."
-            : "Hồ sơ hiện không ở trạng thái ReturnDisputed. Bạn vẫn có thể xem lại chứng cứ và phán quyết."}
+            ? `Phát sinh khiếu nại đối với kiện hàng hoàn hoặc quá hạn hoàn hàng. Quỹ ký quỹ đang khóa để ${TERMS.ARBITRATOR} đánh giá lần cuối trước khi quyết toán.`
+            : `Hồ sơ hiện đang ở trạng thái ${canonicalPhaseLabel(order.phase)}. Bạn vẫn có thể xem lại chứng cứ và phán quyết.`}
         </AlertDescription>
       </Alert>
 
@@ -130,10 +140,10 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
                 Thông tin đối soát hàng hoàn
               </CardTitle>
               <CardDescription>
-                Revision #{order.revision} •{" "}
+                Phiên bản #{order.revision} •{" "}
                 {order.assigned
-                  ? `Trọng tài: ${truncateMiddle(order.assigned, 6, 4)}`
-                  : "Chờ Admin phân công Trọng tài viên"}
+                  ? `${TERMS.ARBITRATOR}: ${truncateMiddle(order.assigned, 6, 4)}`
+                  : `Chờ phân công ${TERMS.ARBITRATOR}`}
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -146,6 +156,8 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
                       order.financial.lockedStroops
                     }
                     asset={getDealAsset(order)}
+                    vndAmount={getDealVndInfo(order).vndAmount}
+                    vndLabelMode={getDealVndInfo(order).mode}
                     size="lg"
                   />
                 </div>
@@ -176,10 +188,10 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">
-                  Bổ sung giải trình cho tái phân xử
+                  Bổ sung giải trình cho {TERMS.RETURN_DISPUTED.toLowerCase()}
                 </CardTitle>
                 <CardDescription>
-                  Gửi ý kiến phản hồi trực tiếp cho Trọng tài viên xem xét
+                  Gửi ý kiến phản hồi trực tiếp cho {TERMS.ARBITRATOR} xem xét
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -207,12 +219,14 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
                   {submitOk && (
                     <Alert variant="emerald">
                       <CheckCircle2 className="h-4 w-4" />
-                      <AlertTitle>Đã ghi nhận phản hồi tái phân xử</AlertTitle>
+                      <AlertTitle>
+                        Đã ghi nhận phản hồi {TERMS.RETURN_DISPUTED.toLowerCase()}
+                      </AlertTitle>
                     </Alert>
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Button variant="outline" size="sm" asChild>
+                    <Button variant="outline" size="sm" className="min-h-9" asChild>
                       <Link href={VPAY_ROUTES.APP_DISPUTE_EVIDENCE(order.id)}>
                         <FolderLock className="h-4 w-4" />
                         Nộp thêm chứng cứ ({order.evidence.length})
@@ -235,7 +249,7 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
           </CardHeader>
           <CardContent className="space-y-3 text-xs">
             {decision.hasDecision && (
-              <Button variant="outline" size="sm" className="w-full" asChild>
+              <Button variant="outline" size="sm" className="min-h-9 w-full" asChild>
                 <Link href={VPAY_ROUTES.APP_DISPUTE_DECISION(order.id)}>
                   <Gavel className="h-4 w-4" />
                   Xem phán quyết

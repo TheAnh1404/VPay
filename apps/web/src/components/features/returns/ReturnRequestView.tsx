@@ -24,10 +24,13 @@ import {
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { EscrowAmount } from "@/components/shared/EscrowAmount";
-import { getDealAsset } from "@/components/features/transactions/transaction-helpers";
+import {
+  getDealAsset,
+  getDealPrincipalMinor,
+} from "@/components/features/transactions/transaction-helpers";
 import {
   extractDecisionSummary,
+  getDealFxParams,
   useLiveOrder,
 } from "@/components/features/returns/dispute-flow-helpers";
 import {
@@ -41,6 +44,9 @@ import { useAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useToast } from "@/components/ui/toast";
+import { PayoutSplitSummary } from "@/components/shared/PayoutSplitSummary";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 
 interface ReturnRequestViewProps {
@@ -48,6 +54,7 @@ interface ReturnRequestViewProps {
 }
 
 export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
+  const { pushToast } = useToast();
   const { user } = useAccount();
   const { order, loading, error, errorStatus, refresh } = useLiveOrder(
     disputeId,
@@ -100,6 +107,10 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
       });
       await refresh();
       setDeliveryMessage("Đã chia sẻ địa chỉ hoàn hàng với bên mua.");
+      pushToast({
+        tone: "emerald",
+        title: "Đã lưu địa chỉ nhận hàng hoàn",
+      });
     } catch (cause) {
       setDeliveryError(cause instanceof Error ? cause.message : "Chưa thể lưu địa chỉ hoàn hàng.");
     } finally {
@@ -200,8 +211,8 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
                 <AlertTitle>Chưa có vận đơn chiều hoàn</AlertTitle>
                 <AlertDescription>
                   {order.phase === "ReturnRequired"
-                    ? "Người mua cần khai báo mã vận đơn chiều hoàn (leg: return) trước thời hạn."
-                    : "Vận đơn hoàn chỉ được khai báo khi Trọng tài ban hành phán quyết ReturnRequired."}
+                    ? "Người mua cần khai báo mã vận đơn chiều hoàn trước thời hạn."
+                    : `Vận đơn hoàn chỉ được khai báo khi ${TERMS.ARBITRATOR} ban hành phán quyết yêu cầu hoàn trả hàng.`}
                 </AlertDescription>
               </Alert>
             )}
@@ -229,7 +240,7 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
                 <Button variant="destructive" asChild>
                   <Link href={VPAY_ROUTES.APP_DISPUTE_SECONDARY(order.id)}>
                     <Scale className="h-4 w-4" />
-                    Theo dõi tái phân xử hàng hoàn
+                    Theo dõi {TERMS.RETURN_DISPUTED.toLowerCase()}
                   </Link>
                 </Button>
               )}
@@ -243,16 +254,15 @@ export function ReturnRequestView({ disputeId }: ReturnRequestViewProps) {
             <CardTitle className="text-base">Tóm tắt hoàn trả</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
-            <div className="rounded-lg border border-border bg-surface-low/50 p-3">
-              <div className="text-vpay-muted">Khoản hoàn dự kiến cho Người mua</div>
-              <div className="mt-1">
-                <EscrowAmount
-                  amount={decision.buyerShareStroops}
-                  asset={getDealAsset(order)}
-                  size="lg"
-                />
-              </div>
-            </div>
+            <PayoutSplitSummary
+              asset={getDealAsset(order)}
+              totalBaseUnits={getDealPrincipalMinor(order)}
+              buyerBaseUnits={decision.buyerShareStroops}
+              fxRateNum={getDealFxParams(order).fxRateNum}
+              fxRateDen={getDealFxParams(order).fxRateDen}
+              vndTotal={getDealFxParams(order).vndTotal}
+              needsReturn={decision.needsReturn}
+            />
 
             {order.deadline > 0 && (
               <div className="rounded-lg border border-border bg-surface-low/50 p-3">

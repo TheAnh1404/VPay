@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import {
@@ -31,6 +32,7 @@ import {
 } from "@/components/features/returns/dispute-flow-helpers";
 import { formatUnixTimestampVi } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS, phaseLabel as canonicalPhaseLabel } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import { useAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
@@ -41,6 +43,7 @@ interface SellerRespondViewProps {
 }
 
 export function SellerRespondView({ disputeId }: SellerRespondViewProps) {
+  const { pushToast } = useToast();
   const { user } = useAccount();
   const { order, loading, error, errorStatus, refresh } = useLiveOrder(
     disputeId,
@@ -99,6 +102,10 @@ export function SellerRespondView({ disputeId }: SellerRespondViewProps) {
       });
       setContent("");
       setSubmitSuccess(true);
+      pushToast({
+        tone: "emerald",
+        title: "Đã gửi giải trình lên hồ sơ",
+      });
       await refresh();
     } catch (err) {
       setSubmitError(getErrorMessage(err, "Không thể gửi phản hồi lên hồ sơ."));
@@ -148,8 +155,7 @@ export function SellerRespondView({ disputeId }: SellerRespondViewProps) {
               Gửi phản hồi / Giải trình chính thức
             </CardTitle>
             <CardDescription>
-              Người bán và Người mua có thể gửi phản hồi (<code className="font-mono-tabular">Response</code>)
-              trực tiếp vào nhật ký hồ sơ khi vụ việc đang xử lý.
+              Người bán và Người mua có thể gửi giải trình trực tiếp vào nhật ký hồ sơ khi vụ việc đang xử lý.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -158,8 +164,9 @@ export function SellerRespondView({ disputeId }: SellerRespondViewProps) {
                 <AlertCircle className="h-4 w-4" />
                 <AlertTitle>Không thể gửi phản hồi mới</AlertTitle>
                 <AlertDescription>
-                  Chỉ Người mua hoặc Người bán được phép gửi phản hồi khi hồ sơ ở
-                  trạng thái Disputed, ReturnRequired, ReturnInspect hoặc ReturnDisputed.
+                  Chỉ Người mua hoặc Người bán được phép gửi phản hồi khi hồ sơ đang trong quy trình{" "}
+                  {TERMS.DISPUTE.toLowerCase()} (trạng thái hiện tại:{" "}
+                  <strong>{canonicalPhaseLabel(order.phase)}</strong>).
                 </AlertDescription>
               </Alert>
             ) : (
@@ -195,7 +202,7 @@ export function SellerRespondView({ disputeId }: SellerRespondViewProps) {
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <Button variant="outline" size="sm" asChild>
+                  <Button variant="outline" size="sm" className="min-h-9" asChild>
                     <Link href={VPAY_ROUTES.APP_DISPUTE_EVIDENCE(order.id)}>
                       <FolderLock className="h-4 w-4" />
                       Đính kèm chứng cứ SHA-256

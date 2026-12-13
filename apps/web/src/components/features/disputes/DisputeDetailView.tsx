@@ -36,8 +36,11 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { Timeline } from "@/components/shared/Timeline";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { PayoutSplitSummary } from "@/components/shared/PayoutSplitSummary";
+import { TechDetails } from "@/components/shared/TechDetails";
 import {
   getDealAsset,
+  getDealPrincipalMinor,
   getDealVndInfo,
 } from "@/components/features/transactions/transaction-helpers";
 import { EvidencePreviewDialog } from "@/components/features/disputes/EvidencePreviewDialog";
@@ -47,6 +50,7 @@ import { DisputeSubNav } from "@/components/features/returns/DisputeSubNav";
 import {
   extractDecisionSummary,
   extractDisputeNotes,
+  getDealFxParams,
   getPartyRoleLabel,
   isTerminalPhase,
   useLiveOrder,
@@ -58,6 +62,7 @@ import {
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS, phaseLabel as canonicalPhaseLabel } from "@/lib/terminology";
 import { useAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
 import { label as phaseLabel } from "@/components/live/model";
@@ -162,6 +167,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
   const countdown = getUnixCountdownParts(order.deadline);
   const returnShipment = order.shipments.find((s) => s.leg === "return");
   const outboundShipment = order.shipments.find((s) => s.leg === "outbound");
+  const fx = getDealFxParams(order);
 
   return (
     <div className="space-y-6">
@@ -173,22 +179,19 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={order.phase} />
-              <Badge variant="outline" className="font-mono-tabular">
-                Escrow Rev #{order.revision}
-              </Badge>
               {order.assigned ? (
                 <Badge variant="emerald">
                   <Scale className="h-3 w-3" />
-                  Trọng tài: {truncateMiddle(order.assigned, 5, 4)}
+                  {TERMS.ARBITRATOR}: {truncateMiddle(order.assigned, 5, 4)}
                 </Badge>
               ) : (
-                <Badge variant="warning">Chờ Admin phân công trọng tài</Badge>
+                <Badge variant="warning">Chờ phân công {TERMS.ARBITRATOR}</Badge>
               )}
             </div>
 
-            <h1 className="text-xl font-bold text-vpay-ink">
+            <h2 className="text-xl font-bold text-vpay-ink">
               {order.terms.title}
-            </h1>
+            </h2>
 
             <div className="flex flex-wrap items-center gap-4 text-xs text-vpay-muted">
               <span>
@@ -214,6 +217,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
               type="button"
               variant="outline"
               size="sm"
+              className="min-h-9"
               disabled={reconciling}
               onClick={() => void reconcile()}
             >
@@ -224,7 +228,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
             </Button>
 
             {!isTerminalPhase(order.phase) && (
-              <Button variant="outline" size="sm" asChild>
+              <Button variant="outline" size="sm" className="min-h-9" asChild>
                 <Link href={VPAY_ROUTES.APP_DISPUTE_EVIDENCE(order.id)}>
                   <FolderLock className="h-4 w-4" />
                   Nộp chứng cứ ({order.evidence.length})
@@ -236,7 +240,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
               order.phase
             ) &&
               (isBuyer || isSeller) && (
-                <Button variant="outline" size="sm" asChild>
+                <Button variant="outline" size="sm" className="min-h-9" asChild>
                   <Link href={VPAY_ROUTES.APP_DISPUTE_RESPOND(order.id)}>
                     <MessageSquareReply className="h-4 w-4" />
                     Gửi phản hồi
@@ -245,7 +249,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
               )}
 
             {order.phase === "ReturnRequired" && isBuyer && !returnShipment && (
-              <Button variant="accent" size="sm" asChild>
+              <Button variant="accent" size="sm" className="min-h-9" asChild>
                 <Link href={VPAY_ROUTES.APP_DISPUTE_RETURN_SUBMIT(order.id)}>
                   <SendToBack className="h-4 w-4" />
                   Khai vận đơn hoàn trả
@@ -254,7 +258,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
             )}
 
             {order.phase === "ReturnInspect" && isSeller && (
-              <Button variant="accent" size="sm" asChild>
+              <Button variant="accent" size="sm" className="min-h-9" asChild>
                 <Link href={VPAY_ROUTES.APP_DISPUTE_RETURN_INSPECT(order.id)}>
                   <PackageCheck className="h-4 w-4" />
                   Kiểm tra hàng hoàn
@@ -263,7 +267,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
             )}
 
             {decision?.hasDecision && (
-              <Button variant="default" size="sm" asChild>
+              <Button variant="default" size="sm" className="min-h-9" asChild>
                 <Link href={VPAY_ROUTES.APP_DISPUTE_DECISION(order.id)}>
                   <Gavel className="h-4 w-4" />
                   Xem phán quyết
@@ -277,10 +281,11 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
                   type="button"
                   variant="emerald"
                   size="sm"
+                  className="min-h-9"
                   onClick={() => setJuryModalOpen(true)}
                 >
                   <Users className="h-4 w-4" />
-                  Đưa ra Hội đồng 9 người
+                  Đưa ra {TERMS.JURY}
                 </Button>
               )}
           </div>
@@ -293,12 +298,33 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
         presetDealId={order.id}
       />
 
+      {order.juryCase && (
+        <Alert variant={order.juryCase.status === "Resolved" ? "emerald" : "info"}>
+          <Users className="h-4 w-4" />
+          <AlertTitle>
+            Hồ sơ đang liên kết với {TERMS.JURY} (9 thành viên)
+          </AlertTitle>
+          <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>
+              {order.juryCase.status === "Resolved"
+                ? `Hội đồng đã bỏ phiếu xong (${order.juryCase.buyerVotes} - ${order.juryCase.sellerVotes}). Sau khi Hội đồng bỏ phiếu, ${TERMS.ARBITRATOR} vẫn ký xác nhận phán quyết cuối cùng trên Stellar.`
+                : `Hội đồng Cộng đồng đang xét xử kín. Sau khi Hội đồng bỏ phiếu xong, ${TERMS.ARBITRATOR} vẫn là người ký xác nhận phán quyết cuối cùng trên Stellar.`}
+            </span>
+            <Button size="sm" variant="outline" className="min-h-9" asChild>
+              <Link href={VPAY_ROUTES.APP_JURY_CASE(order.juryCase.caseId)}>
+                Xem hồ sơ {TERMS.JURY_SHORT}
+              </Link>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* Financial & Parties Snapshot */}
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm text-vpay-muted">
-              Đang khóa trên Soroban
+              Đang khóa trong ký quỹ
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -315,62 +341,44 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="md:col-span-2">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm text-vpay-muted">
-              Phân bổ đã quyết toán
+              Phân bổ đã quyết toán &amp; Điều khoản thời hạn
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-vpay-muted">Phần của người mua</span>
-              <EscrowAmount
-                amount={
-                  order.financial.allocatedBuyerMinor ??
-                  order.financial.paidBuyerStroops
-                }
-                asset={getDealAsset(order)}
-                size="sm"
-              />
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-vpay-muted">Phần của người bán</span>
-              <EscrowAmount
-                amount={
-                  order.financial.allocatedSellerMinor ??
-                  order.financial.paidSellerStroops
-                }
-                asset={getDealAsset(order)}
-                size="sm"
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm text-vpay-muted">
-              Các bên & Thời hạn điều khoản
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-1 text-xs">
-            <div className="flex justify-between gap-2">
-              <span className="text-vpay-muted">Người bán:</span>
-              <span className="font-mono-tabular font-medium text-vpay-ink">
-                {truncateMiddle(order.seller, 6, 4)}
+          <CardContent className="space-y-3">
+            <PayoutSplitSummary
+              asset={getDealAsset(order)}
+              totalBaseUnits={getDealPrincipalMinor(order)}
+              buyerBaseUnits={
+                order.financial.allocatedBuyerMinor ??
+                order.financial.paidBuyerStroops
+              }
+              fxRateNum={fx.fxRateNum}
+              fxRateDen={fx.fxRateDen}
+              vndTotal={fx.vndTotal}
+              needsReturn={decision?.needsReturn}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-vpay-muted">
+              <span>
+                Người bán:{" "}
+                <strong className="font-mono-tabular text-vpay-ink">
+                  {truncateMiddle(order.seller, 6, 4)}
+                </strong>
               </span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-vpay-muted">Người mua:</span>
-              <span className="font-mono-tabular font-medium text-vpay-ink">
-                {order.buyer ? truncateMiddle(order.buyer, 6, 4) : "—"}
+              <span>
+                Người mua:{" "}
+                <strong className="font-mono-tabular text-vpay-ink">
+                  {order.buyer ? truncateMiddle(order.buyer, 6, 4) : "—"}
+                </strong>
               </span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-vpay-muted">Hạn hoàn hàng / hậu kiểm:</span>
-              <span className="font-medium text-vpay-ink">
-                {formatDurationVi(order.terms.return_window)} /{" "}
-                {formatDurationVi(order.terms.inspection)}
+              <span>
+                Hạn hoàn hàng / {TERMS.INSPECTION.toLowerCase()}:{" "}
+                <strong className="text-vpay-ink">
+                  {formatDurationVi(order.terms.return_window)} /{" "}
+                  {formatDurationVi(order.terms.inspection)}
+                </strong>
               </span>
             </div>
           </CardContent>
@@ -388,16 +396,16 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
 
           {/* Notes & Dispute Communication */}
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
+            <CardHeader className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
               <div>
                 <CardTitle className="text-base">
-                  Diễn biến giải trình & Ghi chú hồ sơ
+                  Diễn biến giải trình &amp; Ghi chú hồ sơ
                 </CardTitle>
                 <CardDescription>
-                  Lý do mở khiếu nại, yêu cầu bổ sung chứng cứ và phản hồi của hai bên
+                  Lý do mở {TERMS.DISPUTE.toLowerCase()}, yêu cầu bổ sung bằng chứng và phản hồi của hai bên
                 </CardDescription>
               </div>
-              <Button variant="outline" size="sm" asChild>
+              <Button variant="outline" size="sm" asChild className="min-h-9 self-start sm:self-auto">
                 <Link href={VPAY_ROUTES.APP_DISPUTE_RESPOND(order.id)}>
                   Gửi phản hồi
                   <ArrowUpRight className="h-3.5 w-3.5" />
@@ -484,7 +492,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
                   PNG, JPEG, PDF, WebM ≤ 5 MiB
                 </CardDescription>
               </div>
-              <Button variant="outline" size="sm" asChild>
+              <Button variant="outline" size="sm" className="min-h-9" asChild>
                 <Link href={VPAY_ROUTES.APP_DISPUTE_EVIDENCE(order.id)}>
                   Quản lý
                 </Link>
@@ -518,10 +526,12 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
                       type="button"
                       variant="ghost"
                       size="icon"
+                      className="min-h-9 min-w-9 shrink-0"
                       onClick={() => {
                         setPreviewItemId(ev.id);
                         setPreviewOpen(true);
                       }}
+                      aria-label={`Xem trước và kiểm tra SHA-256 tệp ${ev.name}`}
                       title="Xem trước & tải xuống"
                     >
                       <Eye className="h-4 w-4" />
@@ -570,7 +580,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
               {["ReturnRequired", "ReturnInspect", "ReturnDisputed"].includes(
                 order.phase
               ) && (
-                <Button variant="outline" size="sm" className="w-full" asChild>
+                <Button variant="outline" size="sm" className="min-h-9 w-full" asChild>
                   <Link href={VPAY_ROUTES.APP_DISPUTE_RETURN(order.id)}>
                     <RotateCcw className="h-3.5 w-3.5" />
                     Mở bảng theo dõi hoàn hàng
@@ -598,10 +608,10 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
                       key={`${lr.revision}-${lr.hash}`}
                       className="space-y-1.5 rounded-lg border border-border p-2.5 text-xs"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <StatusBadge status={lr.phase} />
-                        <span className="font-mono-tabular text-vpay-muted">
-                          Rev #{lr.revision} • Ledger {lr.ledger}
+                        <span className="text-vpay-muted">
+                          {formatUnixTimestampVi(lr.at)}
                         </span>
                       </div>
                       {lr.hash && (
@@ -630,17 +640,33 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
           {order.phase === "ReturnDisputed" && (
             <Alert variant="destructive">
               <AlertTriangle className="h-4 w-4" />
-              <AlertTitle>Khiếu nại thứ cấp hàng hoàn</AlertTitle>
-              <AlertDescription className="mt-1 space-y-2">
-                <p>Hồ sơ đang ở trạng thái ReturnDisputed để tái phân xử.</p>
-                <Button variant="outline" size="sm" asChild>
+              <AlertTitle>{TERMS.RETURN_DISPUTED}</AlertTitle>
+              <AlertDescription className="mt-1 space-y-2 text-xs">
+                <p>
+                  Hồ sơ đang ở trạng thái <strong>{canonicalPhaseLabel(order.phase)}</strong> để{" "}
+                  {TERMS.ARBITRATOR} tái phân xử.
+                </p>
+                <Button variant="outline" size="sm" className="min-h-9" asChild>
                   <Link href={VPAY_ROUTES.APP_DISPUTE_SECONDARY(order.id)}>
-                    Mở trang tái phân xử
+                    Mở trang {TERMS.RETURN_DISPUTED}
                   </Link>
                 </Button>
               </AlertDescription>
             </Alert>
           )}
+
+          <TechDetails summary="Chi tiết kỹ thuật hồ sơ">
+            <div>Mã giao dịch: <code className="font-mono-tabular">{order.id}</code></div>
+            <div>Phiên bản hợp đồng: <code className="font-mono-tabular">#{order.revision}</code></div>
+            {order.contract && (
+              <div>Hợp đồng: <code className="font-mono-tabular">{truncateMiddle(order.contract, 8, 6)}</code></div>
+            )}
+            {order.ledgerReceipts.map((lr) => (
+              <div key={`tech-${lr.revision}-${lr.hash}`} className="font-mono-tabular">
+                Rev #{lr.revision} • Ledger {lr.ledger}
+              </div>
+            ))}
+          </TechDetails>
         </div>
       </div>
 

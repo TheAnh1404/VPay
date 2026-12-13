@@ -40,6 +40,7 @@ import {
   fileToBase64,
 } from "@/components/features/returns/dispute-flow-helpers";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS, phaseLabel } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveDealSummary, LiveOrder } from "@/types/vpay";
 import {
@@ -254,7 +255,13 @@ export function EscalateToJuryModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && (submitting || uploading)) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2 pr-6">
@@ -268,19 +275,20 @@ export function EscalateToJuryModal({
             </Badge>
           </div>
           <DialogTitle className="mt-2">
-            Gửi khiếu nại lên Hội đồng 9 người
+            Gửi {TERMS.DISPUTE.toLowerCase()} lên {TERMS.JURY}
           </DialogTitle>
           <DialogDescription>
             Hệ thống sẽ rút thăm ngẫu nhiên 9 thẩm phán độc lập, đã xác minh danh
             tính và không liên quan đến giao dịch. Thông tin cá nhân của bạn được
-            che mờ tự động trước khi hiển thị.
+            che mờ tự động trước khi hiển thị. Sau khi {TERMS.JURY} bỏ phiếu xong,{" "}
+            {TERMS.ARBITRATOR} vẫn ký xác nhận phán quyết cuối cùng trên Stellar.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           {!presetDealId && (
             <div className="space-y-1.5">
-              <Label>Chọn giao dịch ký quỹ</Label>
+              <Label htmlFor="escalate-deal-select">Chọn {TERMS.DEAL.toLowerCase()} ký quỹ</Label>
               {loadingDeals ? (
                 <div className="flex items-center gap-2 rounded-lg border border-border p-3 text-xs text-vpay-muted">
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -290,18 +298,18 @@ export function EscalateToJuryModal({
                 <Alert variant="warning">
                   <AlertDescription className="text-xs">
                     Chưa có giao dịch nào đang ở trạng thái tranh chấp hoặc ký quỹ
-                    hợp lệ để chuyển Hội đồng.
+                    hợp lệ để chuyển {TERMS.JURY}.
                   </AlertDescription>
                 </Alert>
               ) : (
                 <Select value={selectedDealId} onValueChange={setSelectedDealId}>
-                  <SelectTrigger>
+                  <SelectTrigger id="escalate-deal-select">
                     <SelectValue placeholder="Chọn giao dịch cần phân xử" />
                   </SelectTrigger>
                   <SelectContent>
                     {deals.map((d) => (
                       <SelectItem key={d.id} value={d.id}>
-                        {d.terms.title} ({d.phase})
+                        {d.terms.title} ({phaseLabel(d.phase)})
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -312,9 +320,9 @@ export function EscalateToJuryModal({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label>Nhóm vấn đề tranh chấp</Label>
+              <Label htmlFor="escalate-category-select">Nhóm vấn đề tranh chấp</Label>
               <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger>
+                <SelectTrigger id="escalate-category-select">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -404,6 +412,7 @@ export function EscalateToJuryModal({
                 type="button"
                 variant="outline"
                 size="sm"
+                className="min-h-9"
                 disabled={!selectedDealId || uploading}
                 onClick={() => fileInputRef.current?.click()}
               >

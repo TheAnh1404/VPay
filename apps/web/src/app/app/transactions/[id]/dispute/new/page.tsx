@@ -10,7 +10,7 @@ export default async function Page({
   return (
     <AppShell
       pageTitle="Mở khiếu nại giao dịch"
-      pageSubtitle="Khóa quyết toán trên hợp đồng Soroban và chuyển hồ sơ cho Trọng tài"
+      pageSubtitle="Khóa giải ngân ký quỹ và chuyển hồ sơ cho Trọng tài viên xem xét"
     >
       <OpenDisputeView txId={decodeURIComponent(id)} />
     </AppShell>
