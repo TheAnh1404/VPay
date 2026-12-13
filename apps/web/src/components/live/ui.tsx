@@ -1,9 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, Inbox, LoaderCircle, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Inbox,
+  LoaderCircle,
+  ShieldCheck,
+} from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { StateDisplay } from "@/components/shared/StateDisplay";
+import { StatusBadge } from "@/components/shared/StatusBadge";
 import { api } from "@/services/stellar.service";
 import { bodyOf, date, dealPath, label, short, type Activity } from "./model";
 
@@ -75,23 +90,32 @@ export type Task = ReturnType<typeof useTask>;
 
 export function Feedback({ task }: { task: Task }) {
   return (
-    <>
+    <div className="space-y-2 empty:hidden">
       {task.busy && (
-        <p className="vp-feedback" role="status">
-          <LoaderCircle size={16} className="vp-spin" /> Đang xử lý…
-        </p>
+        <Alert variant="info" role="status">
+          <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+          <AlertDescription className="text-xs font-medium">
+            Đang xử lý…
+          </AlertDescription>
+        </Alert>
       )}
       {task.error && (
-        <p className="vp-feedback bad" role="alert">
-          {task.error}
-        </p>
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="text-xs font-medium">
+            {task.error}
+          </AlertDescription>
+        </Alert>
       )}
       {task.notice && (
-        <p className="vp-feedback good" role="status">
-          {task.notice}
-        </p>
+        <Alert variant="emerald" role="status">
+          <CheckCircle2 className="h-4 w-4" />
+          <AlertDescription className="text-xs font-medium">
+            {task.notice}
+          </AlertDescription>
+        </Alert>
       )}
-    </>
+    </div>
   );
 }
 
@@ -102,26 +126,26 @@ export function Loading({
   error?: string;
   retry?: () => void;
 }) {
-  return error ? (
-    <div role="alert" className="vp-feedback bad">
-      {error}{" "}
-      {retry && (
-        <button type="button" className="vp-link" onClick={retry}>
-          Thử lại
-        </button>
-      )}
-    </div>
-  ) : (
-    <p role="status" className="vp-loading">
-      <LoaderCircle size={17} className="vp-spin" /> Đang tải…
-    </p>
-  );
+  if (error) {
+    return (
+      <StateDisplay
+        variant="error"
+        compact
+        description={error}
+        actionLabel={retry ? "Thử lại" : undefined}
+        onAction={retry}
+      />
+    );
+  }
+  return <StateDisplay variant="loading" compact />;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
   return (
-    <div className="vp-empty">
-      <Inbox size={26} />
+    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface-low/50 px-4 py-8 text-center text-sm text-vpay-muted">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface-lowest text-vpay-muted shadow-card">
+        <Inbox className="h-5 w-5" />
+      </div>
       <span>{children}</span>
     </div>
   );
@@ -129,30 +153,36 @@ export function Empty({ children }: { children: ReactNode }) {
 
 export function Brand() {
   return (
-    <Link href="/" className="vp-brand" aria-label="VPay · Trang chủ">
-      <span className="vp-mark" aria-hidden="true">
-        <i />
-        <b />
+    <Link
+      href="/"
+      className="inline-flex items-center gap-2.5 rounded-lg font-extrabold tracking-tight text-vpay-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      aria-label="VPay · Trang chủ"
+    >
+      <span
+        className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-xs font-black text-vpay-lime shadow-sm"
+        aria-hidden="true"
+      >
+        V
       </span>
-      VPay
+      <span className="text-base">VPay</span>
     </Link>
   );
 }
 
 export function Network() {
   return (
-    <span className="vp-network">
-      <i /> Stellar Testnet
-    </span>
+    <Badge variant="emerald" className="gap-1.5 font-medium">
+      <span
+        className="h-2 w-2 rounded-full bg-vpay-emerald"
+        aria-hidden="true"
+      />
+      Stellar Testnet
+    </Badge>
   );
 }
 
 export function Tag({ value }: { value: string }) {
-  return (
-    <span className="vp-tag" data-status={value}>
-      {label(value)}
-    </span>
-  );
+  return <StatusBadge status={value} showIcon={false} />;
 }
 
 export function Panel({
@@ -167,10 +197,15 @@ export function Panel({
   action?: ReactNode;
 }) {
   return (
-    <section className="vp-panel" id={id}>
+    <section
+      id={id}
+      className="scroll-mt-20 rounded-xl border border-border bg-surface-lowest p-5 shadow-card sm:p-6"
+    >
       {title && (
-        <header>
-          <h2>{title}</h2>
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <h2 className="text-base font-bold tracking-tight text-vpay-ink">
+            {title}
+          </h2>
           {action}
         </header>
       )}
@@ -189,12 +224,14 @@ export function Heading({
   children?: ReactNode;
 }) {
   return (
-    <div className="vp-heading">
-      <div>
-        <h1>{title}</h1>
-        {sub && <p>{sub}</p>}
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
+          {title}
+        </h1>
+        {sub && <p className="text-sm text-vpay-muted">{sub}</p>}
       </div>
-      {children}
+      {children ? <div className="flex flex-wrap gap-2">{children}</div> : null}
     </div>
   );
 }
@@ -209,10 +246,12 @@ export function LinkButton({
   primary?: boolean;
 }) {
   return (
-    <Link href={href} className={"vp-btn " + (primary ? "primary" : "")}>
-      {children}
-      <ArrowRight size={16} />
-    </Link>
+    <Button asChild variant={primary ? "accent" : "outline"}>
+      <Link href={href}>
+        {children}
+        <ArrowRight className="h-4 w-4" />
+      </Link>
+    </Button>
   );
 }
 
@@ -237,11 +276,13 @@ export function Field({
   min?: number;
   step?: string;
 }) {
+  const fieldId = useId();
   return (
-    <label className="vp-field">
-      {title}
+    <div className="space-y-1.5">
+      <Label htmlFor={fieldId}>{title}</Label>
       {multiline ? (
-        <textarea
+        <Textarea
+          id={fieldId}
           name={name}
           defaultValue={value}
           required={required}
@@ -249,7 +290,8 @@ export function Field({
           rows={3}
         />
       ) : (
-        <input
+        <Input
+          id={fieldId}
           name={name}
           type={type}
           defaultValue={value}
@@ -259,7 +301,7 @@ export function Field({
           step={step}
         />
       )}
-    </label>
+    </div>
   );
 }
 
@@ -271,11 +313,18 @@ export function formValues(e: FormEvent<HTMLFormElement>): Values {
 
 export function Facts({ items }: { items: [string, ReactNode][] }) {
   return (
-    <dl className="vp-facts">
+    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {items.map(([k, v]) => (
-        <div key={k}>
-          <dt>{k}</dt>
-          <dd>{v}</dd>
+        <div
+          key={k}
+          className="rounded-lg border border-border bg-surface-low/60 p-3"
+        >
+          <dt className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
+            {k}
+          </dt>
+          <dd className="mt-1 break-words text-sm font-semibold text-vpay-ink">
+            {v}
+          </dd>
         </div>
       ))}
     </dl>
@@ -290,7 +339,7 @@ export function Events({
   links?: boolean;
 }) {
   return rows.length ? (
-    <ol className="vp-events">
+    <ol className="space-y-3">
       {rows.map((r) => {
         const b = bodyOf(r);
         const summary = [b.phase, b.action, b.kind, b.status]
@@ -298,31 +347,49 @@ export function Events({
           .map(label)
           .join(" · ");
         return (
-          <li key={r.id}>
-            <ShieldCheck size={17} />
-            <div>
-              <strong>{label(r.kind)}</strong>
-              <small>
-                {date(r.at)} · {short(r.actor)}
-              </small>
-              {summary && <p>{summary}</p>}
+          <li
+            key={r.id}
+            className="flex items-start gap-3 rounded-xl border border-border bg-surface-lowest p-3.5 shadow-card"
+          >
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-vpay-emerald/10 text-vpay-emerald">
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <strong className="text-sm font-semibold text-vpay-ink">
+                  {label(r.kind)}
+                </strong>
+                <small className="font-mono-tabular text-xs text-vpay-muted">
+                  {date(r.at)} · {short(r.actor)}
+                </small>
+              </div>
+              {summary && (
+                <p className="text-xs font-medium text-vpay-muted">{summary}</p>
+              )}
               {["content", "rationale", "reason", "request", "tracking"].map(
                 (k) =>
                   typeof b[k] === "string" ? (
-                    <p key={k}>{String(b[k])}</p>
+                    <p key={k} className="break-words text-xs text-vpay-ink">
+                      {String(b[k])}
+                    </p>
                   ) : null
               )}
               {b.target === "buyer" || b.target === "seller" ? (
-                <p>
+                <p className="text-xs text-vpay-muted">
                   Bên cần phản hồi ·{" "}
                   {b.target === "buyer" ? "Người mua" : "Người bán"}
                 </p>
               ) : null}
               {typeof b.due === "number" && (
-                <p>Hạn phản hồi · {date(b.due)}</p>
+                <p className="font-mono-tabular text-xs text-vpay-muted">
+                  Hạn phản hồi · {date(b.due)}
+                </p>
               )}
               {links && r.deal && (
-                <Link className="vp-link" href={dealPath(r.deal)}>
+                <Link
+                  className="inline-flex items-center text-xs font-semibold text-vpay-emerald hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                  href={dealPath(r.deal)}
+                >
                   Mở giao dịch {short(r.deal)}
                 </Link>
               )}

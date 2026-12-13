@@ -1,3 +1,4 @@
+import { ESCROW_PHASE_LABELS } from "@/lib/terminology";
 import type {
   EscrowPhase,
   LiveActivity,
@@ -42,21 +43,7 @@ export const ALL_ESCROW_PHASES: readonly EscrowPhase[] = [
 ] as const;
 
 export const phases: Record<string, string> = {
-  AwaitingBuyer: "Chờ người mua",
-  Reserved: "Đã giữ chỗ",
-  Processing: "Đang đối soát ký quỹ",
-  CancelPending: "Chờ xác minh hủy",
-  Funded: "Đã ký quỹ",
-  Shipped: "Đang giao hàng",
-  Inspecting: "Đang hậu kiểm",
-  Disputed: "Đang phân xử",
-  ReturnRequired: "Chờ trả hàng",
-  ReturnInspect: "Kiểm tra hàng hoàn",
-  ReturnDisputed: "Phân xử hàng hoàn",
-  Released: "Đã giải ngân",
-  Refunded: "Đã hoàn tiền",
-  Split: "Đã phân chia",
-  Cancelled: "Đã hủy",
+  ...ESCROW_PHASE_LABELS,
 };
 
 export const statuses: Record<string, string> = {
@@ -205,8 +192,17 @@ export function inviteToken(input: string) {
   const value = input.trim();
   let token = value;
   if (!/^[a-f\d]{64}$/i.test(value)) {
-    const url = new URL(value, window.location.origin);
-    if (url.origin !== window.location.origin) {
+    let url: URL;
+    try {
+      const origin =
+        typeof window !== "undefined" ? window.location.origin : "https://vpay.local";
+      url = new URL(value, origin);
+    } catch {
+      throw new Error(
+        "Liên kết mời không hợp lệ. Hãy dán mã 64 ký tự hoặc đường dẫn /join/..."
+      );
+    }
+    if (typeof window !== "undefined" && url.origin !== window.location.origin) {
       throw new Error("Liên kết mời phải thuộc VPay trên trang này.");
     }
     token =

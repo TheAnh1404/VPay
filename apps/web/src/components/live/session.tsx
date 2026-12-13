@@ -10,10 +10,13 @@ import {
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { WalletCards, ChevronRight } from "lucide-react";
+import { WalletCards, ChevronRight, AlertTriangle, LogOut } from "lucide-react";
 import { api, ApiFailure, stellarService } from "@/services/stellar.service";
 import { authHref, VPAY_ROUTES } from "@/lib/routes";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { StateDisplay } from "@/components/shared/StateDisplay";
+import { TechDetails } from "@/components/shared/TechDetails";
 import { Feedback, useTask } from "./ui";
 import type { LiveUser } from "@/types/vpay";
 
@@ -127,9 +130,13 @@ export function hasPortalAccess(
 export function WalletGate({
   connect,
   title = "Đăng nhập bằng ví Stellar",
+  emailSession,
+  onSignOut,
 }: {
   connect: () => Promise<unknown>;
   title?: string;
+  emailSession?: string | null;
+  onSignOut?: () => Promise<unknown> | void;
 }) {
   const t = useTask();
   return (
@@ -140,12 +147,48 @@ export function WalletGate({
       <h1 className="text-2xl font-bold tracking-tight text-vpay-ink">
         {title}
       </h1>
+      {emailSession ? (
+        <Alert variant="warning" className="w-full">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle className="text-sm font-semibold">
+            Bạn đang đăng nhập bằng Email ({emailSession})
+          </AlertTitle>
+          <AlertDescription className="mt-1 space-y-2.5 text-xs leading-relaxed">
+            <p>
+              Cổng Quản trị viên và Trọng tài viên yêu cầu đăng nhập bằng một ví
+              Varial riêng biệt đã được cấp quyền. Tài khoản Email thông thường
+              không có quyền truy cập các cổng nội bộ này.
+            </p>
+            {onSignOut ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-9"
+                disabled={t.busy}
+                onClick={() =>
+                  t.run(async () => {
+                    await onSignOut();
+                    return "Đã đăng xuất tài khoản Email. Hãy kết nối ví Varial được cấp quyền.";
+                  })
+                }
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Đăng xuất tài khoản Email
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <p className="text-sm leading-relaxed text-vpay-muted">
-        Mở Varial (Freighter), chọn Stellar Testnet và ký thông điệp SEP-53 để xác nhận địa chỉ ví.
+        Mở ví Varial (Freighter) trên Stellar Testnet và ký xác nhận quyền sở hữu địa chỉ ví để tiếp tục.
       </p>
-      <button
+      <TechDetails summary="Chi tiết kỹ thuật kết nối" className="w-full">
+        Xác thực quyền sở hữu ví bằng chuẩn chữ ký thông điệp SEP-53 trên mạng Stellar Testnet (không phát sinh giao dịch chuyển tiền).
+      </TechDetails>
+      <Button
         type="button"
-        className="inline-flex items-center gap-2 rounded-lg bg-vpay-lime px-5 py-2.5 text-sm font-semibold text-vpay-lime-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+        variant="accent"
         disabled={t.busy}
         onClick={() =>
           t.run(async () => {
@@ -153,11 +196,14 @@ export function WalletGate({
           })
         }
       >
-        {t.busy ? "Đang xử lý…" : "Kết nối Varial"} <ChevronRight size={16} />
-      </button>
+        {t.busy ? "Đang xử lý…" : "Kết nối Varial"} <ChevronRight className="h-4 w-4" />
+      </Button>
       <Feedback task={t} />
       <div className="flex flex-wrap items-center gap-4 text-sm font-semibold">
-        <Link className="text-vpay-emerald underline underline-offset-4" href={VPAY_ROUTES.RECOVERY}>
+        <Link
+          className="rounded text-vpay-emerald underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          href={VPAY_ROUTES.RECOVERY}
+        >
           Trợ giúp về ví
         </Link>
       </div>
@@ -220,10 +266,15 @@ export function Portal({
         </div>
       ) : staffSignIn ? (
         <div className="min-h-screen bg-surface px-4 py-12">
-          <WalletGate connect={async () => {
-            await stellarService.connectWallet();
-            await s.load();
-          }} title={gateTitle} />
+          <WalletGate
+            connect={async () => {
+              await stellarService.connectWallet();
+              await s.load();
+            }}
+            title={gateTitle}
+            emailSession={s.identity?.email ?? null}
+            onSignOut={s.disconnect}
+          />
         </div>
       ) : !s.user ? (
         <div className="min-h-screen bg-surface px-4 py-12">

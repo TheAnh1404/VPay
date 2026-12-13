@@ -109,7 +109,7 @@ export function Info({
       <AuthSplitShell
         badgeText="Khôi phục ví Stellar • Non-custodial"
         asideTitle="Khôi phục truy cập chỉ bằng đúng địa chỉ ví của bạn."
-        asideDescription="Khôi phục ví trong Varial và ký lại SEP-53 để mở lại các đơn ký quỹ gắn với ví đó."
+        asideDescription="Khôi phục ví trong Varial và ký xác nhận lại để mở lại các đơn ký quỹ gắn với ví đó."
       >
         <RecoveryClient />
       </AuthSplitShell>
@@ -161,7 +161,7 @@ export function Info({
                 Trợ giúp giao dịch &amp; Vận hành ví Varial
               </h1>
               <p className="max-w-2xl text-sm text-vpay-muted">
-                Tra cứu hướng dẫn kết nối Varial SEP-53, tham gia lời mời, ký
+                Tra cứu hướng dẫn kết nối ví Varial, tham gia lời mời, ký
                 quỹ, hậu kiểm và đối soát Stellar.
               </p>
             </div>

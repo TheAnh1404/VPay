@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import "./fonts/fonts.css";
 import "./globals.css";
-import "./live.css";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ToastProvider } from "@/components/ui/toast";
 
