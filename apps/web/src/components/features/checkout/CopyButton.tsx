@@ -51,15 +51,17 @@ export function CopyButton({
       variant={variant}
       size={size}
       onClick={handleCopy}
+      aria-label={copied ? copiedLabel : label}
       className={cn(
+        "min-h-9",
         copied && "border-vpay-emerald/30 bg-vpay-emerald/10 text-vpay-emerald",
         className
       )}
     >
       {copied ? (
-        <Check className="h-3.5 w-3.5" />
+        <Check className="h-3.5 w-3.5" aria-hidden="true" />
       ) : (
-        <Copy className="h-3.5 w-3.5" />
+        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
       )}
       <span>{copied ? copiedLabel : label}</span>
     </Button>

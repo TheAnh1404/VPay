@@ -25,16 +25,22 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/components/ui/toast";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
+import { TechDetails } from "@/components/shared/TechDetails";
 import { useSession } from "@/components/live/session";
+import { errorMessage } from "@/lib/errors";
+import { TERMS } from "@/lib/terminology";
 import { walletForDeal } from "@/lib/wallet";
 import {
   classifyWeb3Error,
   getDealAsset,
   getDealPrincipalMinor,
   getDealVndInfo,
+  getLiveLabel,
   type Web3ErrorGuidance,
 } from "@/components/features/transactions/transaction-helpers";
 import {
@@ -49,7 +55,11 @@ import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { ApiFailure } from "@/services/stellar.service";
 import type { LiveOrder, PreflightResult, QuoteDTO } from "@/types/vpay";
-import { fundingState } from "@/components/features/checkout/checkout-helpers";
+import {
+  ESTIMATED_NETWORK_FEE_STROOPS,
+  fundingState,
+} from "@/components/features/checkout/checkout-helpers";
+import { BuyerProgressStepper } from "@/components/features/checkout/BuyerProgressStepper";
 
 interface CheckoutSelectClientProps {
   txId: string;
@@ -60,11 +70,16 @@ const POLL_BACKOFF_MS = [2000, 3000, 5000, 8000, 10000, 10000, 7000];
 export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const router = useRouter();
   const session = useSession();
+  const { pushToast } = useToast();
   const signedIn = Boolean(session.user);
+
   const [deal, setDeal] = useState<LiveOrder | null>(null);
   const wallet = walletForDeal(session.user, deal);
+
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusCode, setStatusCode] = useState<number | null>(null);
@@ -74,6 +89,10 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const [quoting, setQuoting] = useState(false);
   const [enablingTrustline, setEnablingTrustline] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [switchingWallet, setSwitchingWallet] = useState(false);
+  const [switchWalletError, setSwitchWalletError] = useState<string | null>(null);
+
   const [submittedHash, setSubmittedHash] = useState<string | null>(null);
   const [errorGuidance, setErrorGuidance] = useState<Web3ErrorGuidance | null>(
     null
@@ -88,19 +107,33 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     getUnixCountdownParts(0)
   );
   const autoQuotedDealRef = useRef<string | null>(null);
+  const errorAlertRef = useRef<HTMLDivElement | null>(null);
+  const fundSectionRef = useRef<HTMLDivElement | null>(null);
+  const hadPreflightBlockRef = useRef(false);
 
-  const loadPreflight = useCallback(async (id: string, walletAddress?: string) => {
-    setPreflightLoading(true);
-    try {
-      const pf = await escrowService.getPreflight(id, walletAddress);
-      setPreflight(pf);
-      return pf;
-    } catch {
-      return null;
-    } finally {
-      setPreflightLoading(false);
-    }
-  }, []);
+  const loadPreflight = useCallback(
+    async (id: string, walletAddress?: string) => {
+      setPreflightLoading(true);
+      setPreflightError(null);
+      try {
+        const pf = await escrowService.getPreflight(id, walletAddress);
+        setPreflight(pf);
+        return pf;
+      } catch (err) {
+        setPreflight(null);
+        setPreflightError(
+          errorMessage(
+            err,
+            "Không thể kiểm tra điều kiện ví và số dư. Vui lòng thử lại."
+          )
+        );
+        return null;
+      } finally {
+        setPreflightLoading(false);
+      }
+    },
+    []
+  );
 
   const loadDeal = useCallback(async () => {
     if (!signedIn) return;
@@ -110,8 +143,16 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     try {
       const data = await escrowService.getDeal(txId);
       setDeal(data);
-      if (["Reserved", "Processing"].includes(data.phase)) {
-        void loadPreflight(data.id, walletForDeal(session.user, data));
+      const resolvedWallet = walletForDeal(session.user, data);
+      if (
+        ["Reserved", "Processing"].includes(data.phase) &&
+        resolvedWallet &&
+        resolvedWallet === data.buyer
+      ) {
+        void loadPreflight(data.id, resolvedWallet);
+      } else {
+        setPreflight(null);
+        setPreflightError(null);
       }
     } catch (err) {
       setDeal(null);
@@ -119,7 +160,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         setStatusCode(err.status);
       }
       setLoadError(
-        err instanceof Error ? err.message : "Không tải được thông tin giao dịch."
+        errorMessage(err, "Không tải được thông tin giao dịch.")
       );
     } finally {
       setLoading(false);
@@ -133,6 +174,12 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       setLoading(false);
     }
   }, [signedIn, session.user, loadDeal]);
+
+  useEffect(() => {
+    if (errorGuidance) {
+      errorAlertRef.current?.focus();
+    }
+  }, [errorGuidance]);
 
   const activeQuote: QuoteDTO | null =
     preflight?.quote ?? deal?.activeQuote ?? null;
@@ -182,7 +229,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       } catch (err) {
         if (!isAuto) {
           setErrorGuidance(
-            classifyWeb3Error(err, "Không thể tạo báo giá USDC mới.")
+            classifyWeb3Error(err, "Không thể cập nhật tỷ giá quy đổi mới.")
           );
         }
       } finally {
@@ -249,7 +296,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       }
     } catch (err) {
       setErrorGuidance(
-        classifyWeb3Error(err, "Chưa thể đối soát với Stellar.")
+        classifyWeb3Error(err, "Chưa thể kiểm tra xác nhận giao dịch.")
       );
     } finally {
       setReconciling(false);
@@ -305,11 +352,16 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         wallet,
         preflight?.escrowIssuer || deal.escrowIssuer || undefined
       );
+      pushToast({
+        tone: "emerald",
+        title: "Đã bật nhận USDC cho ví",
+        description: "Đang kiểm tra lại điều kiện số dư.",
+      });
       await new Promise((r) => setTimeout(r, 1500));
       await loadPreflight(deal.id, wallet);
     } catch (err) {
       setErrorGuidance(
-        classifyWeb3Error(err, "Không thể kích hoạt trustline USDC.")
+        classifyWeb3Error(err, "Không thể kích hoạt nhận USDC cho ví.")
       );
     } finally {
       setEnablingTrustline(false);
@@ -346,7 +398,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       await loadPreflight(current.id, wallet);
     } catch (err) {
       setErrorGuidance(
-        classifyWeb3Error(err, "Không thể ký hoặc gửi giao dịch nạp ký quỹ.")
+        classifyWeb3Error(err, "Không thể ký hoặc gửi giao dịch ký quỹ.")
       );
       await escrowService.getDeal(deal.id).then(setDeal).catch(() => {});
     } finally {
@@ -360,38 +412,163 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
     setLeaving(true);
     try {
       await escrowService.leaveDeal(deal.id, wallet);
+      setLeaveDialogOpen(false);
+      pushToast({
+        tone: "default",
+        title: "Đã hủy giữ chỗ giao dịch",
+        description: `Bạn đã rời khỏi giao dịch #${deal.id}.`,
+      });
       router.push(VPAY_ROUTES.APP_TRANSACTIONS());
     } catch (err) {
+      setLeaveDialogOpen(false);
       setErrorGuidance(
-        classifyWeb3Error(err, "Không thể rời giữ chỗ giao dịch.")
+        classifyWeb3Error(err, "Không thể hủy giữ chỗ giao dịch.")
       );
     } finally {
       setLeaving(false);
     }
   };
 
-  if (loading || session.user === undefined) {
-    return <StateDisplay variant="loading" />;
+  const handleSwitchWallet = async (expectedAddress?: string | null) => {
+    setSwitchWalletError(null);
+    setSwitchingWallet(true);
+    try {
+      const connectedAddress = await session.connect(
+        expectedAddress ?? undefined,
+        { forcePrompt: true }
+      );
+      pushToast({
+        tone: "emerald",
+        title: "Đã chuyển ví Varial",
+        description: `Đang dùng ví ${truncateMiddle(connectedAddress, 6, 4)}.`,
+      });
+      await loadDeal();
+    } catch (err) {
+      setSwitchWalletError(
+        errorMessage(
+          err,
+          "Không thể chuyển sang ví khác trong Varial. Hãy kiểm tra tiện ích ví và thử lại."
+        )
+      );
+    } finally {
+      setSwitchingWallet(false);
+    }
+  };
+
+  const preflightPassed = preflight ? preflight.ok : false;
+  useEffect(() => {
+    if (preflight && !preflight.ok) {
+      hadPreflightBlockRef.current = true;
+    } else if (preflightPassed && hadPreflightBlockRef.current) {
+      hadPreflightBlockRef.current = false;
+      fundSectionRef.current?.focus();
+    }
+  }, [preflight, preflightPassed]);
+
+  // Prevent loading flicker for signed-out users
+  if (session.user === undefined) {
+    return session.error ? (
+      <StateDisplay
+        variant="error"
+        description={session.error}
+        onAction={() => void session.load()}
+      />
+    ) : (
+      <StateDisplay variant="loading" />
+    );
   }
 
   if (!session.user) {
     return null;
   }
 
+  if (loading) {
+    return <StateDisplay variant="loading" />;
+  }
+
+  const linkedWallets = session.user.wallets?.length
+    ? session.user.wallets
+    : session.user.address
+      ? [session.user.address]
+      : [];
+
   if (loadError || !deal) {
     if (statusCode === 403) {
       return (
-        <StateDisplay
-          variant="403"
-          title="Chưa có quyền mở phiên thanh toán này"
-          description="Hãy mở lại liên kết mời từ người bán để chấp nhận điều khoản hoặc kiểm tra tài khoản VPay đã giữ chỗ."
-          actionLabel="Nhập mã mời / Tham gia đơn"
-          actionHref={VPAY_ROUTES.JOIN_ROOT}
-          secondaryActionLabel="Về danh sách giao dịch"
-          secondaryActionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
-        />
+        <div className="mx-auto max-w-2xl space-y-4">
+          <StateDisplay
+            variant="403"
+            title="Ví hiện tại chưa khớp với giao dịch này"
+            description="Phiên đăng nhập hoặc ví đang chọn không thuộc quyền mua của đơn đã giữ chỗ. Hãy chuyển sang ví Varial đã dùng để nhận lời mời."
+          />
+
+          <Card className="rounded-xl border-border">
+            <CardContent className="space-y-4 p-5 text-xs">
+              <div className="rounded-lg border border-border bg-surface-low p-3 leading-relaxed text-vpay-muted">
+                <p className="font-semibold text-vpay-ink">
+                  Điều gì sẽ xảy ra khi bấm Chuyển ví?
+                </p>
+                <p className="mt-1">
+                  Cửa sổ <strong>{TERMS.VARIAL_WALLET}</strong> sẽ mở ra để bạn
+                  chọn đúng địa chỉ ví đã giữ chỗ giao dịch này và ký xác nhận
+                  quyền truy cập (miễn phí).
+                </p>
+                {linkedWallets.length > 0 && (
+                  <p className="mt-1.5">
+                    Ví hiện liên kết trên tài khoản:{" "}
+                    <span className="font-mono-tabular font-semibold text-vpay-ink">
+                      {linkedWallets
+                        .map((addr) => truncateMiddle(addr, 6, 4))
+                        .join(", ")}
+                    </span>
+                  </p>
+                )}
+              </div>
+
+              {switchWalletError && (
+                <Alert variant="destructive" role="alert">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription className="text-xs">
+                    {switchWalletError}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              <div className="flex flex-wrap gap-2.5">
+                <Button
+                  type="button"
+                  variant="accent"
+                  disabled={switchingWallet}
+                  onClick={() => void handleSwitchWallet(null)}
+                  className="min-h-10"
+                >
+                  {switchingWallet ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Đang mở ví Varial...
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="h-4 w-4" />
+                      Chuyển ví
+                    </>
+                  )}
+                </Button>
+                <Button variant="outline" asChild className="min-h-10">
+                  <Link href={VPAY_ROUTES.JOIN_ROOT}>Nhập mã mời</Link>
+                </Button>
+                <Button variant="ghost" asChild className="min-h-10">
+                  <Link href={VPAY_ROUTES.APP_TRANSACTIONS()}>
+                    Về danh sách giao dịch
+                  </Link>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       );
     }
+
     if (statusCode === 404) {
       return (
         <StateDisplay
@@ -405,6 +582,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
         />
       );
     }
+
     return (
       <StateDisplay
         variant="error"
@@ -425,17 +603,17 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const vndInfo = getDealVndInfo(deal);
   const isBuyer = Boolean(wallet && deal.buyer === wallet);
   const alreadyFunded = fundingState(deal) === "confirmed";
-  const canShowPayment = isBuyer && !alreadyFunded &&
+  const canShowPayment =
+    isBuyer &&
+    !alreadyFunded &&
     (deal.phase === "Reserved" || deal.phase === "Processing");
 
   const quoteMissingOrExpired =
     isVndQuoted && (!activeQuote || quoteCountdown.expired);
 
-  const preflightPassed = preflight ? preflight.ok : false;
-
   const canFund =
     isBuyer &&
-    !session.user?.tradingRestricted &&
+    !session.user.tradingRestricted &&
     deal.phase === "Reserved" &&
     !hasPendingFund &&
     !reservationCountdown.expired &&
@@ -446,55 +624,137 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
   const latestFundReceipt = [...deal.receipts]
     .reverse()
     .find((r) => r.action === "fund");
-  const estimatedFeeStroops = preflight?.estimatedFeeStroops || "1000000";
+  const estimatedFeeStroops =
+    preflight?.estimatedFeeStroops || ESTIMATED_NETWORK_FEE_STROOPS;
+
+  const stepperIndex: 1 | 2 | 3 = alreadyFunded
+    ? 3
+    : canFund || hasPendingFund || signing
+      ? 2
+      : 1;
+
+  const isWalletConnectedOk = Boolean(wallet && (!preflight || preflight.buyer.exists));
+  const isTrustlineOk = Boolean(
+    preflight &&
+      preflight.buyer.hasTrustline &&
+      preflight.buyer.trustlineAuthorized
+  );
+  const isBalanceOk = Boolean(
+    preflight &&
+      preflight.errorCode !== "INSUFFICIENT_USDC" &&
+      (assetCode !== "USDC" ||
+        BigInt(preflight.buyer.usdcSpendableMinor || "0") >=
+          BigInt(preflight.requiredAmountMinor || principalMinor || "0"))
+  );
+  const isXlmFeeOk = Boolean(
+    preflight &&
+      preflight.errorCode !== "INSUFFICIENT_XLM_RESERVE_OR_FEE" &&
+      preflight.errorCode !== "ACCOUNT_NOT_FOUND_BUYER"
+  );
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface-lowest p-4 shadow-card md:flex-row md:items-center">
+      {(canShowPayment || alreadyFunded) && (
+        <BuyerProgressStepper currentStepIndex={stepperIndex} />
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-lowest p-4 shadow-card">
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-          <Link
-            href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
-            className="inline-flex items-center gap-1 text-vpay-muted hover:text-vpay-ink"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Chi tiết #{deal.id}
-          </Link>
-          <span className="text-vpay-muted">/</span>
-          <Badge variant="accent">Ký nạp {assetCode} (Soroban fund)</Badge>
+          <Button variant="ghost" size="sm" asChild className="min-h-9 px-2">
+            <Link href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Chi tiết giao dịch #{deal.id}
+            </Link>
+          </Button>
+          <span className="text-vpay-muted" aria-hidden="true">
+            /
+          </span>
+          <Badge variant="accent">Thanh toán ký quỹ {assetCode}</Badge>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={deal.phase} />
-          <Badge variant="outline" className="font-mono-tabular">
-            v{deal.version} • rev {deal.revision}
-          </Badge>
         </div>
       </div>
 
       {!isBuyer && (
-        <StateDisplay
-          variant="403"
-          title="Ví hiện tại không phải Người mua giữ chỗ đơn này"
-          description={`Giao dịch #${deal.id} hiện thuộc người mua ${deal.buyer ? truncateMiddle(deal.buyer, 6, 4) : "chưa xác định"}.`}
-          actionLabel="Xem chi tiết giao dịch"
-          actionHref={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
-        />
+        <div className="mx-auto max-w-2xl space-y-4">
+          <StateDisplay
+            variant="403"
+            title="Ví hiện tại không phải Người mua giữ chỗ đơn này"
+            description={`Giao dịch #${deal.id} đang giữ chỗ cho ví ${deal.buyer ? truncateMiddle(deal.buyer, 6, 4) : "chưa xác định"}.`}
+          />
+          <Card className="rounded-xl border-border">
+            <CardContent className="space-y-4 p-5 text-xs">
+              <div className="rounded-lg border border-border bg-surface-low p-3 leading-relaxed text-vpay-muted">
+                <p className="font-semibold text-vpay-ink">
+                  Điều gì sẽ xảy ra khi bấm Chuyển ví?
+                </p>
+                <p className="mt-1">
+                  Cửa sổ <strong>{TERMS.VARIAL_WALLET}</strong> sẽ mở ra để bạn
+                  chuyển sang ví{" "}
+                  <code className="font-mono-tabular font-semibold text-vpay-ink">
+                    {deal.buyer ? truncateMiddle(deal.buyer, 6, 4) : "người mua"}
+                  </code>{" "}
+                  và ký xác nhận quyền sử dụng ví (miễn phí).
+                </p>
+              </div>
+
+              {switchWalletError && (
+                <Alert variant="destructive" role="alert">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription className="text-xs">
+                    {switchWalletError}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              <div className="flex flex-wrap gap-2.5">
+                <Button
+                  type="button"
+                  variant="accent"
+                  disabled={switchingWallet}
+                  onClick={() => void handleSwitchWallet(deal.buyer)}
+                  className="min-h-10"
+                >
+                  {switchingWallet ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Đang mở ví Varial...
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="h-4 w-4" />
+                      Chuyển ví
+                    </>
+                  )}
+                </Button>
+                <Button variant="outline" asChild className="min-h-10">
+                  <Link href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}>
+                    Xem chi tiết giao dịch
+                  </Link>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {isBuyer && alreadyFunded && (
         <Alert variant="emerald" className="rounded-xl p-5">
           <CheckCircle2 className="h-5 w-5" />
           <AlertTitle className="text-base">
-            Stellar đã xác nhận khoản ký quỹ {assetCode}
+            Khoản ký quỹ {assetCode} đã được xác nhận thành công
           </AlertTitle>
           <AlertDescription className="mt-2 flex flex-wrap items-center justify-between gap-3 text-sm">
             <span>
-              Đơn hàng đang ở trạng thái <strong>{deal.phase}</strong>. Xem biên
-              lai xác nhận hoặc theo dõi giao nhận.
+              Trạng thái hiện tại:{" "}
+              <strong>{getLiveLabel(deal.phase)}</strong>. Bạn có thể xem biên
+              nhận hoàn tất hoặc theo dõi vận chuyển.
             </span>
-            <Button variant="emerald" size="sm" asChild>
+            <Button variant="emerald" size="sm" asChild className="min-h-9">
               <Link href={VPAY_ROUTES.CHECKOUT_SUCCESS(deal.id)}>
-                Xem trang xác nhận thành công
+                Xem biên nhận thành công
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </Button>
@@ -505,8 +765,12 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       {isBuyer && !alreadyFunded && !canShowPayment && (
         <StateDisplay
           variant="expired"
-          title={deal.phase === "Cancelled" ? "Giao dịch đã hủy" : "Đơn cần được giữ chỗ để thanh toán"}
-          description="Xem chi tiết giao dịch để biết trạng thái hiện tại."
+          title={
+            deal.phase === "Cancelled"
+              ? "Giao dịch đã hủy"
+              : "Đơn cần được giữ chỗ để thanh toán"
+          }
+          description="Xem chi tiết giao dịch để kiểm tra trạng thái hiện tại."
           actionLabel="Về chi tiết giao dịch"
           actionHref={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
         />
@@ -518,25 +782,63 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
             <Card className="rounded-xl">
               <CardHeader className="border-b border-border pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <WalletCards className="h-4 w-4 text-vpay-emerald" />
+                  <WalletCards
+                    className="h-4 w-4 text-vpay-emerald"
+                    aria-hidden="true"
+                  />
                   {assetCode === "USDC"
                     ? "Thanh toán ký quỹ bằng USDC"
                     : "Thanh toán ký quỹ bằng XLM"}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
-                {assetCode === "USDC" && !isVndQuoted && (
-                  <p className="text-sm text-vpay-muted">
-                    Bạn sẽ ký nạp đúng số USDC trong điều khoản bằng Varial.
-                    Phí mạng Stellar trả riêng bằng XLM.
+                {/* Active Wallet Summary */}
+                <div className="space-y-2.5 rounded-xl border border-border bg-surface-low/60 p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-vpay-ink">
+                      Ví đang dùng để ký quỹ
+                    </span>
+                    <Badge variant="emerald" className="font-mono-tabular">
+                      {wallet ? truncateMiddle(wallet, 6, 4) : "Chưa chọn"}
+                    </Badge>
+                  </div>
+                  {session.user.email && linkedWallets.length > 0 && (
+                    <div className="space-y-1 text-[11px] text-vpay-muted">
+                      <p>
+                        Các ví đã liên kết trên tài khoản:{" "}
+                        {linkedWallets.map((addr) => (
+                          <span
+                            key={addr}
+                            className="mr-1.5 inline-flex items-center gap-1 rounded border border-border bg-surface-lowest px-1.5 py-0.5 font-mono-tabular text-vpay-ink"
+                          >
+                            {truncateMiddle(addr, 5, 4)}
+                            {addr === deal.buyer && (
+                              <span className="font-sans font-semibold text-vpay-emerald">
+                                (Giữ chỗ đơn này)
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </p>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-vpay-muted">
+                    Đơn này đang giữ chỗ cho ví trên. Khi bạn bấm nút thanh
+                    toán, cửa sổ {TERMS.VARIAL_WALLET} sẽ hiển thị đúng giao
+                    dịch này để bạn xác nhận. Nếu muốn dùng ví khác, hãy bấm Hủy
+                    giữ chỗ bên dưới rồi chọn lại ví ở lời mời.
                   </p>
-                )}
+                </div>
+
                 {/* Reservation & Quote Timers */}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-border bg-surface-low p-4">
                     <div className="flex items-center justify-between text-xs font-medium text-vpay-muted">
                       <span>Thời hạn giữ chỗ</span>
-                      <Clock className="h-3.5 w-3.5 text-vpay-emerald" />
+                      <Clock
+                        className="h-3.5 w-3.5 text-vpay-emerald"
+                        aria-hidden="true"
+                      />
                     </div>
                     <div className="mt-1 font-mono-tabular text-2xl font-bold text-vpay-ink">
                       {deal.reserved_until ? reservationCountdown.label : "—"}
@@ -550,7 +852,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
 
                   {isVndQuoted && (
                     <div className="rounded-xl border border-border bg-surface-low p-4">
-                      <div className="flex items-center justify-between text-xs font-medium text-vpay-muted">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-vpay-muted">
                         <span>Hiệu lực tỷ giá VND → USDC</span>
                         <Badge
                           variant={
@@ -560,28 +862,30 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                           }
                         >
                           {activeQuote && !quoteCountdown.expired
-                            ? "Đang khóa"
+                            ? "Đang khóa tỷ giá"
                             : "Hết hạn"}
                         </Badge>
                       </div>
                       <div className="mt-1 font-mono-tabular text-2xl font-bold text-vpay-ink">
                         {activeQuote ? quoteCountdown.label : "—"}
                       </div>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-vpay-muted">
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-vpay-muted">
                         <span>
                           {activeQuote
                             ? `1 USDC = ${activeQuote.fxRateDisplay} ₫`
-                            : "Chưa có tỷ giá khóa"}
+                            : "Chưa khóa tỷ giá"}
                         </span>
                         {!hasPendingFund && !reservationCountdown.expired && (
-                          <button
+                          <Button
                             type="button"
+                            variant="outline"
+                            size="sm"
                             disabled={quoting}
                             onClick={() => void handleRefreshQuote(false)}
-                            className="font-semibold text-vpay-emerald hover:underline disabled:opacity-50"
+                            className="min-h-9"
                           >
-                            {quoting ? "Đang lấy..." : "Lấy tỷ giá mới"}
-                          </button>
+                            {quoting ? "Đang cập nhật..." : "Lấy tỷ giá mới"}
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -592,7 +896,9 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                 {!quoteReconfirmed && activeQuote && (
                   <Alert variant="warning">
                     <AlertCircle className="h-4 w-4" />
-                    <AlertTitle>Số USDC quy đổi đã cập nhật theo tỷ giá mới</AlertTitle>
+                    <AlertTitle>
+                      Số USDC quy đổi đã cập nhật theo tỷ giá mới
+                    </AlertTitle>
                     <AlertDescription className="mt-2 space-y-2.5 text-xs">
                       <p>
                         Số USDC cần khóa thay đổi từ{" "}
@@ -609,16 +915,21 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                             { showUnit: true }
                           )}
                         </strong>{" "}
-                        (tương đương {formatVndInteger(activeQuote.priceVnd)}).
+                        (giá niêm yết {formatVndInteger(activeQuote.priceVnd)}).
                       </p>
-                      <div className="flex items-center gap-2">
+                      <div className="flex min-h-9 items-center gap-2.5">
                         <Checkbox
                           id="reconfirm-quote"
                           checked={quoteReconfirmed}
-                          onCheckedChange={(v) => setQuoteReconfirmed(Boolean(v))}
+                          onCheckedChange={(v) =>
+                            setQuoteReconfirmed(Boolean(v))
+                          }
                         />
-                        <Label htmlFor="reconfirm-quote" className="text-xs font-semibold">
-                          Tôi đồng ý ký nạp số USDC mới này
+                        <Label
+                          htmlFor="reconfirm-quote"
+                          className="flex min-h-9 cursor-pointer items-center text-xs font-semibold"
+                        >
+                          Tôi đồng ý ký quỹ số USDC mới này
                         </Label>
                       </div>
                     </AlertDescription>
@@ -631,19 +942,19 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <AlertTitle>
                       {latestFundReceipt?.status === "Prepared"
-                        ? "Đã tạo lệnh nạp ký quỹ — Chờ chữ ký hoặc hết hạn"
-                        : "Đang có giao dịch nạp ký quỹ chờ xác nhận trên Stellar"}
+                        ? "Đã chuẩn bị lệnh ký quỹ — Đang chờ bạn xác nhận trên ví"
+                        : "Đang chờ mạng Stellar xác nhận giao dịch ký quỹ"}
                     </AlertTitle>
                     <AlertDescription className="mt-1 space-y-2 text-xs">
                       <p>
                         {latestFundReceipt?.status === "Prepared"
-                          ? "Lệnh đã được chuẩn bị trên hệ thống (nút ký tạm khóa để tránh nạp trùng). Nếu bạn đã đóng ví Varial chưa ký, hãy chờ hết hạn lệnh và bấm Đối soát Stellar."
-                          : "Nút ký đã được khóa tự động để tránh nạp trùng 2 lần. Hệ thống đang tự động đối soát sổ cái Soroban."}
+                          ? "Nút thanh toán đang tạm khóa để tránh trừ tiền 2 lần. Nếu bạn đã đóng ví Varial mà chưa ký, hãy chờ hết hạn lệnh hoặc bấm Kiểm tra lại trạng thái."
+                          : "Nút thanh toán được khóa tự động để tránh nạp trùng. Hệ thống đang tự động kiểm tra xác nhận hoàn tất."}
                       </p>
                       {(submittedHash || latestFundReceipt?.hash) && (
                         <StellarTxBadge
                           hash={submittedHash || latestFundReceipt!.hash}
-                          label="Intent"
+                          label="Mã giao dịch"
                         />
                       )}
                     </AlertDescription>
@@ -656,8 +967,9 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                     <AlertCircle className="h-4 w-4" />
                     <AlertTitle>Hết thời gian giữ chỗ</AlertTitle>
                     <AlertDescription className="text-xs">
-                      Nếu bạn đã ký lệnh trước đó, hãy bấm Đối soát Stellar để
-                      kiểm tra sổ cái. Nếu chưa ký, giữ chỗ sẽ được giải phóng.
+                      Nếu bạn đã ký xác nhận trước đó, hãy bấm Kiểm tra lại
+                      trạng thái. Nếu chưa ký, giữ chỗ sẽ tự động được giải
+                      phóng.
                     </AlertDescription>
                   </Alert>
                 )}
@@ -669,13 +981,13 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                       <AlertCircle className="h-4 w-4" />
                       <AlertTitle>
                         {activeQuote
-                          ? "Tỷ giá VND → USDC đã hết hạn"
+                          ? "Tỷ giá quy đổi đã hết hạn"
                           : "Cần khóa tỷ giá VND → USDC trước khi ký"}
                       </AlertTitle>
                       <AlertDescription className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span>
                           {hasPendingFund
-                            ? "Đang có giao dịch chờ xác nhận — hãy đối soát Stellar trước khi lấy tỷ giá mới."
+                            ? "Đang có giao dịch chờ xác nhận — hãy kiểm tra lại trạng thái trước khi lấy tỷ giá mới."
                             : "Lấy tỷ giá mới để chốt chính xác số USDC trước khi mở ví Varial."}
                         </span>
                         {!hasPendingFund && (
@@ -685,6 +997,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                             variant="accent"
                             disabled={quoting}
                             onClick={() => void handleRefreshQuote(false)}
+                            className="min-h-9"
                           >
                             {quoting ? "Đang cập nhật..." : "Lấy tỷ giá mới"}
                           </Button>
@@ -693,173 +1006,269 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                     </Alert>
                   )}
 
-                {/* Pre-Flight Checklist */}
+                {/* 4-Item Wallet & Balance Checklist */}
                 <div className="space-y-3 rounded-xl border border-border bg-surface p-4 text-xs">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-vpay-ink">
-                      Kiểm tra trước khi ký (Pre-flight)
+                      Kiểm tra điều kiện ví trước khi ký
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       disabled={preflightLoading}
                       onClick={() => void loadPreflight(deal.id, wallet)}
-                      className="inline-flex items-center gap-1 font-semibold text-vpay-emerald hover:underline disabled:opacity-50"
+                      className="min-h-9 text-vpay-emerald"
                     >
                       <RefreshCw
-                        className={`h-3 w-3 ${preflightLoading ? "animate-spin" : ""}`}
+                        className={`h-3.5 w-3.5 ${preflightLoading ? "animate-spin" : ""}`}
+                        aria-hidden="true"
                       />
                       Kiểm tra lại
-                    </button>
+                    </Button>
                   </div>
 
-                  {preflight ? (
-                    <div className="space-y-2">
+                  {preflightLoading && !preflight ? (
+                    <div
+                      role="status"
+                      className="flex items-center gap-2 rounded-lg bg-surface-low px-3 py-3 text-vpay-muted"
+                    >
+                      <Loader2
+                        className="h-4 w-4 animate-spin text-vpay-emerald"
+                        aria-hidden="true"
+                      />
+                      <span>Đang kiểm tra ví và số dư khả dụng...</span>
+                    </div>
+                  ) : preflightError ? (
+                    <Alert variant="destructive" role="alert">
+                      <AlertCircle className="h-4 w-4" />
+                      <AlertTitle>Không thể kiểm tra điều kiện ví</AlertTitle>
+                      <AlertDescription className="mt-1.5 space-y-2.5 text-xs">
+                        <p>{preflightError}</p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={preflightLoading}
+                          onClick={() => void loadPreflight(deal.id, wallet)}
+                          className="min-h-9 bg-surface-lowest"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Thử kiểm tra lại
+                        </Button>
+                      </AlertDescription>
+                    </Alert>
+                  ) : preflight ? (
+                    <div className="space-y-2.5">
+                      {/* 1. Ví đã kết nối */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          {isWalletConnectedOk ? (
+                            <CheckCircle2
+                              className="h-4 w-4 shrink-0 text-vpay-emerald"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <XCircle
+                              className="h-4 w-4 shrink-0 text-vpay-danger"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div>
+                            <div className="font-semibold text-vpay-ink">
+                              1. Ví đã kết nối
+                            </div>
+                            <div className="text-[11px] text-vpay-muted">
+                              {!preflight.buyer.exists
+                                ? `Ví ${truncateMiddle(wallet || "", 6, 4)} chưa được kích hoạt trên mạng Stellar`
+                                : `Đã kết nối ví ${truncateMiddle(wallet || "", 6, 4)}`}
+                            </div>
+                          </div>
+                        </div>
+                        {!preflight.buyer.exists &&
+                          wallet &&
+                          deal.terms.network !== "PUBLIC" && (
+                            <Button
+                              variant="accent"
+                              size="sm"
+                              asChild
+                              className="min-h-9"
+                            >
+                              <a
+                                href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(wallet)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                Kích hoạt ví Testnet
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            </Button>
+                          )}
+                      </div>
+
                       {assetCode === "USDC" && (
                         <>
-                          {/* 1. Buyer Trustline */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2">
-                            <div className="flex items-center gap-2">
-                              {preflight.buyer.hasTrustline &&
-                              preflight.buyer.trustlineAuthorized ? (
-                                <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+                          {/* 2. Có trustline USDC */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              {isTrustlineOk ? (
+                                <CheckCircle2
+                                  className="h-4 w-4 shrink-0 text-vpay-emerald"
+                                  aria-hidden="true"
+                                />
                               ) : (
-                                <XCircle className="h-4 w-4 text-vpay-danger" />
+                                <XCircle
+                                  className="h-4 w-4 shrink-0 text-vpay-danger"
+                                  aria-hidden="true"
+                                />
                               )}
                               <div>
                                 <div className="font-semibold text-vpay-ink">
-                                  Trustline USDC (Người mua)
+                                  2. Có trustline USDC (Ví sẵn sàng nhận USDC)
                                 </div>
                                 <div className="text-[11px] text-vpay-muted">
-                                  Issuer:{" "}
-                                  <code className="font-mono-tabular">
-                                    {truncateMiddle(
-                                      preflight.escrowIssuer || "",
-                                      6,
-                                      4
-                                    )}
-                                  </code>
+                                  {isTrustlineOk
+                                    ? "Ví của bạn đã bật nhận USDC chuẩn."
+                                    : "Cần bật nhận USDC 1 lần trên ví (+0,5 XLM dự trữ có thể hoàn lại)."}
                                   {preflight.buyer.wrongIssuerUsdcCount > 0 &&
-                                    " • Phát hiện token USDC khác issuer (không hợp lệ)"}
+                                    " Phát hiện token USDC khác loại không dùng được cho ký quỹ này."}
                                 </div>
                               </div>
                             </div>
-                            {(!preflight.buyer.hasTrustline ||
-                              !preflight.buyer.trustlineAuthorized) && (
+                            {!isTrustlineOk && (
                               <div className="flex flex-wrap items-center gap-2">
                                 {preflight.buyer.exists &&
-                                  BigInt(preflight.buyer.xlmSpendableStroops || "0") >=
-                                    BigInt(preflight.changeTrustReserveStroops || "5000000") + 1000n && (
+                                BigInt(preflight.buyer.xlmSpendableStroops || "0") >=
+                                  BigInt(
+                                    preflight.changeTrustReserveStroops ||
+                                      "5000000"
+                                  ) +
+                                    1000n ? (
                                   <Button
                                     type="button"
                                     size="sm"
                                     variant="accent"
                                     disabled={enablingTrustline || hasPendingFund}
                                     onClick={() => void handleEnableTrustline()}
+                                    className="min-h-9"
                                   >
                                     {enablingTrustline ? (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      <>
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        Đang bật USDC...
+                                      </>
                                     ) : (
-                                      "Kích hoạt USDC (+0,5 XLM dự trữ)"
+                                      "Bật nhận USDC ngay"
                                     )}
                                   </Button>
+                                ) : (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    asChild
+                                    className="min-h-9"
+                                  >
+                                    <Link href={VPAY_ROUTES.TESTNET}>
+                                      Hướng dẫn nạp XLM &amp; bật USDC
+                                    </Link>
+                                  </Button>
                                 )}
-                                <Link
-                                  href="/testnet"
-                                  className="font-semibold text-vpay-emerald hover:underline"
-                                >
-                                  Hướng dẫn Testnet
-                                </Link>
                               </div>
                             )}
                           </div>
 
-                          {/* 2. Seller Trustline */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2">
-                            <div className="flex items-center gap-2">
-                              {preflight.seller.exists &&
-                              preflight.seller.hasTrustline &&
-                              preflight.seller.trustlineAuthorized &&
-                              preflight.errorCode !== "TRUSTLINE_LIMIT_SELLER" ? (
-                                <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
-                              ) : (
-                                <XCircle className="h-4 w-4 text-vpay-danger" />
-                              )}
-                              <div>
-                                <div className="font-semibold text-vpay-ink">
-                                  Trustline USDC (Người bán)
-                                </div>
-                                <div className="text-[11px] text-vpay-muted">
-                                  {!preflight.seller.exists
-                                    ? "Ví người bán chưa được kích hoạt trên Stellar Testnet"
-                                    : preflight.errorCode === "TRUSTLINE_LIMIT_SELLER"
-                                      ? `Hạn mức nhận còn lại của người bán (${formatAssetFromBaseUnits(preflight.seller.usdcReceivingRoomMinor, "USDC", { showUnit: true })}) nhỏ hơn số ký quỹ`
-                                      : preflight.seller.hasTrustline &&
-                                          preflight.seller.trustlineAuthorized
-                                        ? "Người bán sẵn sàng nhận giải ngân USDC"
-                                        : "Người bán chưa bật trustline USDC — tạm khóa nạp để bảo vệ bạn"}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
+                          {/* Seller readiness notice when blocked */}
+                          {(!preflight.seller.exists ||
+                            !preflight.seller.hasTrustline ||
+                            !preflight.seller.trustlineAuthorized ||
+                            preflight.errorCode === "TRUSTLINE_LIMIT_SELLER") && (
+                            <Alert variant="warning">
+                              <ShieldAlert className="h-4 w-4" />
+                              <AlertDescription className="text-xs">
+                                {!preflight.seller.exists
+                                  ? "Ví người bán chưa được kích hoạt trên mạng Stellar — tạm khóa thanh toán để bảo vệ bạn."
+                                  : preflight.errorCode === "TRUSTLINE_LIMIT_SELLER"
+                                    ? `Hạn mức nhận USDC của người bán (${formatAssetFromBaseUnits(preflight.seller.usdcReceivingRoomMinor, "USDC", { showUnit: true })}) đang nhỏ hơn giá trị đơn.`
+                                    : "Ví người bán chưa bật nhận USDC — tạm khóa thanh toán để tránh kẹt giải ngân."}
+                              </AlertDescription>
+                            </Alert>
+                          )}
 
-                          {/* 3. Buyer USDC Balance */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2">
-                            <div className="flex items-center gap-2">
-                              {preflight.errorCode !== "INSUFFICIENT_USDC" &&
-                              BigInt(preflight.buyer.usdcSpendableMinor || "0") >=
-                                BigInt(
-                                  preflight.requiredAmountMinor ||
-                                    principalMinor ||
-                                    "0"
-                                ) ? (
-                                <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+                          {/* 3. Đủ số dư USDC */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              {isBalanceOk ? (
+                                <CheckCircle2
+                                  className="h-4 w-4 shrink-0 text-vpay-emerald"
+                                  aria-hidden="true"
+                                />
                               ) : (
-                                <XCircle className="h-4 w-4 text-vpay-danger" />
+                                <XCircle
+                                  className="h-4 w-4 shrink-0 text-vpay-danger"
+                                  aria-hidden="true"
+                                />
                               )}
                               <div>
                                 <div className="font-semibold text-vpay-ink">
-                                  Số dư USDC khả dụng
+                                  3. Đủ số dư USDC
                                 </div>
                                 <div className="font-mono-tabular text-[11px] text-vpay-muted">
-                                  Hiện có:{" "}
+                                  Khả dụng:{" "}
                                   {formatAssetFromBaseUnits(
                                     preflight.buyer.usdcSpendableMinor,
+                                    "USDC",
+                                    { showUnit: true }
+                                  )}
+                                  {" • "}Cần:{" "}
+                                  {formatAssetFromBaseUnits(
+                                    preflight.requiredAmountMinor ||
+                                      principalMinor ||
+                                      "0",
                                     "USDC",
                                     { showUnit: true }
                                   )}
                                 </div>
                               </div>
                             </div>
-                            {preflight.errorCode === "INSUFFICIENT_USDC" && (
-                              <Link
-                                href="/testnet"
-                                className="inline-flex items-center gap-1 font-semibold text-vpay-emerald hover:underline"
+                            {!isBalanceOk && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                asChild
+                                className="min-h-9"
                               >
-                                Kiểm tra ví Testnet
-                                <ExternalLink className="h-3 w-3" />
-                              </Link>
+                                <Link href={VPAY_ROUTES.TESTNET}>
+                                  Nạp USDC thử nghiệm
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </Link>
+                              </Button>
                             )}
                           </div>
                         </>
                       )}
 
-                      {/* 4. XLM Fee & Reserve Balance */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2">
-                        <div className="flex items-center gap-2">
-                          {preflight.errorCode !==
-                            "INSUFFICIENT_XLM_RESERVE_OR_FEE" &&
-                          preflight.errorCode !== "ACCOUNT_NOT_FOUND_BUYER" ? (
-                            <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+                      {/* 4. Đủ XLM phí mạng */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          {isXlmFeeOk ? (
+                            <CheckCircle2
+                              className="h-4 w-4 shrink-0 text-vpay-emerald"
+                              aria-hidden="true"
+                            />
                           ) : (
-                            <XCircle className="h-4 w-4 text-vpay-danger" />
+                            <XCircle
+                              className="h-4 w-4 shrink-0 text-vpay-danger"
+                              aria-hidden="true"
+                            />
                           )}
                           <div>
                             <div className="font-semibold text-vpay-ink">
-                              XLM cho dự trữ &amp; phí mạng Soroban
+                              {assetCode === "USDC" ? "4." : "2."} Đủ XLM phí
+                              mạng
                             </div>
                             <div className="font-mono-tabular text-[11px] text-vpay-muted">
                               {!preflight.buyer.exists ? (
-                                "Ví chưa được kích hoạt trên Stellar Testnet"
+                                "Ví chưa có XLM kích hoạt"
                               ) : (
                                 <>
                                   Khả dụng:{" "}
@@ -883,19 +1292,24 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                             </div>
                           </div>
                         </div>
-                        {(preflight.errorCode === "INSUFFICIENT_XLM_RESERVE_OR_FEE" ||
-                          preflight.errorCode === "ACCOUNT_NOT_FOUND_BUYER") &&
+                        {!isXlmFeeOk &&
                           wallet &&
                           deal.terms.network !== "PUBLIC" && (
-                            <a
-                              href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(wallet)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-semibold text-vpay-emerald hover:underline"
+                            <Button
+                              variant="accent"
+                              size="sm"
+                              asChild
+                              className="min-h-9"
                             >
-                              Nạp XLM Testnet (Friendbot)
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
+                              <a
+                                href={`https://friendbot.stellar.org/?addr=${encodeURIComponent(wallet)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                Nạp XLM miễn phí
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            </Button>
                           )}
                       </div>
 
@@ -909,97 +1323,172 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                       )}
                     </div>
                   ) : (
-                    <p className="text-vpay-muted">
-                      Đang kiểm tra trạng thái tài khoản Horizon và Soroban...
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-low px-3 py-3">
+                      <span className="text-vpay-muted">
+                        Chưa có dữ liệu kiểm tra điều kiện ví.
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void loadPreflight(deal.id, wallet)}
+                        className="min-h-9"
+                      >
+                        Kiểm tra ngay
+                      </Button>
+                    </div>
                   )}
+
+                  <TechDetails summary="Chi tiết kỹ thuật">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span>Phiên bản / Revision:</span>
+                      <code className="font-mono-tabular text-vpay-ink">
+                        v{deal.version} • rev {deal.revision}
+                      </code>
+                    </div>
+                    {preflight?.escrowIssuer && (
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <span>USDC Issuer:</span>
+                        <code className="font-mono-tabular break-all text-vpay-ink">
+                          {preflight.escrowIssuer}
+                        </code>
+                      </div>
+                    )}
+                    {(preflight?.contractId || deal.contract) && (
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <span>Contract ID:</span>
+                        <code className="font-mono-tabular break-all text-vpay-ink">
+                          {preflight?.contractId || deal.contract}
+                        </code>
+                      </div>
+                    )}
+                  </TechDetails>
                 </div>
 
                 {errorGuidance && (
-                  <Alert variant="destructive">
-                    <AlertCircle className="h-4 w-4" />
-                    <AlertTitle>{errorGuidance.title}</AlertTitle>
-                    <AlertDescription className="mt-1 space-y-2 text-xs">
-                      <p>{errorGuidance.message}</p>
-                      <div className="flex flex-wrap gap-2">
-                        {errorGuidance.recovery === "enable_trustline" && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={enablingTrustline}
-                            onClick={() => void handleEnableTrustline()}
-                          >
-                            Kích hoạt USDC
-                          </Button>
-                        )}
-                        {errorGuidance.recovery === "refresh_quote" &&
-                          !hasPendingFund && (
+                  <div
+                    ref={errorAlertRef}
+                    tabIndex={-1}
+                    className="focus:outline-none"
+                  >
+                    <Alert variant="destructive" role="alert">
+                      <AlertCircle className="h-4 w-4" />
+                      <AlertTitle>{errorGuidance.title}</AlertTitle>
+                      <AlertDescription className="mt-1 space-y-2 text-xs">
+                        <p>{errorGuidance.message}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {errorGuidance.recovery === "enable_trustline" && (
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={quoting}
-                              onClick={() => void handleRefreshQuote(false)}
+                              disabled={enablingTrustline}
+                              onClick={() => void handleEnableTrustline()}
+                              className="min-h-9 bg-surface-lowest"
                             >
-                              Lấy tỷ giá mới
+                              Bật nhận USDC ngay
                             </Button>
                           )}
-                        {errorGuidance.recovery === "reconcile" && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={reconciling}
-                            onClick={() => void handleReconcile()}
-                          >
-                            Đối soát Stellar ngay
-                          </Button>
-                        )}
-                        {errorGuidance.recovery === "reconnect_wallet" && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void session.connect(wallet).then(
-                              () => setErrorGuidance(null),
-                              (err) => setErrorGuidance(classifyWeb3Error(err, "Không thể kết nối đúng ví của giao dịch."))
+                          {errorGuidance.recovery === "refresh_quote" &&
+                            !hasPendingFund && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={quoting}
+                                onClick={() => void handleRefreshQuote(false)}
+                                className="min-h-9 bg-surface-lowest"
+                              >
+                                Lấy tỷ giá mới
+                              </Button>
                             )}
-                          >
-                            Kết nối lại ví Varial
-                          </Button>
-                        )}
-                      </div>
+                          {errorGuidance.recovery === "reconcile" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={reconciling}
+                              onClick={() => void handleReconcile()}
+                              className="min-h-9 bg-surface-lowest"
+                            >
+                              Kiểm tra trạng thái ngay
+                            </Button>
+                          )}
+                          {errorGuidance.recovery === "reconnect_wallet" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={switchingWallet}
+                              onClick={() => void handleSwitchWallet(wallet)}
+                              className="min-h-9 bg-surface-lowest"
+                            >
+                              Chuyển / Kết nối lại ví Varial
+                            </Button>
+                          )}
+                        </div>
+                      </AlertDescription>
+                    </Alert>
+                  </div>
+                )}
+
+                {session.user.tradingRestricted && deal.phase === "Reserved" && (
+                  <Alert variant="warning">
+                    <AlertDescription className="text-xs">
+                      Tài khoản hiện đang bị hạn chế thực hiện giao dịch ký quỹ
+                      mới.
                     </AlertDescription>
                   </Alert>
                 )}
 
-                {session.user?.tradingRestricted && deal.phase === "Reserved" && (
-                  <Alert><AlertDescription>Tài khoản đang bị hạn chế chuẩn bị lệnh ký quỹ mới.</AlertDescription></Alert>
-                )}
+                {/* Short explainer before Varial popup */}
+                <div
+                  ref={fundSectionRef}
+                  tabIndex={-1}
+                  className="space-y-3 rounded-xl border border-vpay-emerald/25 bg-vpay-emerald/5 p-3.5 text-xs focus:outline-none"
+                >
+                  <p className="font-semibold text-vpay-ink">
+                    Điều gì sẽ xảy ra khi bạn bấm Ký quỹ?
+                  </p>
+                  <p className="leading-relaxed text-vpay-muted">
+                    Cửa sổ <strong>{TERMS.VARIAL_WALLET}</strong> sẽ mở ra để
+                    bạn xem lại số tiền{" "}
+                    <strong className="font-mono-tabular text-vpay-ink">
+                      {formatAssetFromBaseUnits(principalMinor, assetCode, {
+                        showUnit: true,
+                      })}
+                    </strong>{" "}
+                    và bấm Xác nhận. Tiền được khóa độc lập — người bán chỉ nhận
+                    được sau khi bạn nhận và kiểm tra hàng.
+                  </p>
+                </div>
+
                 <div className="flex flex-wrap gap-3 pt-1">
                   <Button
                     type="button"
                     variant="accent"
                     size="lg"
-                    className="flex-1"
+                    className="min-h-11 flex-1"
                     disabled={!canFund || signing || reconciling || quoting}
                     onClick={handleFund}
                   >
                     {signing ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Đang ký &amp; gửi lên Soroban...
+                        Đang xác nhận trên ví...
                       </>
                     ) : hasPendingFund ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Đang chờ Stellar xác nhận...
+                        Đang chờ xác nhận hoàn tất...
                       </>
                     ) : (
                       <>
                         <Lock className="h-4 w-4" />
-                        Ký nạp {formatAssetFromBaseUnits(principalMinor, assetCode, { showUnit: true })}
+                        Ký quỹ{" "}
+                        {formatAssetFromBaseUnits(principalMinor, assetCode, {
+                          showUnit: true,
+                        })}
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}
@@ -1009,40 +1498,42 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                     type="button"
                     variant="outline"
                     size="lg"
+                    className="min-h-11"
                     disabled={reconciling || signing}
                     onClick={handleReconcile}
                   >
                     <RefreshCw
                       className={`h-4 w-4 ${reconciling ? "animate-spin" : ""}`}
+                      aria-hidden="true"
                     />
-                    Đối soát Stellar
+                    Kiểm tra trạng thái
                   </Button>
                 </div>
 
                 {deal.phase === "Reserved" && !hasPendingFund && (
-                  <div className="border-t border-border pt-3 text-right">
-                    <button
+                  <div className="flex justify-end border-t border-border pt-3">
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       disabled={leaving || signing}
-                      onClick={handleLeave}
-                      className="text-xs font-semibold text-vpay-muted hover:text-vpay-danger hover:underline"
+                      onClick={() => setLeaveDialogOpen(true)}
+                      className="min-h-9 text-vpay-muted hover:text-vpay-danger"
                     >
-                      {leaving
-                        ? "Đang hủy giữ chỗ..."
-                        : "Hủy giữ chỗ và rời giao dịch"}
-                    </button>
+                      Hủy giữ chỗ và rời giao dịch
+                    </Button>
                   </div>
                 )}
               </CardContent>
             </Card>
           </div>
 
-          {/* 3-Line Separation Summary Sidebar */}
+          {/* Summary Sidebar */}
           <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
             <Card className="rounded-xl shadow-elevated">
               <CardHeader className="border-b border-border pb-3">
                 <CardTitle className="text-base">
-                  Tóm tắt hợp đồng #{deal.id}
+                  Tóm tắt giao dịch #{deal.id}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4 pt-4 text-xs">
@@ -1051,7 +1542,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                     {deal.terms.title}
                   </p>
                   <p className="mt-1 text-vpay-muted">
-                    Người bán:{" "}
+                    Ví người bán:{" "}
                     <code className="font-mono-tabular">
                       {truncateMiddle(deal.seller, 6, 4)}
                     </code>
@@ -1067,39 +1558,65 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                 <Separator />
 
                 <div className="space-y-2.5">
-                  <div className="flex items-baseline justify-between">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="font-semibold text-vpay-ink">
                       Số tiền ký quỹ
                     </span>
                     <span className="font-mono-tabular text-base font-bold text-vpay-ink">
                       {quoteMissingOrExpired && !hasPendingFund
-                        ? "Chờ báo giá"
-                        : formatAssetFromBaseUnits(principalMinor, assetCode, { showUnit: true })}
+                        ? "Chờ tỷ giá mới"
+                        : formatAssetFromBaseUnits(principalMinor, assetCode, {
+                            showUnit: true,
+                          })}
                     </span>
                   </div>
 
                   {vndInfo.vndAmount && (
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-vpay-muted">
-                        {isVndQuoted ? "Giá niêm yết (VND)" : "Quy đổi VND tham khảo"}
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-vpay-muted">
+                        <span>
+                          {isVndQuoted
+                            ? "Giá trị VND"
+                            : "Quy đổi VND tham khảo"}
+                        </span>
+                        <Badge
+                          variant={isVndQuoted ? "emerald" : "secondary"}
+                          className="px-1.5 py-0 text-[10px]"
+                        >
+                          {isVndQuoted ? "Đã khóa" : "Tham khảo"}
+                        </Badge>
                       </span>
                       <span className="font-mono-tabular font-semibold text-vpay-ink">
-                        {formatVndInteger(vndInfo.vndAmount)}
+                        {isVndQuoted
+                          ? formatVndInteger(vndInfo.vndAmount)
+                          : `≈ ${formatVndInteger(vndInfo.vndAmount)}`}
                       </span>
-                    </div>
-                  )}
-                  {activeQuote && !quoteCountdown.expired && (
-                    <div className="rounded-lg bg-surface-low px-2.5 py-1.5 text-[11px] text-vpay-muted">
-                      <p>Tỷ giá: 1 USDC = {activeQuote.fxRateDisplay} ₫</p>
-                      <p>Chênh lệch đã tính vào số USDC: {(activeQuote.spreadBps / 100).toLocaleString("vi-VN")}%</p>
-                      {activeQuote.sources?.length > 0 && (
-                        <p>Nguồn tỷ giá: {activeQuote.sources.map((s) => s.name).join(", ")}</p>
-                      )}
-                      <p>Hiệu lực đến {formatUnixTimestampVi(activeQuote.expiresAt)}</p>
                     </div>
                   )}
 
-                  <div className="flex items-baseline justify-between">
+                  {activeQuote && !quoteCountdown.expired && (
+                    <div className="space-y-0.5 rounded-lg bg-surface-low px-3 py-2 text-[11px] text-vpay-muted">
+                      <p>Tỷ giá áp dụng: 1 USDC = {activeQuote.fxRateDisplay} ₫</p>
+                      <p>
+                        Hiệu lực khóa tỷ giá đến{" "}
+                        {formatUnixTimestampVi(activeQuote.expiresAt)}
+                      </p>
+                      <TechDetails summary="Chi tiết báo giá tỷ giá" className="mt-1.5">
+                        <p>
+                          Chênh lệch đã tính vào số USDC:{" "}
+                          {(activeQuote.spreadBps / 100).toLocaleString("vi-VN")}%
+                        </p>
+                        {activeQuote.sources?.length > 0 && (
+                          <p>
+                            Nguồn tham chiếu:{" "}
+                            {activeQuote.sources.map((s) => s.name).join(", ")}
+                          </p>
+                        )}
+                      </TechDetails>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="text-vpay-muted">
                       Phí mạng Stellar ước tính
                     </span>
@@ -1107,11 +1624,12 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                       ~
                       {formatAssetFromBaseUnits(estimatedFeeStroops, "XLM", {
                         showUnit: true,
-                      })}
+                      })}{" "}
+                      / lệnh
                     </span>
                   </div>
 
-                  <div className="flex justify-between">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="text-vpay-muted">Phí nền tảng VPay</span>
                     <span className="font-mono-tabular font-semibold text-vpay-emerald">
                       0 {assetCode} (0%)
@@ -1122,20 +1640,23 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
                 <Separator />
 
                 <div className="space-y-1.5 rounded-xl bg-surface-low p-3 text-[11px] text-vpay-muted">
-                  <div className="flex justify-between">
-                    <span>Hậu kiểm</span>
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span>{TERMS.INSPECTION}</span>
                     <span className="font-semibold text-vpay-ink">
                       {formatDurationVi(deal.terms.inspection)}
                     </span>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex flex-wrap justify-between gap-2">
                     <span>Hạn gửi hàng</span>
                     <span className="font-semibold text-vpay-ink">
                       {formatDurationVi(deal.terms.ship_window)}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 pt-1 font-semibold text-vpay-ink">
-                    <ShieldCheck className="h-3.5 w-3.5 text-vpay-emerald" />
+                    <ShieldCheck
+                      className="h-3.5 w-3.5 text-vpay-emerald"
+                      aria-hidden="true"
+                    />
                     Cam kết điều khoản v{deal.version}
                   </div>
                   <p>{deal.terms.commitments}</p>
@@ -1145,6 +1666,18 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
           </div>
         </div>
       )}
+
+      <ConfirmActionDialog
+        open={leaveDialogOpen}
+        onOpenChange={setLeaveDialogOpen}
+        tone="destructive"
+        title="Hủy giữ chỗ và rời giao dịch?"
+        description="Nếu xác nhận, quyền giữ chỗ của bạn trên giao dịch này sẽ được giải phóng để người mua khác có thể tham gia. Bạn chưa chuyển tiền nên không phát sinh giao dịch tài chính."
+        confirmLabel="Xác nhận hủy giữ chỗ"
+        cancelLabel="Ở lại thanh toán"
+        busy={leaving}
+        onConfirm={handleLeave}
+      />
     </div>
   );
 }

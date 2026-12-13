@@ -11,8 +11,8 @@ export default async function Page({
     <AppShell
       requireAuth
       defaultRole="BUYER"
-      pageTitle="Xác nhận ký quỹ thành công"
-      pageSubtitle="Biên nhận khóa ký quỹ và bằng chứng giao dịch trên Stellar Testnet"
+      pageTitle="Biên nhận ký quỹ thành công"
+      pageSubtitle="Xác nhận giao dịch đã được bảo vệ và hướng dẫn các bước tiếp theo"
     >
       <CheckoutSuccessClient txId={id} />
     </AppShell>

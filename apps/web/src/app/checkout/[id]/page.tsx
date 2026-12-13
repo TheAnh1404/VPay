@@ -11,8 +11,8 @@ export default async function Page({
     <AppShell
       requireAuth
       defaultRole="BUYER"
-      pageTitle="Ký nạp ký quỹ USDC / Stellar"
-      pageSubtitle="Kiểm tra trustline, tỷ giá VND và ký lệnh fund trên Soroban bằng ví Varial"
+      pageTitle="Thanh toán ký quỹ an toàn"
+      pageSubtitle="Kiểm tra ví Varial, số dư khả dụng và xác nhận khóa tiền vào giao dịch"
     >
       <CheckoutSelectClient txId={id} />
     </AppShell>
