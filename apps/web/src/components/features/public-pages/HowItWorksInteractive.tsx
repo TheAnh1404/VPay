@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -12,175 +12,226 @@ import {
   ShieldCheck,
   ShoppingBag,
   Store,
-  Terminal,
   Truck,
   WalletCards,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { SharedTransactionTimeline } from "@/components/shared/SharedTransactionTimeline";
+import { TechDetails } from "@/components/shared/TechDetails";
 import { useLivePolicy } from "@/components/features/public-pages/policy-helper";
+import { useSession } from "@/components/live/session";
 import { formatDurationVi } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 interface HowItWorksStep {
   step: number;
-  code: string;
+  label: string;
   actor: string;
   title: string;
   summary: string;
   protectionHighlight: string;
-  stellarAction: string;
+  techSummary: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const ROLE_PERSPECTIVES = [
-  {
-    id: "buyer",
-    label: "Góc nhìn Người mua",
-    icon: ShoppingBag,
-    headline: "Ký nạp USDC / XLM bằng Varial, bảo vệ trọn cửa sổ hậu kiểm",
-    points: [
-      "Xem trước toàn bộ điều khoản, cam kết và hạn trả hàng trước khi giữ chỗ.",
-      "USDC / XLM khóa trong Soroban Smart Contract — người bán không thể tự ý rút trước khi giao.",
-      "Có đủ thời gian hậu kiểm thực tế để xác nhận hài lòng hoặc mở khiếu nại on-chain.",
-      "Có thể yêu cầu hủy (request_cancel) nếu người bán chưa bàn giao hàng cho vận chuyển.",
-    ],
-    ctaLabel: "Tham gia qua mã mời",
-    ctaHref: VPAY_ROUTES.JOIN_ROOT,
-  },
-  {
-    id: "seller",
-    label: "Góc nhìn Người bán",
-    icon: Store,
-    headline: "Chỉ gửi hàng khi tiền đã khóa on-chain, quyết toán minh bạch",
-    points: [
-      "Tạo điều khoản chuẩn hóa theo USDC hoặc VND quy đổi USDC và phát hành liên kết mời.",
-      "Chỉ khai báo vận đơn gửi hàng sau khi contract xác nhận trạng thái Funded.",
-      "Mọi mốc giao hàng và đếm ngược hậu kiểm được đồng bộ tự động qua worker.",
-      "Nếu hết hạn hậu kiểm không có khiếu nại, tiền ký quỹ được giải ngân tự động.",
-    ],
-    ctaLabel: "Tạo giao dịch Người bán",
-    ctaHref: VPAY_ROUTES.APP_TX_NEW,
-  },
-  {
-    id: "arbitration",
-    label: "Cơ chế Trọng tài",
-    icon: Gavel,
-    headline: "Phân xử độc lập bằng chứng cứ SHA-256 & lệnh decide on-chain",
-    points: [
-      "Bằng chứng ảnh/video/PDF được băm SHA-256 toàn vẹn và lưu kèm lịch sử deal.",
-      "Người mua và người bán có thể gửi phản hồi (Response) trong luồng tranh chấp.",
-      "Trọng tài được phân công có thể yêu cầu trả hàng (ReturnRequired) hoặc chia tỷ lệ.",
-      "Mọi phán quyết đều thực thi trực tiếp trên hợp đồng Soroban và có Tx Hash đối chiếu.",
-    ],
-    ctaLabel: "Mở cổng Trọng tài",
-    ctaHref: VPAY_ROUTES.ARBITRATION_CASES,
-  },
-];
+type RoleTab = "buyer" | "seller" | "dispute";
 
 export function HowItWorksInteractive() {
   const { policy } = useLivePolicy();
+  const { user } = useSession();
   const [activeStep, setActiveStep] = useState<number>(1);
+  const [activeRole, setActiveRole] = useState<RoleTab>("buyer");
+  const stepTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const assetCode = (policy.asset || "USDC").toUpperCase();
+  const inspectionLabel = formatDurationVi(policy.inspection);
 
   const steps: HowItWorksStep[] = [
     {
       step: 1,
-      code: "BƯỚC 01 • AWAITING_BUYER",
+      label: "BƯỚC 01 • TẠO GIAO DỊCH",
       actor: "Người bán",
       title: "Thiết lập điều khoản & Tạo liên kết mời",
-      summary:
-        "Người bán khai báo sản phẩm, giá trị USDC hoặc VND quy đổi USDC, cam kết tình trạng và chính sách trả hàng để nhận mã mời bảo mật.",
+      summary: `Người bán khai báo thông tin sản phẩm, giá trị ${assetCode} (hoặc niêm yết VND quy đổi), cam kết tình trạng và điều kiện trả hàng để tạo liên kết mời bảo mật.`,
       protectionHighlight:
-        "Mọi điều khoản được băm SHA-256 gắn với phiên bản v1 — chống sửa đổi lén sau khi người mua xem.",
-      stellarAction: "POST /api/v1/transactions (version + terms hash)",
+        "Mọi điều khoản được gắn phiên bản cố định — chống sửa đổi lén sau khi người mua đã xem.",
+      techSummary: `Hợp đồng lưu bản chụp điều khoản (version + SHA-256 hash) qua API giao dịch.`,
       icon: FileCheck2,
     },
     {
       step: 2,
-      code: "BƯỚC 02 • RESERVED",
+      label: "BƯỚC 02 • GIỮ CHỖ",
       actor: "Người mua",
-      title: "Kiểm tra thỏa thuận & Giữ chỗ giao dịch",
-      summary: `Người mua mở /join/[token], kết nối ví Varial, đối chiếu phiên bản điều khoản và xác nhận giữ chỗ trong ${formatDurationVi(policy.reserve)}.`,
+      title: "Kiểm tra điều khoản & Giữ chỗ giao dịch",
+      summary: `Người mua mở liên kết mời, đối chiếu thông số hàng hóa, thời hạn hậu kiểm và xác nhận giữ chỗ trong ${formatDurationVi(policy.reserve)}.`,
       protectionHighlight:
-        "Khóa tạm thời quyền nhận giao dịch cho đúng một người mua để tránh xung đột nạp tiền.",
-      stellarAction: "POST /api/v1/invites/:token/accept",
+        "Khóa tạm thời quyền nhận giao dịch cho đúng một người mua để tránh xung đột thanh toán.",
+      techSummary: "Chấp nhận lời mời tạo khóa giữ chỗ tạm thời cho địa chỉ ví người mua.",
       icon: WalletCards,
     },
     {
       step: 3,
-      code: "BƯỚC 03 • FUNDED",
-      actor: "Người mua & Varial",
-      title: "Ký lệnh fund khóa tài sản trên hợp đồng Soroban",
-      summary:
-        "Backend chuẩn bị giao dịch Soroban có chữ ký điều phối viên; người mua ký xác nhận bằng ví Varial trên Stellar Testnet để khóa USDC / XLM vào contract.",
+      label: "BƯỚC 03 • KHÓA QUỸ",
+      actor: "Người mua & Ví Varial",
+      title: `Ký nạp ${assetCode} vào hợp đồng bảo chứng`,
+      summary: `Người mua kiểm tra lại tổng giá trị (và tỷ giá VND nếu có), sau đó ký xác nhận bằng ví Varial để khóa ${assetCode} an toàn.`,
       protectionHighlight:
-        "Tài sản ký quỹ nằm tại địa chỉ hợp đồng thông minh Soroban — không bên nào có thể rút trái quy trình.",
-      stellarAction: "Soroban fund() + Coordinator Auth",
+        "Tiền nằm trung lập trong hợp đồng thông minh — không bên nào có thể rút trái quy trình.",
+      techSummary: `Giao dịch Soroban (hàm fund) trên mạng ${policy.network ?? "TESTNET"} với phí mạng ~0,1 XLM.`,
       icon: Lock,
     },
     {
       step: 4,
-      code: "BƯỚC 04 • SHIPPED -> INSPECTING",
+      label: "BƯỚC 04 • GIAO HÀNG & HẬU KIỂM",
       actor: "Người bán & Vận chuyển",
-      title: `Khai vận đơn trong ${formatDurationVi(policy.ship_window)} & Hậu kiểm ${formatDurationVi(policy.inspection)}`,
+      title: `Gửi hàng trong ${formatDurationVi(policy.ship_window)} & Hậu kiểm ${inspectionLabel}`,
       summary:
-        "Người bán khai báo mã vận đơn outbound. Khi trạng thái giao nhận đạt Delivered, đồng hồ đếm ngược hậu kiểm tự động kích hoạt.",
+        "Người bán khai báo mã vận đơn sau khi tiền đã khóa. Khi đơn hàng được xác nhận đã giao, đồng hồ hậu kiểm tự động kích hoạt.",
       protectionHighlight:
-        "Thời điểm giao hàng và hạn chót hậu kiểm được đồng bộ lên sổ cái để tính quyền khiếu nại chính xác.",
-      stellarAction: "shipped() -> delivered() on Soroban",
+        "Thời điểm giao hàng và hạn chót hậu kiểm được ghi nhận minh bạch để bảo vệ cả hai bên.",
+      techSummary: "Trạng thái chuyển đổi từ Shipped sang Inspecting kèm mốc deadline trên sổ cái.",
       icon: Truck,
     },
     {
       step: 5,
-      code: "BƯỚC 05 • RELEASED / DISPUTED",
+      label: "BƯỚC 05 • GIẢI NGÂN / PHÂN XỬ",
       actor: "Người mua / Trọng tài",
-      title: "Giải ngân 100% hoặc Phân xử tranh chấp",
+      title: "Giải ngân 100% hoặc Phân xử khiếu nại",
       summary:
-        "Người mua hài lòng ký lệnh release để giải ngân ngay. Nếu hàng lỗi/sai cam kết, một bên ký dispute trước deadline để đóng băng và nộp chứng cứ SHA-256.",
+        "Người mua hài lòng xác nhận giải ngân ngay. Nếu hàng lỗi hoặc sai mô tả, một bên mở khiếu nại trước hạn để đóng băng tiền và nộp bằng chứng.",
       protectionHighlight:
-        "Hỗ trợ hoàn 100%, giải ngân 100%, chia tỷ lệ hoặc luồng trả hàng ReturnRequired có giám sát.",
-      stellarAction: "release() / dispute() / decide()",
+        "Hỗ trợ hoàn tiền 100%, giải ngân 100%, chia tiền theo tỷ lệ hoặc yêu cầu trả hàng có giám sát.",
+      techSummary: "Thực thi lệnh release / dispute / decide on-chain và xuất biên nhận đối chiếu.",
       icon: Clock,
+    },
+  ];
+
+  const rolePerspectives: Array<{
+    id: RoleTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    headline: string;
+    points: string[];
+    ctaLabel: string;
+    ctaHref: string;
+    requiresAuth?: boolean;
+  }> = [
+    {
+      id: "buyer",
+      label: "Người mua",
+      icon: ShoppingBag,
+      headline: `Khóa ${assetCode} qua ví Varial, an tâm trọn thời gian hậu kiểm`,
+      points: [
+        "Xem trước toàn bộ điều khoản, cam kết và hạn trả hàng trước khi giữ chỗ.",
+        `${assetCode} được giữ an toàn trong hợp đồng bảo chứng — người bán không thể tự ý rút trước khi giao.`,
+        `Có đủ thời gian hậu kiểm (${inspectionLabel}) để xác nhận hài lòng hoặc mở khiếu nại.`,
+        "Có thể yêu cầu hủy để hoàn tiền nếu người bán chưa bàn giao hàng cho đơn vị vận chuyển.",
+      ],
+      ctaLabel: "Tham gia qua mã mời",
+      ctaHref: VPAY_ROUTES.JOIN_ROOT,
+    },
+    {
+      id: "seller",
+      label: "Người bán",
+      icon: Store,
+      headline: "Chỉ gửi hàng khi tiền đã khóa đủ, nhận giải ngân minh bạch",
+      points: [
+        `Tạo điều khoản chuẩn hóa theo ${assetCode} hoặc niêm yết VND quy đổi và gửi liên kết mời.`,
+        "Chỉ đóng gói và khai báo vận đơn sau khi hệ thống xác nhận tiền đã được khóa 100%.",
+        "Mọi mốc giao hàng và đếm ngược hậu kiểm được đồng bộ tự động.",
+        "Hết hạn hậu kiểm không có khiếu nại, tiền ký quỹ đủ điều kiện giải ngân về ví bạn.",
+      ],
+      ctaLabel: user ? "Tạo giao dịch mới" : "Tạo giao dịch mới (cần đăng nhập)",
+      ctaHref: VPAY_ROUTES.APP_TX_NEW,
+      requiresAuth: !user,
+    },
+    {
+      id: "dispute",
+      label: "Phân xử tranh chấp",
+      icon: Gavel,
+      headline: "Hội đồng Cộng đồng & Trọng tài viên phân xử công bằng theo bằng chứng",
+      points: [
+        "Ảnh, video mở kiện hàng và tài liệu đối chất được gắn mã toàn vẹn SHA-256 chống chỉnh sửa.",
+        "Hai bên có thể thương lượng trực tiếp bằng đề xuất chia tiền hoặc hoàn tiền ngay trên đơn.",
+        "Hội đồng Cộng đồng (9 thành viên) rà soát và bỏ phiếu khách quan; Trọng tài viên thực thi phán quyết cuối cùng.",
+        "Hỗ trợ hoàn tiền 100%, giải ngân 100%, chia tiền hoặc trả hàng hoàn tiền có giám sát.",
+      ],
+      ctaLabel: "Xem chính sách khiếu nại",
+      ctaHref: VPAY_ROUTES.POLICIES,
     },
   ];
 
   const currentStepData =
     steps.find((s) => s.step === activeStep) ?? steps[0];
   const ActiveIcon = currentStepData.icon;
+  const activeRoleData =
+    rolePerspectives.find((r) => r.id === activeRole) ?? rolePerspectives[0];
+  const ActiveRoleIcon = activeRoleData.icon;
+
+  const handleStepKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+      nextIdx = (idx + 1) % steps.length;
+    } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+      nextIdx = (idx - 1 + steps.length) % steps.length;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = steps.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setActiveStep(steps[nextIdx].step);
+      stepTabRefs.current[nextIdx]?.focus();
+    }
+  };
 
   return (
-    <div className="space-y-16">
+    <div className="space-y-14">
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-vpay-emerald">
-              Quy trình tương tác 5 bước
+              Quy trình tương tác 5 giai đoạn
             </span>
             <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
-              Dòng tiền &amp; trạng thái hợp đồng Soroban qua từng giai đoạn
+              Dòng tiền &amp; trạng thái giao dịch qua từng bước
             </h2>
           </div>
           <p className="text-sm text-vpay-muted">
-            Tham số trực tiếp theo Policy v{policy.version} ({policy.network ?? "TESTNET"}).
+            Tài sản mặc định: <strong className="text-vpay-ink">{assetCode}</strong> • Phiên bản quy chế v{policy.version}
           </p>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="space-y-2.5 lg:col-span-5">
-            {steps.map((item) => {
+          <div
+            className="space-y-2.5 lg:col-span-5"
+            role="tablist"
+            aria-label="5 giai đoạn giao dịch ký quỹ"
+          >
+            {steps.map((item, idx) => {
               const Icon = item.icon;
               const isSelected = item.step === activeStep;
               return (
                 <button
                   key={item.step}
+                  ref={(el) => {
+                    stepTabRefs.current[idx] = el;
+                  }}
+                  id={`hiw-tab-${item.step}`}
                   type="button"
+                  role="tab"
+                  tabIndex={isSelected ? 0 : -1}
+                  aria-selected={isSelected}
+                  aria-controls="hiw-step-panel"
                   onClick={() => setActiveStep(item.step)}
+                  onKeyDown={(e) => handleStepKeyDown(e, idx)}
                   className={cn(
-                    "flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all",
+                    "flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all motion-reduce:transition-none",
                     isSelected
                       ? "border-primary bg-primary text-white shadow-elevated"
                       : "border-border bg-surface-lowest text-vpay-ink hover:border-vpay-outline hover:bg-surface-low/60"
@@ -197,19 +248,19 @@ export function HowItWorksInteractive() {
                     <Icon className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span
                         className={cn(
                           "font-mono-tabular text-[11px] font-semibold uppercase tracking-wider",
                           isSelected ? "text-vpay-lime" : "text-vpay-emerald"
                         )}
                       >
-                        {item.code}
+                        {item.label}
                       </span>
                       <span
                         className={cn(
-                          "text-[11px]",
-                          isSelected ? "text-white/70" : "text-vpay-muted"
+                          "text-xs",
+                          isSelected ? "text-white/75" : "text-vpay-muted"
                         )}
                       >
                         {item.actor}
@@ -222,8 +273,13 @@ export function HowItWorksInteractive() {
             })}
           </div>
 
-          <div className="lg:col-span-7">
-            <Card className="flex h-full flex-col justify-between rounded-2xl border-border bg-surface-lowest p-6 shadow-elevated sm:p-8">
+          <div
+            id="hiw-step-panel"
+            role="tabpanel"
+            aria-labelledby={`hiw-tab-${currentStepData.step}`}
+            className="lg:col-span-7"
+          >
+            <Card className="flex h-full flex-col justify-between rounded-xl border-border bg-surface-lowest p-6 shadow-elevated sm:p-8">
               <div className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -231,7 +287,7 @@ export function HowItWorksInteractive() {
                       <ActiveIcon className="h-6 w-6" />
                     </div>
                     <div>
-                      <Badge variant="emerald">{currentStepData.code}</Badge>
+                      <Badge variant="emerald">{currentStepData.label}</Badge>
                       <h3 className="mt-1 text-xl font-bold text-vpay-ink">
                         {currentStepData.title}
                       </h3>
@@ -260,21 +316,9 @@ export function HowItWorksInteractive() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-surface-low p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-vpay-ink">
-                      <Terminal className="h-4 w-4 text-vpay-emerald" />
-                      <span>Hành động API / Soroban</span>
-                    </div>
-                    <code className="font-mono-tabular rounded-md bg-surface-lowest px-2.5 py-1 text-xs font-semibold text-vpay-emerald-deep ring-1 ring-border">
-                      {currentStepData.stellarAction}
-                    </code>
-                  </div>
-                  <p className="mt-2 text-xs text-vpay-muted">
-                    Tất cả giao dịch sử dụng USDC / XLM trên Stellar Testnet và chữ ký
-                    Varial SEP-53, giúp kiểm chứng độc lập trên Stellar Explorer.
-                  </p>
-                </div>
+                <TechDetails summary="Chi tiết kỹ thuật bước này">
+                  {currentStepData.techSummary}
+                </TechDetails>
               </div>
 
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
@@ -283,6 +327,7 @@ export function HowItWorksInteractive() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="min-h-9"
                     disabled={activeStep === 1}
                     onClick={() => setActiveStep((prev) => Math.max(1, prev - 1))}
                   >
@@ -292,6 +337,7 @@ export function HowItWorksInteractive() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="min-h-9"
                     disabled={activeStep === steps.length}
                     onClick={() =>
                       setActiveStep((prev) => Math.min(steps.length, prev + 1))
@@ -312,79 +358,66 @@ export function HowItWorksInteractive() {
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <SharedTransactionTimeline
           currentStatus="Inspecting"
-          txCode="SOROBAN-FLOW"
+          txCode="VPAY-FLOW"
           compact
         />
       </section>
 
-      <section className="border-y border-border bg-surface-low py-16">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="mb-8 max-w-2xl">
-            <span className="text-xs font-semibold uppercase tracking-wider text-vpay-emerald">
-              Quyền lợi từng vai trò
-            </span>
-            <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
-              Cân bằng lợi ích giữa Người mua, Người bán &amp; Trọng tài
-            </h2>
+      <section className="border-y border-border bg-surface-low py-14">
+        <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+            <div className="max-w-2xl">
+              <span className="text-xs font-semibold uppercase tracking-wider text-vpay-emerald">
+                Quyền lợi từng vai trò
+              </span>
+              <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-vpay-ink sm:text-3xl">
+                Cân bằng lợi ích giữa Người mua, Người bán &amp; Phân xử
+              </h2>
+            </div>
+
+            <SegmentedTabs<RoleTab>
+              ariaLabel="Chọn góc nhìn vai trò"
+              value={activeRole}
+              onValueChange={setActiveRole}
+              items={rolePerspectives.map((r) => ({
+                value: r.id,
+                label: r.label,
+              }))}
+            />
           </div>
 
-          <Tabs defaultValue="buyer" className="w-full">
-            <TabsList className="grid h-auto w-full grid-cols-1 gap-1 sm:inline-grid sm:w-auto sm:grid-cols-3">
-              {ROLE_PERSPECTIVES.map((role) => {
-                const Icon = role.icon;
-                return (
-                  <TabsTrigger
-                    key={role.id}
-                    value={role.id}
-                    className="gap-2 py-2.5"
+          <Card className="rounded-xl border-border bg-surface-lowest p-6 sm:p-8">
+            <div className="grid gap-8 lg:grid-cols-12 lg:items-center">
+              <div className="space-y-4 lg:col-span-5">
+                <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-surface-low text-vpay-ink">
+                  <ActiveRoleIcon className="h-6 w-6 text-vpay-emerald" />
+                </div>
+                <h3 className="text-xl font-bold text-vpay-ink">
+                  {activeRoleData.headline}
+                </h3>
+                <Button variant="accent" asChild>
+                  <Link href={activeRoleData.ctaHref}>
+                    {activeRoleData.ctaLabel}
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:col-span-7">
+                {activeRoleData.points.map((point) => (
+                  <div
+                    key={point}
+                    className="flex items-start gap-2.5 rounded-xl border border-border bg-surface p-4"
                   >
-                    <Icon className="h-4 w-4" />
-                    {role.label}
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-
-            {ROLE_PERSPECTIVES.map((role) => {
-              const Icon = role.icon;
-              return (
-                <TabsContent key={role.id} value={role.id} className="mt-6">
-                  <Card className="rounded-2xl p-6 sm:p-8">
-                    <div className="grid gap-8 lg:grid-cols-12 lg:items-center">
-                      <div className="space-y-4 lg:col-span-5">
-                        <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-surface-low text-vpay-ink">
-                          <Icon className="h-6 w-6" />
-                        </div>
-                        <h3 className="text-xl font-bold text-vpay-ink">
-                          {role.headline}
-                        </h3>
-                        <Button variant="accent" asChild>
-                          <Link href={role.ctaHref}>
-                            {role.ctaLabel}
-                            <ArrowRight className="h-4 w-4" />
-                          </Link>
-                        </Button>
-                      </div>
-
-                      <div className="grid gap-3 sm:grid-cols-2 lg:col-span-7">
-                        {role.points.map((point) => (
-                          <div
-                            key={point}
-                            className="flex items-start gap-2.5 rounded-xl border border-border bg-surface p-4"
-                          >
-                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
-                            <p className="text-sm leading-relaxed text-vpay-ink">
-                              {point}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </Card>
-                </TabsContent>
-              );
-            })}
-          </Tabs>
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
+                    <p className="text-sm leading-relaxed text-vpay-ink">
+                      {point}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Card>
         </div>
       </section>
     </div>

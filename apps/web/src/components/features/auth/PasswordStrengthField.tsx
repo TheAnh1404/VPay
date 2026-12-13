@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Check, Eye, EyeOff, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PASSWORD_LENGTH_HINT } from "@/lib/password";
 import { cn } from "@/lib/utils";
 
 interface PasswordStrengthFieldProps {
@@ -14,11 +15,12 @@ interface PasswordStrengthFieldProps {
   placeholder?: string;
   showStrength?: boolean;
   error?: string;
+  autoComplete?: string;
 }
 
 export function evaluatePasswordStrength(password: string) {
   const checks = [
-    { id: "len", label: "Ít nhất 8 ký tự", passed: password.length >= 8 },
+    { id: "len", label: "Ít nhất 9 ký tự", passed: password.length >= 9 },
     {
       id: "case",
       label: "Có chữ hoa và chữ thường",
@@ -38,8 +40,8 @@ export function evaluatePasswordStrength(password: string) {
   let textColor = "text-vpay-muted";
 
   if (password.length > 0) {
-    if (score <= 1) {
-      label = "Yếu";
+    if (score <= 1 || password.length < 9) {
+      label = password.length < 9 ? "Chưa đủ 9 ký tự" : "Yếu";
       barColor = "bg-vpay-danger";
       textColor = "text-vpay-danger";
     } else if (score === 2) {
@@ -65,13 +67,17 @@ export function PasswordStrengthField({
   label,
   value,
   onChange,
-  placeholder = "Nhập mật khẩu",
+  placeholder = "Nhập mật khẩu (tối thiểu 9 ký tự)",
   showStrength = false,
   error,
+  autoComplete,
 }: PasswordStrengthFieldProps) {
   const [visible, setVisible] = useState(false);
 
   const strength = useMemo(() => evaluatePasswordStrength(value), [value]);
+  const errorId = error ? `${id}-error` : undefined;
+  const hintId = showStrength ? `${id}-hint` : undefined;
+  const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
 
   return (
     <div className="space-y-2">
@@ -91,15 +97,18 @@ export function PasswordStrengthField({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
+          autoComplete={autoComplete}
+          aria-invalid={Boolean(error)}
+          aria-describedby={describedBy}
           className={cn(
-            "pr-10",
+            "pr-11",
             error && "border-vpay-danger focus-visible:ring-vpay-danger"
           )}
         />
         <button
           type="button"
           onClick={() => setVisible((prev) => !prev)}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-vpay-muted hover:bg-surface-low hover:text-vpay-ink"
+          className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-vpay-muted hover:bg-surface-low hover:text-vpay-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={visible ? "Ẩn mật khẩu" : "Hiển thị mật khẩu"}
         >
           {visible ? (
@@ -111,11 +120,14 @@ export function PasswordStrengthField({
       </div>
 
       {error && (
-        <p className="text-xs font-medium text-vpay-danger">{error}</p>
+        <p id={errorId} role="alert" className="text-xs font-medium text-vpay-danger">
+          {error}
+        </p>
       )}
 
       {showStrength && (
-        <div className="space-y-2.5 pt-0.5">
+        <div id={hintId} className="space-y-2.5 pt-0.5">
+          <p className="text-xs text-vpay-muted">{PASSWORD_LENGTH_HINT}</p>
           <div className="grid grid-cols-4 gap-1.5">
             {[1, 2, 3, 4].map((segment) => (
               <div
@@ -130,12 +142,12 @@ export function PasswordStrengthField({
             ))}
           </div>
 
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+          <div className="grid grid-cols-1 gap-x-3 gap-y-1 sm:grid-cols-2">
             {strength.checks.map((item) => (
               <div
                 key={item.id}
                 className={cn(
-                  "flex items-center gap-1.5 text-[11px]",
+                  "flex items-center gap-1.5 text-xs",
                   item.passed ? "text-vpay-emerald-deep" : "text-vpay-muted"
                 )}
               >

@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { PublicHeader } from "@/components/layout/PublicHeader";
 import { PublicFooter } from "@/components/layout/PublicFooter";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { StateDisplay } from "@/components/shared/StateDisplay";
+import { useSession } from "@/components/live/session";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,49 +21,50 @@ const SHOWCASE_STATES: Array<{
 }> = [
   {
     id: "empty",
-    label: "Empty State",
+    label: "Trống",
     httpCode: "200 • Trống",
     usage: "Danh sách giao dịch, thông báo hoặc bộ lọc không có dữ liệu",
   },
   {
     id: "loading",
-    label: "Loading Skeleton",
-    httpCode: "Đang tải",
-    usage: "Chờ ký giao dịch Varial hoặc truy vấn trạng thái hợp đồng Soroban",
+    label: "Đang tải",
+    httpCode: "Skeleton",
+    usage: "Chờ ký giao dịch Varial hoặc truy vấn trạng thái hợp đồng",
   },
   {
     id: "error",
-    label: "Lỗi hệ thống (500)",
+    label: "Lỗi 500",
     httpCode: "500 Error",
-    usage: "Lỗi kết nối máy chủ đối soát hoặc nút mạng Stellar Testnet tạm thời",
+    usage: "Lỗi kết nối máy chủ đối soát hoặc mạng Stellar Testnet tạm thời",
   },
   {
     id: "offline",
-    label: "Mất kết nối (Offline)",
+    label: "Ngoại tuyến",
     httpCode: "Network",
-    usage: "Thiết bị người dùng mất Internet khi đang kiểm tra vận đơn hoặc ký XLM",
+    usage: "Thiết bị mất Internet khi đang kiểm tra vận đơn hoặc ký USDC",
   },
   {
     id: "expired",
-    label: "Phiên hết hạn (Expired)",
+    label: "Hết hạn",
     httpCode: "410 / Timeout",
-    usage: "Thời hạn giữ chỗ (reserved_until) hoặc liên kết mời đã hết hiệu lực",
+    usage: "Thời hạn giữ chỗ hoặc liên kết mời đã hết hiệu lực",
   },
   {
     id: "403",
-    label: "Từ chối truy cập (403)",
+    label: "403",
     httpCode: "403 Forbidden",
-    usage: "Ví Varial không thuộc bên mua, bên bán, trọng tài được giao hoặc quản trị",
+    usage: "Tài khoản không thuộc bên mua, bên bán hoặc người phân xử của đơn",
   },
   {
     id: "404",
-    label: "Không tìm thấy (404)",
+    label: "404",
     httpCode: "404 Not Found",
     usage: "Mã giao dịch hoặc đường dẫn không tồn tại",
   },
 ];
 
 export default function SystemStatesPage() {
+  const { user } = useSession();
   const [selected, setSelected] = useState<StateDisplayVariant>("empty");
   const [simulatedRetryCount, setSimulatedRetryCount] = useState(0);
 
@@ -82,8 +85,7 @@ export default function SystemStatesPage() {
               Thư viện Trạng thái Hệ thống VPay
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-vpay-muted">
-              Toàn bộ trạng thái Empty, Loading Skeleton, Error 500, Offline,
-              Expired, 403 Forbidden và 404 Not Found dùng chung component{" "}
+              Toàn bộ trạng thái Trống, Đang tải, Lỗi hệ thống, Mất kết nối, Hết hạn, Từ chối truy cập (403) và Không tìm thấy (404) dùng chung component{" "}
               <code className="font-mono-tabular font-semibold text-vpay-ink">
                 StateDisplay
               </code>
@@ -92,36 +94,33 @@ export default function SystemStatesPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" asChild>
+            <Button variant="outline" size="sm" className="min-h-9" asChild>
               <Link href="/duong-dan-khong-ton-tai-404">Xem trang 404 thật</Link>
             </Button>
-            <Button variant="default" size="sm" asChild>
+            <Button variant="default" size="sm" className="min-h-9" asChild>
               <Link href={VPAY_ROUTES.DESIGN_SYSTEM}>Xem Design System</Link>
             </Button>
           </div>
         </div>
 
-        <Card>
+        <Card className="rounded-xl">
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Chọn trạng thái để xem thử</CardTitle>
             <CardDescription>
-              Mọi trạng thái giữ nguyên thông điệp bảo vệ: XLM trong hợp đồng Soroban vẫn an toàn khi gián đoạn kết nối
+              Mọi trạng thái giữ nguyên thông điệp bảo vệ: USDC trong hợp đồng ký quỹ vẫn an toàn khi gián đoạn kết nối
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            <div className="flex flex-wrap gap-2">
-              {SHOWCASE_STATES.map((st) => (
-                <Button
-                  key={st.id}
-                  type="button"
-                  size="sm"
-                  variant={selected === st.id ? "default" : "outline"}
-                  onClick={() => setSelected(st.id)}
-                >
-                  {st.label}
-                </Button>
-              ))}
-            </div>
+            <SegmentedTabs<StateDisplayVariant>
+              ariaLabel="Chọn biến thể trạng thái để xem thử"
+              size="sm"
+              value={selected}
+              onValueChange={setSelected}
+              items={SHOWCASE_STATES.map((st) => ({
+                value: st.id,
+                label: st.label,
+              }))}
+            />
 
             <StateDisplay
               variant={selected}
@@ -130,8 +129,8 @@ export default function SystemStatesPage() {
                   ? () => setSimulatedRetryCount((c) => c + 1)
                   : undefined
               }
-              secondaryActionLabel="Về trang tổng quan"
-              secondaryActionHref={VPAY_ROUTES.APP_DASHBOARD}
+              secondaryActionLabel={user ? "Về trang tổng quan" : "Về trang chủ"}
+              secondaryActionHref={user ? VPAY_ROUTES.APP_DASHBOARD : VPAY_ROUTES.HOME}
             />
 
             {simulatedRetryCount > 0 && (

@@ -24,15 +24,17 @@ interface AuthSplitShellProps {
 }
 
 const AUTH_NAV_SHORTCUTS = [
-  { label: "Thiết lập Testnet", href: VPAY_ROUTES.ONBOARDING },
+  { label: "Thiết lập ví", href: VPAY_ROUTES.ONBOARDING },
   { label: "Khôi phục ví", href: VPAY_ROUTES.RECOVERY },
+  { label: "Trợ giúp", href: VPAY_ROUTES.HELP },
+  { label: "Chính sách", href: VPAY_ROUTES.POLICIES },
 ];
 
 export function AuthSplitShell({
   children,
-  badgeText = "Stellar Testnet",
-  asideTitle = "Một tài khoản để mua và bán trên VPay.",
-  asideDescription = "Người bán tạo giao dịch và gửi lời mời. Người mua xem điều khoản, xác nhận và ký quỹ bằng ví Varial.",
+  badgeText = "Ký quỹ an toàn USDC • Stellar Testnet",
+  asideTitle = "Một tài khoản để mua và bán an toàn trên VPay.",
+  asideDescription = "Người bán tạo giao dịch và gửi lời mời. Người mua xem điều khoản, khóa tiền ký quỹ và chỉ giải ngân khi đã hài lòng với hàng nhận.",
   maxWidthClass = "max-w-md",
 }: AuthSplitShellProps) {
   const pathname = usePathname();
@@ -55,15 +57,15 @@ export function AuthSplitShell({
               <span className="block text-lg font-bold leading-none tracking-tight text-white">
                 VPay
               </span>
-              <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-wider text-vpay-lime">
-                Stellar Escrow
+              <span className="mt-0.5 block text-[11px] font-semibold uppercase tracking-wider text-vpay-lime">
+                Escrow Platform
               </span>
             </div>
           </Link>
 
           <Link
             href={VPAY_ROUTES.HOME}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/10"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/10"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Trang chủ
@@ -75,9 +77,9 @@ export function AuthSplitShell({
             {badgeText}
           </Badge>
 
-          <h1 className="text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
+          <p className="text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
             {asideTitle}
-          </h1>
+          </p>
 
           <p className="text-sm leading-relaxed text-white/75">
             {asideDescription}
@@ -88,10 +90,10 @@ export function AuthSplitShell({
               <WalletCards className="mt-0.5 h-4 w-4 shrink-0 text-vpay-lime" />
               <div>
                 <p className="text-xs font-semibold text-white">
-                  Xác nhận giao dịch trong ví Varial
+                  Đăng nhập Email hoặc ví Varial
                 </p>
-                <p className="mt-0.5 text-[11px] text-white/65">
-                  Bạn dùng ví của mình để ký liên kết tài khoản và xác nhận giao dịch trên Stellar Testnet.
+                <p className="mt-0.5 text-xs text-white/70">
+                  Dùng tài khoản Email để quản lý giao dịch và liên kết nhiều ví Varial, hoặc đăng nhập trực tiếp bằng ví.
                 </p>
               </div>
             </div>
@@ -100,43 +102,43 @@ export function AuthSplitShell({
               <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald-soft" />
               <div>
                 <p className="text-xs font-semibold text-white">
-                  Tài sản XLM trên mạng Test SDF Network
+                  Ký quỹ USDC, hỗ trợ định giá VND
                 </p>
-                <p className="mt-0.5 text-[11px] text-white/65">
-                  Phí nền tảng 0 XLM, hậu kiểm mặc định 72 giờ và đối soát trực tiếp trên Soroban.
+                <p className="mt-0.5 text-xs text-white/70">
+                  Phí nền tảng 0%, hậu kiểm mặc định 72 giờ và minh bạch trạng thái giữ tiền từ lúc khóa đến khi giải ngân.
                 </p>
               </div>
             </div>
           </div>
 
           <div className="rounded-xl border border-vpay-emerald/30 bg-vpay-emerald/10 p-4">
-            <div className="flex items-center justify-between text-[11px]">
+            <div className="flex items-center justify-between text-xs">
               <span className="font-semibold uppercase tracking-wider text-vpay-emerald-soft">
-                Giao thức bảo chứng
+                Bảo chứng tự động
               </span>
               <span className="inline-flex items-center gap-1 font-medium text-vpay-lime">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Soroban Testnet
+                Stellar Testnet
               </span>
             </div>
             <div className="mt-2 flex items-baseline justify-between gap-2">
               <span className="text-xs font-medium text-white/90">
-                Xác thực chữ ký Ed25519
+                Không giữ khóa bí mật ví
               </span>
               <span className="inline-flex items-center gap-1 font-mono-tabular text-xs font-bold text-white">
                 <Lock className="h-3 w-3 text-vpay-lime" />
-                SEP-53
+                Non-custodial
               </span>
             </div>
           </div>
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center gap-4 border-t border-white/10 pt-5 text-xs text-white/65">
+        <div className="relative z-10 flex flex-wrap items-center gap-4 border-t border-white/10 pt-5 text-xs text-white/70">
           <Link href={VPAY_ROUTES.HOW_IT_WORKS} className="hover:text-white">
             Cơ chế ký quỹ
           </Link>
           <Link href={VPAY_ROUTES.PRICING} className="hover:text-white">
-            Biểu phí XLM
+            Biểu phí
           </Link>
           <Link href={VPAY_ROUTES.HELP} className="hover:text-white">
             Trợ giúp
@@ -157,7 +159,7 @@ export function AuthSplitShell({
           </Link>
           <Link
             href={VPAY_ROUTES.HOME}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-vpay-muted hover:text-vpay-ink"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-vpay-muted hover:bg-surface-low hover:text-vpay-ink"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Về trang chủ
@@ -169,7 +171,10 @@ export function AuthSplitShell({
         </main>
 
         <footer className="border-t border-border/80 bg-surface-lowest/80 px-4 py-3 sm:px-6">
-          <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px]">
+          <nav
+            aria-label="Liên kết tài khoản"
+            className="mx-auto flex max-w-2xl flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs"
+          >
             {AUTH_NAV_SHORTCUTS.map((item) => {
               const active = pathname === item.href;
               return (
@@ -177,7 +182,7 @@ export function AuthSplitShell({
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    "rounded-md px-2 py-0.5 font-medium transition-colors",
+                    "inline-flex min-h-9 items-center rounded-lg px-2.5 py-1 font-medium transition-colors",
                     active
                       ? "bg-primary text-vpay-lime"
                       : "text-vpay-muted hover:bg-surface-low hover:text-vpay-ink"
@@ -187,7 +192,7 @@ export function AuthSplitShell({
                 </Link>
               );
             })}
-          </div>
+          </nav>
         </footer>
       </div>
     </div>

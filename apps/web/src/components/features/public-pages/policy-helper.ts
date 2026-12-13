@@ -6,7 +6,7 @@ import type { LivePolicy } from "@/types/vpay";
 
 export const FALLBACK_POLICY: LivePolicy = {
   network: "TESTNET",
-  asset: "XLM",
+  asset: "USDC",
   fee: "0",
   demo: true,
   version: 1,
