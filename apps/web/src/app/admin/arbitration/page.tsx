@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <AdminShell
       pageTitle="Phân công Trọng tài viên"
-      pageSubtitle="Gán người phân xử (assign) cho các hồ sơ Disputed và ReturnDisputed"
+      pageSubtitle="Gán Trọng tài viên xử lý các hồ sơ Khiếu nại và Khiếu nại hàng hoàn"
     >
       <AdminDealsView mode="arbitration" />
     </AdminShell>

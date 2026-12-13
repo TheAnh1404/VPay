@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   Card,
   CardContent,
@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { label as phaseLabel } from "@/components/live/model";
+import { phaseLabel } from "@/lib/terminology";
 import {
   isDisputePhase,
   isTerminalPhase,
@@ -28,6 +28,8 @@ export function AdminOpsCharts({
   network = "TESTNET",
   logistics = "simulated",
 }: AdminOpsChartsProps) {
+  const [activeSegment, setActiveSegment] = useState<string | null>(null);
+
   const totalDeals = totals.reduce((sum, item) => sum + item.n, 0);
   const disputedCount = totals
     .filter((t) => isDisputePhase(t.phase))
@@ -42,19 +44,22 @@ export function AdminOpsCharts({
 
   const segments = [
     {
+      key: "normal",
       label: "Đang vận hành bình thường",
       count: activeNormalCount,
-      color: "#16865b",
+      color: "var(--vpay-emerald)",
     },
     {
-      label: "Tranh chấp / Hoàn hàng",
+      key: "disputed",
+      label: "Khiếu nại / Hoàn hàng",
       count: disputedCount,
-      color: "#ba1a1a",
+      color: "var(--vpay-error)",
     },
     {
+      key: "settled",
       label: "Đã tất toán / Hủy",
       count: settledCount,
-      color: "#151719",
+      color: "var(--vpay-primary)",
     },
   ].map((s) => ({
     ...s,
@@ -62,6 +67,10 @@ export function AdminOpsCharts({
   }));
 
   const maxCount = Math.max(1, ...totals.map((t) => t.n));
+  const hovered = segments.find((s) => s.key === activeSegment) ?? null;
+  const donutSummary = segments
+    .map((s) => `${s.label}: ${s.count} (${s.percent}%)`)
+    .join(", ");
 
   return (
     <div className="grid gap-4 lg:grid-cols-3">
@@ -73,15 +82,15 @@ export function AdminOpsCharts({
               Phân bổ giao dịch theo 15 pha hợp đồng Soroban
             </CardTitle>
             <CardDescription>
-              Dữ liệu trực tiếp từ <code className="font-mono-tabular">/api/v1/admin/dashboard</code>
+              Tổng hợp số lượng hợp đồng ký quỹ theo từng giai đoạn vận hành.
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
-            <Badge variant="emerald" className="font-mono-tabular text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="emerald" className="font-mono-tabular text-xs">
               Stellar {network}
             </Badge>
-            <Badge variant="outline" className="font-mono-tabular text-[11px]">
-              Logistics: {logistics}
+            <Badge variant="outline" className="font-mono-tabular text-xs">
+              Giao nhận: {logistics === "relay" ? "Cầu nối hãng" : "Mô phỏng"}
             </Badge>
           </div>
         </CardHeader>
@@ -94,10 +103,10 @@ export function AdminOpsCharts({
           ) : (
             <div className="space-y-2.5">
               {totals.map((row) => {
-                const widthPct = Math.max(
-                  4,
-                  Math.round((row.n / maxCount) * 100)
-                );
+                const widthPct =
+                  row.n > 0
+                    ? Math.max(4, Math.round((row.n / maxCount) * 100))
+                    : 0;
                 const barColor = isDisputePhase(row.phase)
                   ? "bg-vpay-danger"
                   : isTerminalPhase(row.phase)
@@ -106,7 +115,7 @@ export function AdminOpsCharts({
 
                 return (
                   <div key={row.phase} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-vpay-ink">
                         {phaseLabel(row.phase)}{" "}
                         <span className="font-mono-tabular text-[11px] text-vpay-muted">
@@ -117,11 +126,20 @@ export function AdminOpsCharts({
                         {row.n}
                       </span>
                     </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-low">
-                      <div
-                        className={`h-full rounded-full transition-all ${barColor}`}
-                        style={{ width: `${widthPct}%` }}
-                      />
+                    <div
+                      className="h-2.5 w-full overflow-hidden rounded-full bg-surface-low"
+                      role="progressbar"
+                      aria-valuenow={row.n}
+                      aria-valuemin={0}
+                      aria-valuemax={maxCount}
+                      aria-label={`${phaseLabel(row.phase)}: ${row.n} giao dịch`}
+                    >
+                      {widthPct > 0 && (
+                        <div
+                          className={`h-full rounded-full transition-all ${barColor}`}
+                          style={{ width: `${widthPct}%` }}
+                        />
+                      )}
                     </div>
                   </div>
                 );
@@ -146,14 +164,22 @@ export function AdminOpsCharts({
         </CardHeader>
 
         <CardContent className="flex flex-col items-center justify-between gap-4">
-          <div className="relative flex h-40 w-40 items-center justify-center">
-            <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+          <div className="relative flex h-44 w-44 items-center justify-center">
+            <svg
+              viewBox="0 0 120 120"
+              role="img"
+              aria-label={`Biểu đồ cơ cấu ${totalDeals} giao dịch: ${donutSummary}`}
+              className="h-full w-full -rotate-90"
+            >
+              <title>
+                Cơ cấu {totalDeals} giao dịch ({donutSummary})
+              </title>
               <circle
                 cx="60"
                 cy="60"
                 r="46"
                 fill="none"
-                stroke="#eff4ff"
+                stroke="var(--vpay-surface-low)"
                 strokeWidth="14"
               />
               {(() => {
@@ -162,55 +188,102 @@ export function AdminOpsCharts({
                 let offset = 0;
                 return segments.map((seg) => {
                   const dash = (seg.count / totalDeals) * circumference;
-                  const el = (
+                  const currentOffset = offset;
+                  offset += dash;
+                  if (seg.count <= 0) return null;
+                  const isActive = activeSegment === seg.key;
+                  return (
                     <circle
-                      key={seg.label}
+                      key={seg.key}
                       cx="60"
                       cy="60"
                       r="46"
                       fill="none"
                       stroke={seg.color}
-                      strokeWidth="14"
-                      strokeDasharray={`${dash} ${circumference - dash}`}
-                      strokeDashoffset={-offset}
-                    />
+                      strokeWidth={isActive ? 17 : 14}
+                      strokeDasharray={`${dash} ${Math.max(0, circumference - dash)}`}
+                      strokeDashoffset={-currentOffset}
+                      onClick={() =>
+                        setActiveSegment((prev) =>
+                          prev === seg.key ? null : seg.key
+                        )
+                      }
+                      onMouseEnter={() => setActiveSegment(seg.key)}
+                      onMouseLeave={() => setActiveSegment(null)}
+                      className="cursor-pointer transition-all"
+                    >
+                      <title>
+                        {seg.label}: {seg.count} ({seg.percent}%)
+                      </title>
+                    </circle>
                   );
-                  offset += dash;
-                  return el;
                 });
               })()}
             </svg>
-            <div className="absolute text-center">
+            <div className="pointer-events-none absolute text-center">
               <div className="font-mono-tabular text-2xl font-bold text-vpay-ink">
-                {totalDeals}
+                {hovered ? hovered.count : totalDeals}
               </div>
-              <div className="text-[11px] font-medium text-vpay-muted">
-                Tổng giao dịch
+              <div className="max-w-[92px] truncate text-[11px] font-medium text-vpay-muted">
+                {hovered ? `${hovered.percent}%` : "Tổng giao dịch"}
               </div>
             </div>
           </div>
 
-          <div className="w-full space-y-2">
-            {segments.map((item) => (
-              <div
-                key={item.label}
-                className="flex items-center justify-between text-xs"
-              >
-                <span className="flex items-center gap-2 text-vpay-ink">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: item.color }}
-                  />
-                  {item.label}
-                </span>
-                <span className="font-mono-tabular font-semibold text-vpay-ink">
-                  {item.count}{" "}
-                  <span className="font-normal text-vpay-muted">
-                    ({item.percent}%)
+          <div
+            role="status"
+            aria-live="polite"
+            className="min-h-8 w-full rounded-lg border border-border bg-surface-low/60 px-3 py-1.5 text-center text-xs text-vpay-ink"
+          >
+            {hovered ? (
+              <span>
+                <strong>{hovered.label}:</strong> {hovered.count} giao dịch (
+                {hovered.percent}%)
+              </span>
+            ) : (
+              <span className="text-vpay-muted">
+                Di chuột hoặc chạm vào mục để xem chi tiết tỷ trọng
+              </span>
+            )}
+          </div>
+
+          <div className="w-full space-y-1.5">
+            {segments.map((item) => {
+              const isActive = activeSegment === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() =>
+                    setActiveSegment((prev) =>
+                      prev === item.key ? null : item.key
+                    )
+                  }
+                  onMouseEnter={() => setActiveSegment(item.key)}
+                  onMouseLeave={() => setActiveSegment(null)}
+                  onFocus={() => setActiveSegment(item.key)}
+                  onBlur={() => setActiveSegment(null)}
+                  className={`flex min-h-9 w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
+                    isActive ? "bg-surface-low font-medium" : "hover:bg-surface-low/60"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 text-vpay-ink">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    {item.label}
                   </span>
-                </span>
-              </div>
-            ))}
+                  <span className="font-mono-tabular font-semibold text-vpay-ink">
+                    {item.count}{" "}
+                    <span className="font-normal text-vpay-muted">
+                      ({item.percent}%)
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </CardContent>
       </Card>
