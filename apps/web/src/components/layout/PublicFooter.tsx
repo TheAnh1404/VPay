@@ -15,29 +15,29 @@ export function PublicFooter() {
                 <ShieldCheck className="h-4 w-4" />
               </span>
               <span className="text-base font-bold tracking-tight text-vpay-ink">
-                VPay Escrow Protocol
+                VPay Escrow
               </span>
             </div>
             <p className="max-w-md text-sm leading-relaxed text-vpay-muted">
-              Nền tảng ký quỹ giao dịch hàng hóa sử dụng ví Varial (SEP-53) và
-              hợp đồng thông minh Soroban trên mạng lưới Stellar Testnet. Bảo
-              vệ minh bạch quyền lợi người mua và người bán.
+              Nền tảng ký quỹ thương mại sử dụng ví Varial trên mạng lưới Stellar
+              Testnet. Tiền thanh toán bằng USDC được bảo vệ minh bạch và chỉ giải
+              ngân khi điều kiện giao dịch hoàn tất.
             </p>
             <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium text-vpay-muted">
               <span className="inline-flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5 text-vpay-emerald" />
-                Ký quỹ USDC &amp; XLM on-chain
+                Ký quỹ USDC an toàn
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Globe className="h-3.5 w-3.5 text-vpay-emerald" />
-                Stellar Testnet • Soroban
+                Hỗ trợ VND • Stellar Testnet
               </span>
             </div>
           </div>
 
           <div className="space-y-2.5">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-              Nền tảng & Chính sách
+              Nền tảng &amp; Hướng dẫn
             </h4>
             <ul className="space-y-2 text-sm text-vpay-ink">
               <li>
@@ -69,15 +69,7 @@ export function PublicFooter() {
                   href={VPAY_ROUTES.POLICIES}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Chính sách & Trọng tài
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href={VPAY_ROUTES.DESIGN_SYSTEM}
-                  className="hover:text-vpay-emerald hover:underline"
-                >
-                  Hệ thống thiết kế VPay
+                  Chính sách &amp; Bảo vệ
                 </Link>
               </li>
             </ul>
@@ -85,15 +77,23 @@ export function PublicFooter() {
 
           <div className="space-y-2.5">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-              Sản phẩm & Luồng giao dịch
+              Giao dịch &amp; Tham gia
             </h4>
             <ul className="space-y-2 text-sm text-vpay-ink">
               <li>
                 <Link
-                  href={VPAY_ROUTES.APP_DASHBOARD}
+                  href={VPAY_ROUTES.JOIN_ROOT}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Bảng điều khiển người dùng
+                  Tham gia qua mã mời
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href={VPAY_ROUTES.TESTNET}
+                  className="hover:text-vpay-emerald hover:underline"
+                >
+                  Chuẩn bị ví Testnet
                 </Link>
               </li>
               <li>
@@ -106,34 +106,10 @@ export function PublicFooter() {
               </li>
               <li>
                 <Link
-                  href={VPAY_ROUTES.JOIN_ROOT}
+                  href={VPAY_ROUTES.APP_DASHBOARD}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Tham gia qua mã mời
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href={VPAY_ROUTES.APP_FINANCE}
-                  className="hover:text-vpay-emerald hover:underline"
-                >
-                  Ví &amp; biên nhận Stellar
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href="/testnet"
-                  className="hover:text-vpay-emerald hover:underline"
-                >
-                  Chuẩn bị ví Testnet USDC
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href={VPAY_ROUTES.LOGIN}
-                  className="hover:text-vpay-emerald hover:underline"
-                >
-                  Đăng nhập bằng Varial
+                  Bảng điều khiển
                 </Link>
               </li>
             </ul>
@@ -141,39 +117,39 @@ export function PublicFooter() {
 
           <div className="space-y-2.5">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-              Vận hành & Trọng tài
+              Tài khoản &amp; Ví
             </h4>
             <ul className="space-y-2 text-sm text-vpay-ink">
               <li>
                 <Link
-                  href={VPAY_ROUTES.APP_SELLER_ORDERS}
+                  href={VPAY_ROUTES.LOGIN}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Đơn hàng Người bán
+                  Đăng nhập
                 </Link>
               </li>
               <li>
                 <Link
-                  href={VPAY_ROUTES.APP_DISPUTES}
+                  href={VPAY_ROUTES.REGISTER}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Khiếu nại & hoàn hàng
+                  Tạo tài khoản
                 </Link>
               </li>
               <li>
                 <Link
-                  href={VPAY_ROUTES.ARBITRATION_CASES}
+                  href={VPAY_ROUTES.ONBOARDING}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Cổng Trọng tài viên
+                  Hướng dẫn thiết lập ví
                 </Link>
               </li>
               <li>
                 <Link
-                  href={VPAY_ROUTES.ADMIN_DASHBOARD}
+                  href={VPAY_ROUTES.RECOVERY}
                   className="hover:text-vpay-emerald hover:underline"
                 >
-                  Cổng Quản trị vận hành
+                  Khôi phục truy cập
                 </Link>
               </li>
             </ul>
@@ -184,17 +160,11 @@ export function PublicFooter() {
 
         <div className="flex flex-col items-start justify-between gap-3 text-xs text-vpay-muted sm:flex-row sm:items-center">
           <p>
-            © 2026 VPay Escrow. Giao thức ký quỹ USDC &amp; XLM bảo vệ thanh toán hai chiều
-            trên Stellar Testnet.
+            © 2026 VPay Escrow. Giao thức ký quỹ USDC &amp; VND bảo vệ thanh toán hai
+            chiều trên Stellar Testnet.
           </p>
           <div className="flex flex-wrap items-center gap-4 font-mono-tabular">
-            <Link
-              href={VPAY_ROUTES.STATES_SHOWCASE}
-              className="hover:text-vpay-ink hover:underline"
-            >
-              Trạng thái hệ thống
-            </Link>
-            <span>Powered by Stellar • Soroban Testnet</span>
+            <span>Stellar Testnet • USDC &amp; VND Escrow</span>
           </div>
         </div>
       </div>

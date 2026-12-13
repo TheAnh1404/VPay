@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Bell, CheckCheck, Settings } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { formatRelativeUnixVi } from "@/lib/formatters";
 import { safeInternalHref, VPAY_ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -20,7 +21,7 @@ interface NotificationBellPopoverProps {
 
 export function NotificationBellPopover({
   inboxHref = VPAY_ROUTES.APP_NOTIFICATIONS,
-  settingsHref = VPAY_ROUTES.APP_SETTINGS,
+  settingsHref = `${VPAY_ROUTES.APP_SETTINGS}#notifications`,
   darkSurface = false,
 }: NotificationBellPopoverProps) {
   const router = useRouter();
@@ -28,6 +29,7 @@ export function NotificationBellPopover({
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"ALL" | "UNREAD">("ALL");
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -40,7 +42,10 @@ export function NotificationBellPopover({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -77,6 +82,7 @@ export function NotificationBellPopover({
   return (
     <div ref={containerRef} className="relative">
       <Button
+        ref={triggerRef}
         type="button"
         variant="ghost"
         size="icon"
@@ -123,7 +129,7 @@ export function NotificationBellPopover({
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-vpay-ink">Thông báo</span>
               {unreadCount > 0 && (
-                <Badge variant="emerald" className="font-mono-tabular text-[10px]">
+                <Badge variant="emerald" className="font-mono-tabular text-[11px]">
                   {unreadCount} mới
                 </Badge>
               )}
@@ -134,7 +140,7 @@ export function NotificationBellPopover({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 text-xs text-vpay-emerald hover:text-vpay-emerald-deep"
+                  className="min-h-9 px-2.5 text-xs text-vpay-emerald hover:text-vpay-emerald-deep"
                   onClick={() => void markAllRead()}
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
@@ -145,44 +151,30 @@ export function NotificationBellPopover({
                 variant="ghost"
                 size="icon"
                 asChild
-                className="h-7 w-7 text-vpay-muted hover:text-vpay-ink"
+                className="h-9 w-9 text-vpay-muted hover:text-vpay-ink"
               >
                 <Link
                   href={settingsHref}
                   onClick={() => setOpen(false)}
                   aria-label="Cài đặt thông báo"
                 >
-                  <Settings className="h-3.5 w-3.5" />
+                  <Settings className="h-4 w-4" />
                 </Link>
               </Button>
             </div>
           </div>
 
-          <div className="flex gap-1 border-b border-border bg-surface-low/60 px-3 py-1.5">
-            <button
-              type="button"
-              onClick={() => setTab("ALL")}
-              className={cn(
-                "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors",
-                tab === "ALL"
-                  ? "bg-surface-lowest text-vpay-ink shadow-sm"
-                  : "text-vpay-muted hover:text-vpay-ink"
-              )}
-            >
-              Gần đây
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("UNREAD")}
-              className={cn(
-                "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors",
-                tab === "UNREAD"
-                  ? "bg-surface-lowest text-vpay-ink shadow-sm"
-                  : "text-vpay-muted hover:text-vpay-ink"
-              )}
-            >
-              Chưa đọc ({unreadCount})
-            </button>
+          <div className="border-b border-border bg-surface-low/60 px-3 py-2">
+            <SegmentedTabs
+              value={tab}
+              onValueChange={setTab}
+              ariaLabel="Lọc thông báo nhanh"
+              size="sm"
+              items={[
+                { value: "ALL", label: "Gần đây" },
+                { value: "UNREAD", label: "Chưa đọc", count: unreadCount },
+              ]}
+            />
           </div>
 
           <div className="max-h-96 divide-y divide-border overflow-y-auto">
@@ -194,7 +186,7 @@ export function NotificationBellPopover({
                     ? "Không có thông báo chưa đọc"
                     : "Chưa có thông báo nào"}
                 </p>
-                <p className="mt-1 text-[11px] text-vpay-muted">
+                <p className="mt-1 text-xs text-vpay-muted">
                   Các cập nhật ký quỹ, vận chuyển và thời hạn sẽ hiện tại đây.
                 </p>
               </div>
@@ -245,10 +237,10 @@ export function NotificationBellPopover({
                           />
                         )}
                       </div>
-                      <p className="line-clamp-2 text-[11px] leading-relaxed text-vpay-muted">
+                      <p className="line-clamp-2 text-xs leading-relaxed text-vpay-muted">
                         {item.message}
                       </p>
-                      <div className="flex items-center gap-2 text-[10px] text-vpay-muted">
+                      <div className="flex items-center gap-2 text-[11px] text-vpay-muted">
                         <span className="font-mono-tabular">
                           {formatRelativeUnixVi(item.createdAt)}
                         </span>
@@ -257,7 +249,7 @@ export function NotificationBellPopover({
                             variant={
                               item.priority === "URGENT" ? "destructive" : "warning"
                             }
-                            className="px-1.5 py-0 text-[9px]"
+                            className="px-1.5 py-0 text-[10px]"
                           >
                             {PRIORITY_LABELS[item.priority]}
                           </Badge>
@@ -274,7 +266,7 @@ export function NotificationBellPopover({
             <Link
               href={inboxHref}
               onClick={() => setOpen(false)}
-              className="flex items-center justify-between text-xs font-semibold text-vpay-emerald hover:underline"
+              className="flex min-h-9 items-center justify-between text-xs font-semibold text-vpay-emerald hover:underline"
             >
               <span>Xem tất cả thông báo</span>
               <ArrowRight className="h-3.5 w-3.5" />

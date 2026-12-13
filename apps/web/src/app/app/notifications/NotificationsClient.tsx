@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Archive,
@@ -23,6 +23,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useToast } from "@/components/ui/toast";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { useOptionalNotifications } from "@/components/features/notifications/NotificationProvider";
 import {
@@ -30,6 +32,7 @@ import {
   getNotificationIcon,
   PRIORITY_LABELS,
 } from "@/components/features/notifications/notification-meta";
+import { errorMessage } from "@/lib/errors";
 import {
   formatRelativeUnixVi,
   formatUnixTimestampVi,
@@ -41,7 +44,17 @@ import { cn } from "@/lib/utils";
 import { escrowService } from "@/services/escrow.service";
 import type { VPayNotification } from "@/types/vpay";
 
-const CATEGORY_TABS = [
+type NotificationTab =
+  | "ALL"
+  | "UNREAD"
+  | "ESCROW"
+  | "SHIPPING"
+  | "DISPUTE"
+  | "FINANCE"
+  | "SECURITY"
+  | "SYSTEM";
+
+const CATEGORY_TABS: Array<{ value: NotificationTab; label: string }> = [
   { value: "ALL", label: "Tất cả" },
   { value: "UNREAD", label: "Chưa đọc" },
   { value: "ESCROW", label: "Ký quỹ" },
@@ -50,9 +63,10 @@ const CATEGORY_TABS = [
   { value: "FINANCE", label: "Tài chính" },
   { value: "SECURITY", label: "Bảo mật" },
   { value: "SYSTEM", label: "Hệ thống" },
-] as const;
+];
 
 const PAGE_SIZE = 25;
+const ARCHIVE_UNDO_MS = 5000;
 
 export function NotificationsClient({
   hideSettingsLink = false,
@@ -60,8 +74,9 @@ export function NotificationsClient({
   hideSettingsLink?: boolean;
 }) {
   const ctx = useOptionalNotifications();
+  const { pushToast } = useToast();
   const [items, setItems] = useState<VPayNotification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [localUnreadCount, setLocalUnreadCount] = useState(0);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
 
@@ -70,15 +85,34 @@ export function NotificationsClient({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  const [activeTab, setActiveTab] = useState<string>("ALL");
+  const [activeTab, setActiveTab] = useState<NotificationTab>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+
+  const pendingArchivesRef = useRef<
+    Map<string, { timer: number; commit: () => void }>
+  >(new Map());
+  const lastAppliedSeqRef = useRef<number>(0);
+
+  const unreadCount = ctx ? ctx.unreadCount : localUnreadCount;
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(searchQuery.trim()), 250);
     return () => window.clearTimeout(t);
   }, [searchQuery]);
+
+  // Flush any pending archive-with-undo timers on unmount so archives aren't dropped on route change.
+  useEffect(() => {
+    const pendingMap = pendingArchivesRef.current;
+    return () => {
+      for (const entry of pendingMap.values()) {
+        window.clearTimeout(entry.timer);
+        entry.commit();
+      }
+      pendingMap.clear();
+    };
+  }, []);
 
   const fetchInbox = useCallback(
     async (opts: { offset?: number; append?: boolean; silent?: boolean } = {}) => {
@@ -97,14 +131,14 @@ export function NotificationsClient({
           limit: PAGE_SIZE,
           offset,
         });
-        setItems((prev) => (opts.append ? [...prev, ...res.items] : res.items));
-        setUnreadCount(res.unreadCount);
+        const pendingIds = pendingArchivesRef.current;
+        const filtered = res.items.filter((i) => !pendingIds.has(i.id));
+        setItems((prev) => (opts.append ? [...prev, ...filtered] : filtered));
+        setLocalUnreadCount(res.unreadCount);
         setTotal(res.total);
         setHasMore(res.hasMore);
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Không thể tải danh sách thông báo."
-        );
+        setError(errorMessage(err, "Không thể tải danh sách thông báo."));
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -118,22 +152,76 @@ export function NotificationsClient({
     void fetchInbox({ offset: 0, append: false });
   }, [fetchInbox]);
 
+  // Sync instantly with NotificationProvider events (bell markRead / markAllRead / archive / SSE).
+  useEffect(() => {
+    const ev = ctx?.lastEvent;
+    if (!ev || ev.seq <= lastAppliedSeqRef.current) return;
+    lastAppliedSeqRef.current = ev.seq;
+
+    if (ev.type === "markRead") {
+      setItems((prev) => {
+        if (activeTab === "UNREAD") {
+          return prev.filter((item) => item.id !== ev.id);
+        }
+        return prev.map((item) =>
+          item.id === ev.id ? { ...item, read: true, readAt: ev.readAt } : item
+        );
+      });
+    } else if (ev.type === "markAllRead") {
+      const cat = ev.category;
+      setItems((prev) => {
+        if (activeTab === "UNREAD" && (!cat || cat === "ALL")) {
+          return [];
+        }
+        return prev.map((item) =>
+          !cat || cat === "ALL" || item.category === cat
+            ? { ...item, read: true, readAt: ev.readAt }
+            : item
+        );
+      });
+    } else if (ev.type === "archive") {
+      setItems((prev) => prev.filter((item) => item.id !== ev.id));
+    } else if (ev.type === "sse") {
+      const incoming = ev.item;
+      if (pendingArchivesRef.current.has(incoming.id)) return;
+      const matchesTab =
+        activeTab === "ALL" ||
+        (activeTab === "UNREAD" && !incoming.read) ||
+        incoming.category === activeTab;
+      const matchesPriority =
+        priorityFilter === "ALL" || incoming.priority === priorityFilter;
+      const q = debouncedQuery.toLowerCase();
+      const matchesQuery =
+        !q ||
+        incoming.title.toLowerCase().includes(q) ||
+        incoming.message.toLowerCase().includes(q) ||
+        (incoming.deal?.toLowerCase().includes(q) ?? false);
+
+      if (matchesTab && matchesPriority && matchesQuery) {
+        setItems((prev) => [
+          incoming,
+          ...prev.filter((item) => item.id !== incoming.id),
+        ]);
+        setTotal((t) => t + 1);
+      }
+    }
+  }, [activeTab, ctx?.lastEvent, debouncedQuery, priorityFilter]);
+
   const handleMarkRead = async (id: string) => {
     setItems((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? { ...item, read: true, readAt: Math.floor(Date.now() / 1000) }
-          : item
-      )
+      activeTab === "UNREAD"
+        ? prev.filter((item) => item.id !== id)
+        : prev.map((item) =>
+            item.id === id
+              ? { ...item, read: true, readAt: Math.floor(Date.now() / 1000) }
+              : item
+          )
     );
-    setUnreadCount((c) => Math.max(0, c - 1));
+    setLocalUnreadCount((c) => Math.max(0, c - 1));
     if (ctx) {
       await ctx.markRead(id);
     } else {
       await escrowService.markNotificationRead(id).catch(() => {});
-    }
-    if (activeTab === "UNREAD") {
-      setItems((prev) => prev.filter((item) => item.id !== id));
     }
   };
 
@@ -141,38 +229,82 @@ export function NotificationsClient({
     const categoryArg =
       activeTab !== "ALL" && activeTab !== "UNREAD" ? activeTab : undefined;
     setItems((prev) =>
-      prev.map((item) =>
-        !categoryArg || item.category === categoryArg
-          ? { ...item, read: true, readAt: Math.floor(Date.now() / 1000) }
-          : item
-      )
+      activeTab === "UNREAD"
+        ? []
+        : prev.map((item) =>
+            !categoryArg || item.category === categoryArg
+              ? { ...item, read: true, readAt: Math.floor(Date.now() / 1000) }
+              : item
+          )
     );
-    if (!categoryArg) setUnreadCount(0);
-    if (ctx) {
-      await ctx.markAllRead(categoryArg);
-    } else {
-      const res = await escrowService.markAllNotificationsRead(categoryArg);
-      setUnreadCount(res.unreadCount);
-    }
-    if (activeTab === "UNREAD") {
-      setItems([]);
-    } else {
+    if (!categoryArg) setLocalUnreadCount(0);
+    try {
+      if (ctx) {
+        await ctx.markAllRead(categoryArg);
+      } else {
+        const res = await escrowService.markAllNotificationsRead(categoryArg);
+        setLocalUnreadCount(res.unreadCount);
+      }
+      if (activeTab !== "UNREAD") {
+        void fetchInbox({ offset: 0, append: false, silent: true });
+      }
+    } catch (err) {
+      pushToast({
+        tone: "destructive",
+        title: "Không thể đánh dấu đã đọc tất cả",
+        description: errorMessage(err, "Vui lòng thử lại."),
+      });
       void fetchInbox({ offset: 0, append: false, silent: true });
     }
   };
 
-  const handleArchive = async (id: string) => {
-    const target = items.find((i) => i.id === id);
-    setItems((prev) => prev.filter((item) => item.id !== id));
+  const handleArchive = (target: VPayNotification) => {
+    const existing = pendingArchivesRef.current.get(target.id);
+    if (existing) {
+      window.clearTimeout(existing.timer);
+      pendingArchivesRef.current.delete(target.id);
+    }
+
+    setItems((prev) => prev.filter((item) => item.id !== target.id));
     setTotal((t) => Math.max(0, t - 1));
-    if (target && !target.read) {
-      setUnreadCount((c) => Math.max(0, c - 1));
+    if (!target.read) {
+      setLocalUnreadCount((c) => Math.max(0, c - 1));
     }
-    if (ctx) {
-      await ctx.archive(id);
-    } else {
-      await escrowService.archiveNotification(id).catch(() => {});
-    }
+
+    const commit = () => {
+      pendingArchivesRef.current.delete(target.id);
+      if (ctx) {
+        void ctx.archive(target.id);
+      } else {
+        void escrowService.archiveNotification(target.id).catch(() => {});
+      }
+    };
+
+    const timer = window.setTimeout(commit, ARCHIVE_UNDO_MS);
+    pendingArchivesRef.current.set(target.id, { timer, commit });
+
+    pushToast({
+      id: `archive-${target.id}`,
+      title: "Đã ẩn thông báo",
+      description: target.title,
+      tone: "default",
+      durationMs: ARCHIVE_UNDO_MS,
+      actionLabel: "Hoàn tác",
+      onAction: () => {
+        const entry = pendingArchivesRef.current.get(target.id);
+        if (!entry) return;
+        window.clearTimeout(entry.timer);
+        pendingArchivesRef.current.delete(target.id);
+        setItems((prev) => {
+          if (prev.some((i) => i.id === target.id)) return prev;
+          return [target, ...prev].sort((a, b) => b.createdAt - a.createdAt);
+        });
+        setTotal((t) => t + 1);
+        if (!target.read) {
+          setLocalUnreadCount((c) => c + 1);
+        }
+      },
+    });
   };
 
   const grouped = useMemo(() => {
@@ -185,6 +317,16 @@ export function NotificationsClient({
     }
     return Array.from(groups.entries());
   }, [items]);
+
+  const tabItems = useMemo(
+    () =>
+      CATEGORY_TABS.map((tab) => ({
+        value: tab.value,
+        label: tab.label,
+        count: tab.value === "UNREAD" && unreadCount > 0 ? unreadCount : undefined,
+      })),
+    [unreadCount]
+  );
 
   return (
     <div className="space-y-6">
@@ -209,6 +351,7 @@ export function NotificationsClient({
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="min-h-9"
                   onClick={() => void handleMarkAllRead()}
                 >
                   <CheckCheck className="h-4 w-4 text-vpay-emerald" />
@@ -216,8 +359,8 @@ export function NotificationsClient({
                 </Button>
               )}
               {!hideSettingsLink && (
-                <Button type="button" variant="outline" size="sm" asChild>
-                  <Link href={VPAY_ROUTES.APP_SETTINGS}>
+                <Button type="button" variant="outline" size="sm" asChild className="min-h-9">
+                  <Link href={`${VPAY_ROUTES.APP_SETTINGS}#notifications`}>
                     <Settings className="h-4 w-4" />
                     Cài đặt nhận tin
                   </Link>
@@ -227,6 +370,7 @@ export function NotificationsClient({
                 type="button"
                 variant="outline"
                 size="sm"
+                className="min-h-9"
                 disabled={refreshing}
                 onClick={() => {
                   void fetchInbox({ offset: 0, append: false, silent: true });
@@ -241,43 +385,23 @@ export function NotificationsClient({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {CATEGORY_TABS.map((tab) => {
-              const active = activeTab === tab.value;
-              return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  onClick={() => setActiveTab(tab.value)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
-                    active
-                      ? "border-primary bg-primary text-white shadow-sm"
-                      : "border-border bg-surface-low/50 text-vpay-muted hover:bg-surface-low hover:text-vpay-ink"
-                  )}
-                >
-                  <span>{tab.label}</span>
-                  {tab.value === "UNREAD" && unreadCount > 0 && (
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 py-0.5 font-mono-tabular text-[10px] leading-none",
-                        active
-                          ? "bg-vpay-lime text-vpay-lime-ink"
-                          : "bg-vpay-emerald/15 text-vpay-emerald"
-                      )}
-                    >
-                      {unreadCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedTabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            items={tabItems}
+            ariaLabel="Lọc thông báo theo danh mục"
+            size="sm"
+            className="w-full justify-start overflow-x-auto"
+          />
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
             <div className="relative md:col-span-8">
+              <label htmlFor="notifications-search" className="sr-only">
+                Tìm kiếm thông báo
+              </label>
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-vpay-muted" />
               <Input
+                id="notifications-search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm theo tiêu đề, nội dung hoặc mã giao dịch..."
@@ -286,7 +410,7 @@ export function NotificationsClient({
             </div>
             <div className="md:col-span-4">
               <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Lọc theo mức độ ưu tiên">
                   <SelectValue placeholder="Mức độ ưu tiên" />
                 </SelectTrigger>
                 <SelectContent>
@@ -390,7 +514,7 @@ export function NotificationsClient({
                                 </span>
                                 <Badge
                                   variant={catMeta.badgeVariant}
-                                  className="text-[10px]"
+                                  className="text-[11px]"
                                 >
                                   {catMeta.shortLabel}
                                 </Badge>
@@ -401,7 +525,7 @@ export function NotificationsClient({
                                         ? "destructive"
                                         : "warning"
                                     }
-                                    className="text-[10px]"
+                                    className="text-[11px]"
                                   >
                                     {PRIORITY_LABELS[item.priority]}
                                   </Badge>
@@ -434,7 +558,7 @@ export function NotificationsClient({
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                className="h-8 px-2.5 text-xs text-vpay-emerald hover:text-vpay-emerald-deep"
+                                className="min-h-9 px-2.5 text-xs text-vpay-emerald hover:text-vpay-emerald-deep"
                                 onClick={() => void handleMarkRead(item.id)}
                                 title="Đánh dấu đã đọc"
                               >
@@ -446,7 +570,7 @@ export function NotificationsClient({
                               asChild
                               size="sm"
                               variant={item.read ? "outline" : "default"}
-                              className="h-8"
+                              className="min-h-9"
                             >
                               <Link
                                 href={safeInternalHref(item.href, VPAY_ROUTES.APP_DASHBOARD)}
@@ -462,12 +586,12 @@ export function NotificationsClient({
                               type="button"
                               variant="ghost"
                               size="icon"
-                              className="h-8 w-8 text-vpay-muted hover:text-vpay-ink"
-                              onClick={() => void handleArchive(item.id)}
+                              className="h-9 w-9 text-vpay-muted hover:text-vpay-ink"
+                              onClick={() => handleArchive(item)}
                               title="Ẩn thông báo"
                               aria-label="Ẩn thông báo"
                             >
-                              <Archive className="h-3.5 w-3.5" />
+                              <Archive className="h-4 w-4" />
                             </Button>
                           </div>
                         </div>
@@ -483,6 +607,7 @@ export function NotificationsClient({
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="min-h-9"
                     disabled={loadingMore}
                     onClick={() =>
                       void fetchInbox({ offset: items.length, append: true })

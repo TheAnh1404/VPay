@@ -20,7 +20,7 @@ export const VPAY_ROUTES = {
   ONBOARDING: "/onboarding",
   RECOVERY: "/recovery",
 
-  // Buyer Join & Checkout (XLM Testnet / Soroban)
+  // Buyer Join & Checkout (Stellar Testnet / Soroban)
   JOIN_ROOT: "/join",
   JOIN_INVITE: (token: string) => `/join/${encodeURIComponent(token)}`,
   JOIN_AGREEMENT: (token: string) =>
@@ -52,7 +52,7 @@ export const VPAY_ROUTES = {
   APP_DISPUTE_NEW: (txId: string) =>
     `/app/transactions/${encodeURIComponent(txId)}/dispute/new`,
   APP_DISPUTES: "/app/disputes",
-  APP_DISPUTES_FEED: "/app/disputes/feed",
+  APP_DISPUTES_FEED: "/app/jury",
   APP_DISPUTE_DETAIL: (disputeId: string) =>
     `/app/disputes/${encodeURIComponent(disputeId)}`,
   APP_JURY: "/app/jury",
@@ -85,9 +85,9 @@ export const VPAY_ROUTES = {
   APP_SUPPORT: "/app/support",
 
   // Seller Views (/app/seller/*)
-  APP_CREATE_ESCROW: "/app/seller/transactions/new",
+  APP_CREATE_ESCROW: "/app/transactions/new",
   APP_SHARE_INVITE: (txId: string) =>
-    `/app/seller/transactions/${encodeURIComponent(txId)}/invite`,
+    `/app/transactions/${encodeURIComponent(txId)}/invite`,
   APP_SELLER_ORDERS: "/app/seller/transactions",
   APP_SELLER_REPORT: "/app/seller/report",
   APP_SELLER_SHIPMENT: (txId: string) =>
@@ -173,7 +173,9 @@ export function authDestination(raw: string | null): string {
     const url = new URL(value, RETURN_ORIGIN);
     if (
       url.origin === RETURN_ORIGIN &&
-      /^\/(app|join|checkout|admin|arbitration|testnet)(?:\/|$)/.test(url.pathname)
+      /^\/(app|join|checkout|admin|arbitration|testnet|how-it-works|pricing|help|policies|onboarding|recovery)(?:\/|$)/.test(
+        url.pathname
+      )
     ) {
       return `${url.pathname}${url.search}${url.hash}`;
     }

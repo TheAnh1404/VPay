@@ -1,14 +1,6 @@
-import { AppShell } from "@/components/layout/AppShell";
-import { SellerCreateWizard } from "@/components/features/seller/SellerCreateWizard";
+import { redirect } from "next/navigation";
+import { VPAY_ROUTES } from "@/lib/routes";
 
 export default function Page() {
-  return (
-    <AppShell
-      defaultRole="SELLER"
-      pageTitle="Tạo giao dịch ký quỹ mới"
-      pageSubtitle="Thiết lập điều khoản sản phẩm, giá VND/USDC và thời hạn hậu kiểm trên Stellar Testnet."
-    >
-      <SellerCreateWizard />
-    </AppShell>
-  );
+  redirect(VPAY_ROUTES.APP_TX_NEW);
 }

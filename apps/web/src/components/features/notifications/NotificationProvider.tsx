@@ -13,12 +13,20 @@ import { escrowService } from "@/services/escrow.service";
 import { useToast, type ToastTone } from "@/components/ui/toast";
 import type { VPayNotification } from "@/types/vpay";
 
+export type NotificationSyncEvent =
+  | { seq: number; type: "markRead"; id: string; readAt: number }
+  | { seq: number; type: "markAllRead"; category?: string; readAt: number }
+  | { seq: number; type: "archive"; id: string }
+  | { seq: number; type: "sse"; item: VPayNotification }
+  | { seq: number; type: "refresh" };
+
 interface NotificationContextValue {
   recent: VPayNotification[];
   unreadCount: number;
   urgentCount: number;
   loading: boolean;
   connected: boolean;
+  lastEvent: NotificationSyncEvent | null;
   refresh: () => Promise<void>;
   markRead: (id: string) => Promise<void>;
   markAllRead: (category?: string) => Promise<void>;
@@ -40,7 +48,11 @@ export function useOptionalNotifications() {
 }
 
 function toneForNotification(item: VPayNotification): ToastTone {
-  if (item.priority === "URGENT" || item.category === "DISPUTE" || item.category === "SECURITY") {
+  if (
+    item.priority === "URGENT" ||
+    item.category === "DISPUTE" ||
+    item.category === "SECURITY"
+  ) {
     return "destructive";
   }
   if (item.priority === "HIGH" || item.category === "SHIPPING") {
@@ -79,6 +91,7 @@ export function NotificationProvider({
   const [urgentCount, setUrgentCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [lastEvent, setLastEvent] = useState<NotificationSyncEvent | null>(null);
 
   const seenIdsRef = useRef<Set<string>>(new Set());
   const toastEnabledRef = useRef(true);
@@ -87,6 +100,22 @@ export function NotificationProvider({
   const urgentCountRef = useRef(0);
   const sseCounterRef = useRef(0);
   const refreshSeqRef = useRef(0);
+  const eventSeqRef = useRef(0);
+
+  const emitEvent = useCallback(
+    (
+      payload:
+        | { type: "markRead"; id: string; readAt: number }
+        | { type: "markAllRead"; category?: string; readAt: number }
+        | { type: "archive"; id: string }
+        | { type: "sse"; item: VPayNotification }
+        | { type: "refresh" }
+    ) => {
+      const seq = ++eventSeqRef.current;
+      setLastEvent({ seq, ...payload });
+    },
+    []
+  );
 
   useEffect(() => {
     unreadCountRef.current = unreadCount;
@@ -112,6 +141,7 @@ export function NotificationProvider({
       for (const item of res.items) {
         recordSeenId(seenIdsRef.current, item.id);
       }
+      emitEvent({ type: "refresh" });
       if (sseCounterRef.current !== sseAtStart) {
         // An SSE event arrived while the inbox fetch was in flight; re-sync once so counts stay exact.
         void escrowService
@@ -126,6 +156,7 @@ export function NotificationProvider({
             for (const item of latest.items) {
               recordSeenId(seenIdsRef.current, item.id);
             }
+            emitEvent({ type: "refresh" });
           })
           .catch(() => {});
       }
@@ -136,7 +167,7 @@ export function NotificationProvider({
         setLoading(false);
       }
     }
-  }, [enabled]);
+  }, [emitEvent, enabled]);
 
   useEffect(() => {
     if (!enabled) {
@@ -147,6 +178,7 @@ export function NotificationProvider({
       unreadCountRef.current = 0;
       urgentCountRef.current = 0;
       setConnected(false);
+      setLastEvent(null);
       return;
     }
 
@@ -170,11 +202,15 @@ export function NotificationProvider({
       });
       eventSource.addEventListener("notification", (event) => {
         try {
-          const item = JSON.parse((event as MessageEvent<string>).data) as VPayNotification;
+          const item = JSON.parse(
+            (event as MessageEvent<string>).data
+          ) as VPayNotification;
           if (!item?.id || seenIdsRef.current.has(item.id)) return;
           recordSeenId(seenIdsRef.current, item.id);
           sseCounterRef.current += 1;
-          setRecent((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 8));
+          setRecent((prev) =>
+            [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 8)
+          );
           if (!item.read) {
             setUnreadCount((c) => {
               const next = c + 1;
@@ -189,6 +225,7 @@ export function NotificationProvider({
               });
             }
           }
+          emitEvent({ type: "sse", item });
 
           if (toastEnabledRef.current) {
             pushToast({
@@ -251,58 +288,80 @@ export function NotificationProvider({
       window.clearInterval(poll);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled, pushToast, refresh]);
+  }, [emitEvent, enabled, pushToast, refresh]);
 
   const markRead = useCallback(
     async (id: string) => {
+      const readAt = Math.floor(Date.now() / 1000);
       setRecent((prev) =>
         prev.map((item) =>
-          item.id === id ? { ...item, read: true, readAt: Math.floor(Date.now() / 1000) } : item
+          item.id === id ? { ...item, read: true, readAt } : item
         )
       );
+      setUnreadCount((c) => {
+        const next = Math.max(0, c - 1);
+        unreadCountRef.current = next;
+        return next;
+      });
+      emitEvent({ type: "markRead", id, readAt });
       try {
         const summary = await escrowService.markNotificationRead(id);
         setUnreadCount(summary.unreadCount);
         setUrgentCount(summary.urgentCount);
+        unreadCountRef.current = summary.unreadCount;
+        urgentCountRef.current = summary.urgentCount;
       } catch {
         void refresh();
       }
     },
-    [refresh]
+    [emitEvent, refresh]
   );
 
   const markAllRead = useCallback(
     async (category?: string) => {
+      const readAt = Math.floor(Date.now() / 1000);
       setRecent((prev) =>
         prev.map((item) =>
           !category || category === "ALL" || item.category === category
-            ? { ...item, read: true, readAt: Math.floor(Date.now() / 1000) }
+            ? { ...item, read: true, readAt }
             : item
         )
       );
+      if (!category || category === "ALL") {
+        setUnreadCount(0);
+        setUrgentCount(0);
+        unreadCountRef.current = 0;
+        urgentCountRef.current = 0;
+      }
+      emitEvent({ type: "markAllRead", category, readAt });
       try {
         const summary = await escrowService.markAllNotificationsRead(category);
         setUnreadCount(summary.unreadCount);
         setUrgentCount(summary.urgentCount);
+        unreadCountRef.current = summary.unreadCount;
+        urgentCountRef.current = summary.urgentCount;
       } catch {
         void refresh();
       }
     },
-    [refresh]
+    [emitEvent, refresh]
   );
 
   const archive = useCallback(
     async (id: string) => {
       setRecent((prev) => prev.filter((item) => item.id !== id));
+      emitEvent({ type: "archive", id });
       try {
         const summary = await escrowService.archiveNotification(id);
         setUnreadCount(summary.unreadCount);
         setUrgentCount(summary.urgentCount);
+        unreadCountRef.current = summary.unreadCount;
+        urgentCountRef.current = summary.urgentCount;
       } catch {
         void refresh();
       }
     },
-    [refresh]
+    [emitEvent, refresh]
   );
 
   const value = useMemo(
@@ -312,12 +371,24 @@ export function NotificationProvider({
       urgentCount,
       loading,
       connected,
+      lastEvent,
       refresh,
       markRead,
       markAllRead,
       archive,
     }),
-    [recent, unreadCount, urgentCount, loading, connected, refresh, markRead, markAllRead, archive]
+    [
+      recent,
+      unreadCount,
+      urgentCount,
+      loading,
+      connected,
+      lastEvent,
+      refresh,
+      markRead,
+      markAllRead,
+      archive,
+    ]
   );
 
   return (

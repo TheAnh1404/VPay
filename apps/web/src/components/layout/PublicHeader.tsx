@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   ShieldCheck,
   ArrowRight,
@@ -30,13 +30,93 @@ const PUBLIC_NAV_LINKS = [
   { label: "Chính sách", href: VPAY_ROUTES.POLICIES },
 ];
 
+const AUTH_PATHS = new Set<string>([
+  VPAY_ROUTES.LOGIN,
+  VPAY_ROUTES.REGISTER,
+  VPAY_ROUTES.VERIFY_EMAIL,
+  VPAY_ROUTES.RESET_PASSWORD,
+]);
+
+function SearchQueryBridge({
+  onChange,
+}: {
+  onChange: (qs: string, nextParam: string | null) => void;
+}) {
+  const searchParams = useSearchParams();
+  const qs = searchParams.toString();
+  const nextParam = searchParams.get("next");
+
+  useEffect(() => {
+    onChange(qs, nextParam);
+  }, [qs, nextParam, onChange]);
+
+  return null;
+}
+
 export function PublicHeader({ className, compact = false }: PublicHeaderProps) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? VPAY_ROUTES.HOME;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { user, identity } = useSession();
-  const onJoinPage = pathname === VPAY_ROUTES.JOIN_ROOT || pathname.startsWith(`${VPAY_ROUTES.JOIN_ROOT}/`);
-  const loginHref = onJoinPage ? authHref(VPAY_ROUTES.LOGIN, pathname) : VPAY_ROUTES.LOGIN;
-  const registerHref = onJoinPage ? authHref(VPAY_ROUTES.REGISTER, pathname) : VPAY_ROUTES.REGISTER;
+  const [queryInfo, setQueryInfo] = useState<{ qs: string; nextParam: string | null }>({
+    qs: "",
+    nextParam: null,
+  });
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  const session = useSession();
+  const { user, identity } = session;
+  const sessionLoading = user === undefined && !session.error;
+
+  const isAuthPage = AUTH_PATHS.has(pathname);
+  const currentPathWithQuery = queryInfo.qs ? `${pathname}?${queryInfo.qs}` : pathname;
+  const nextTarget = isAuthPage
+    ? (queryInfo.nextParam ?? VPAY_ROUTES.APP_DASHBOARD)
+    : pathname === VPAY_ROUTES.HOME && queryInfo.nextParam
+      ? queryInfo.nextParam
+      : currentPathWithQuery;
+
+  const loginHref = authHref(VPAY_ROUTES.LOGIN, nextTarget);
+  const registerHref = authHref(VPAY_ROUTES.REGISTER, nextTarget);
+
+  const handleQueryChange = useCallback(
+    (qs: string, nextParam: string | null) => {
+      setQueryInfo((prev) =>
+        prev.qs === qs && prev.nextParam === nextParam
+          ? prev
+          : { qs, nextParam }
+      );
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!mobileMenuOpen) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        menuButtonRef.current?.focus();
+      }
+      return;
+    }
+
+    wasOpenRef.current = true;
+    const firstFocusable = drawerRef.current?.querySelector<HTMLElement>(
+      "a[href], button:not([disabled])"
+    );
+    firstFocusable?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMobileMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   return (
     <header
@@ -45,14 +125,21 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
         className
       )}
     >
+      <Suspense fallback={null}>
+        <SearchQueryBridge onChange={handleQueryChange} />
+      </Suspense>
+
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
           {!compact && (
             <button
+              ref={menuButtonRef}
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-vpay-ink hover:bg-surface-low md:hidden"
-              aria-label="Mở menu điều hướng"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-vpay-ink hover:bg-surface-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vpay-emerald md:hidden"
+              aria-label={mobileMenuOpen ? "Đóng menu điều hướng" : "Mở menu điều hướng"}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="public-mobile-nav"
             >
               {mobileMenuOpen ? (
                 <X className="h-5 w-5" />
@@ -80,18 +167,24 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
           </Link>
 
           <Badge variant="emerald" className="hidden sm:inline-flex">
-            USDC &amp; VND × Soroban
+            USDC &amp; VND • Stellar
           </Badge>
         </div>
 
         {!compact && (
-          <nav className="hidden items-center gap-5 text-sm font-medium text-vpay-muted md:flex">
+          <nav
+            aria-label="Điều hướng chính"
+            className="hidden items-center gap-5 text-sm font-medium text-vpay-muted md:flex"
+          >
             {PUBLIC_NAV_LINKS.map((item) => {
-              const active = pathname === item.href;
+              const active =
+                pathname === item.href ||
+                pathname.startsWith(`${item.href}/`);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
                     "transition-colors hover:text-vpay-ink",
                     active && "font-semibold text-vpay-ink"
@@ -105,89 +198,131 @@ export function PublicHeader({ className, compact = false }: PublicHeaderProps) 
         )}
 
         <div className="flex items-center gap-2">
-          {!compact &&
-            (user?.address ? (
-              <Button
-                variant="outline"
-                size="sm"
-                asChild
-                className="hidden font-mono-tabular text-xs lg:inline-flex"
-              >
-                <Link href={VPAY_ROUTES.APP_DASHBOARD}>
-                  <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
-                  {truncateMiddle(user.address, 5, 4)}
-                </Link>
-              </Button>
-            ) : null)}
-
-          {user ? (
-            <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
-              <Link href={VPAY_ROUTES.APP_DASHBOARD}>
-                <Wallet className="h-4 w-4" />
-                Bảng điều khiển
-              </Link>
-            </Button>
-          ) : !identity ? (
-            <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
-              <Link href={registerHref}>Tạo tài khoản</Link>
-            </Button>
-          ) : null}
-
-          {user ? (
-            <Button variant="accent" size="sm" asChild>
-              <Link href={VPAY_ROUTES.APP_TX_NEW}>
-                Tạo ký quỹ mới
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
+          {sessionLoading ? (
+            <div className="flex items-center gap-2" aria-busy="true" aria-label="Đang tải phiên đăng nhập">
+              <span className="hidden h-9 w-28 animate-pulse rounded-lg bg-surface-container sm:inline-block" />
+              <span className="h-9 w-24 animate-pulse rounded-lg bg-surface-container" />
+            </div>
           ) : (
-            <Button variant="accent" size="sm" asChild>
-              <Link href={loginHref}>
-                Đăng nhập
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
+            <>
+              {!compact && user?.address ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  asChild
+                  className="hidden min-h-9 font-mono-tabular text-xs lg:inline-flex"
+                >
+                  <Link href={VPAY_ROUTES.APP_DASHBOARD}>
+                    <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
+                    {truncateMiddle(user.address, 5, 4)}
+                  </Link>
+                </Button>
+              ) : null}
+
+              {user ? (
+                <Button variant="ghost" size="sm" asChild className="hidden min-h-9 sm:inline-flex">
+                  <Link href={VPAY_ROUTES.APP_DASHBOARD}>
+                    <Wallet className="h-4 w-4" />
+                    Bảng điều khiển
+                  </Link>
+                </Button>
+              ) : !identity ? (
+                <Button variant="ghost" size="sm" asChild className="hidden min-h-9 sm:inline-flex">
+                  <Link href={registerHref}>Tạo tài khoản</Link>
+                </Button>
+              ) : null}
+
+              {user ? (
+                <Button variant="accent" size="sm" asChild className="min-h-9">
+                  <Link href={VPAY_ROUTES.APP_TX_NEW}>
+                    Tạo ký quỹ mới
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              ) : (
+                <Button variant="accent" size="sm" asChild className="min-h-9">
+                  <Link href={loginHref}>
+                    Đăng nhập
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              )}
+            </>
           )}
         </div>
       </div>
 
       {!compact && mobileMenuOpen && (
-        <div className="border-t border-border bg-surface-lowest px-4 py-3 shadow-elevated md:hidden">
-          <nav className="flex flex-col gap-1">
-            {PUBLIC_NAV_LINKS.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileMenuOpen(false)}
-                className={cn(
-                  "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                  pathname === item.href
-                    ? "bg-primary text-white"
-                    : "text-vpay-ink hover:bg-surface-low"
+        <div
+          className="fixed inset-x-0 bottom-0 top-16 z-30 bg-vpay-charcoal/40 md:hidden"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setMobileMenuOpen(false);
+            }
+          }}
+        >
+          <div
+            ref={drawerRef}
+            id="public-mobile-nav"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu điều hướng công khai"
+            className="border-t border-border bg-surface-lowest px-4 py-3 shadow-elevated"
+          >
+            <nav className="flex flex-col gap-1" aria-label="Liên kết công khai">
+              {PUBLIC_NAV_LINKS.map((item) => {
+                const active =
+                  pathname === item.href ||
+                  pathname.startsWith(`${item.href}/`);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "min-h-9 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                      active
+                        ? "bg-primary text-white"
+                        : "text-vpay-ink hover:bg-surface-low"
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+
+              <div className="mt-2 flex items-center gap-2 border-t border-border pt-3">
+                {sessionLoading ? (
+                  <>
+                    <span className="h-9 flex-1 animate-pulse rounded-lg bg-surface-container" />
+                    <span className="h-9 flex-1 animate-pulse rounded-lg bg-surface-container" />
+                  </>
+                ) : (
+                  <>
+                    <Button variant="outline" size="sm" asChild className="min-h-9 flex-1">
+                      <Link
+                        href={identity ? VPAY_ROUTES.APP_DASHBOARD : loginHref}
+                        onClick={() => setMobileMenuOpen(false)}
+                      >
+                        {identity ? "Bảng điều khiển" : "Đăng nhập"}
+                      </Link>
+                    </Button>
+                    {!identity && (
+                      <Button variant="default" size="sm" asChild className="min-h-9 flex-1">
+                        <Link
+                          href={registerHref}
+                          onClick={() => setMobileMenuOpen(false)}
+                        >
+                          Tạo tài khoản
+                        </Link>
+                      </Button>
+                    )}
+                  </>
                 )}
-              >
-                {item.label}
-              </Link>
-            ))}
-            <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
-              <Button variant="outline" size="sm" asChild className="flex-1">
-                <Link
-                  href={identity ? VPAY_ROUTES.APP_DASHBOARD : loginHref}
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  {identity ? "Bảng điều khiển" : "Đăng nhập"}
-                </Link>
-              </Button>
-              {!identity && <Button variant="default" size="sm" asChild className="flex-1">
-                <Link
-                  href={registerHref}
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  Tạo tài khoản
-                </Link>
-              </Button>}
-            </div>
-          </nav>
+              </div>
+            </nav>
+          </div>
         </div>
       )}
     </header>
