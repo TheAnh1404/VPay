@@ -24,26 +24,35 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import { useOptionalAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
+import { PayoutSplitSummary } from "@/components/shared/PayoutSplitSummary";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { TechDetails } from "@/components/shared/TechDetails";
+import { DurationInput } from "@/components/features/transactions/DurationInput";
+import { CopyableAddress } from "@/components/features/transactions/CopyableAddress";
 import {
   getDealAsset,
   getDealPrincipalMinor,
   getDealRoleForAddress,
   getDealVndInfo,
   getLiveLabel,
+  parseVndInput,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
 import {
   formatBaseUnitsInput,
+  formatVndInteger,
   parseAssetToBaseUnits,
-  parseVndInteger,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { phaseLabel, TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveOrder, PricingMode } from "@/types/vpay";
 
@@ -51,43 +60,53 @@ interface TransactionCancelViewProps {
   txId: string;
 }
 
+type PendingCancelAction =
+  | "seller_approve_refund"
+  | "seller_cancel"
+  | "buyer_leave"
+  | "buyer_request_cancel"
+  | "save_terms"
+  | "buyer_claim"
+  | null;
+
 export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
   const router = useRouter();
   const session = useOptionalAccount();
   const user = session?.user;
+  const { pushToast } = useToast();
 
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const wallet = walletForDeal(user, order);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [txHash, setTxHash] = useState("");
   const [cancelReasonNote, setCancelReasonNote] = useState("");
+  const [pendingAction, setPendingAction] = useState<PendingCancelAction>(null);
 
   // Editable terms state (seller in AwaitingBuyer | Reserved)
   const [showTermsEditor, setShowTermsEditor] = useState(false);
   const [title, setTitle] = useState("");
   const [editPricingMode, setEditPricingMode] = useState<PricingMode>("USDC_FIXED");
   const [amountInput, setAmountInput] = useState("");
-  const [quantity, setQuantity] = useState(1);
+  const [quantityInput, setQuantityInput] = useState("1");
   const [condition, setCondition] = useState("");
   const [description, setDescription] = useState("");
   const [commitments, setCommitments] = useState("");
   const [returnTerms, setReturnTerms] = useState("");
   const [inspectionSec, setInspectionSec] = useState(259200);
   const [shipWindowSec, setShipWindowSec] = useState(172800);
+  const [termsErrors, setTermsErrors] = useState<Record<string, string>>({});
+  const [pendingTermsPayload, setPendingTermsPayload] = useState<{
+    parsedValue: string;
+    quantity: number;
+    isVndMode: boolean;
+  } | null>(null);
 
-  async function handleSellerApproveRefund() {
+  async function executeSellerApproveRefund() {
     if (!wallet || !order) return;
-    if (
-      !window.confirm(
-        `Xác nhận chưa bàn giao vận chuyển và hoàn trả 100% khoản ký quỹ ${getDealAsset(order)} về ví người mua ngay trên Stellar?`
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     setActionError("");
     setNotice("");
@@ -100,24 +119,22 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
       });
       if (res.refund?.hash) setTxHash(res.refund.hash);
       setOrder(res.deal);
+      setPendingAction(null);
       if (res.deal.phase === "Refunded" || res.refund?.refunded) {
-        setNotice(
-          `Đã xác nhận hủy đơn và hoàn 100% ${getDealAsset(res.deal)} về ví người mua thành công (Refunded).`
-        );
+        const msg = `Đã xác nhận hủy đơn và hoàn 100% ${getDealAsset(res.deal)} về ví người mua thành công.`;
+        setNotice(msg);
+        pushToast({ title: `${TERMS.REFUND} thành công`, description: msg, tone: "emerald" });
       } else if (res.refund?.error) {
         setActionError(res.refund.error);
       } else {
-        setNotice(
-          "Đã ghi nhận xác nhận chưa bàn giao. Lệnh hoàn tiền đang được đối soát trên Stellar Testnet."
-        );
+        const msg = "Đã ghi nhận xác nhận chưa bàn giao. Lệnh hoàn tiền đang được xử lý trên mạng Stellar.";
+        setNotice(msg);
+        pushToast({ title: "Đã ghi nhận hoàn tiền", description: msg, tone: "emerald" });
       }
       setCancelReasonNote("");
     } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : "Không thể thực hiện xác nhận hoàn tiền."
-      );
+      setActionError(errorMessage(cause, "Không thể thực hiện xác nhận hoàn tiền."));
+      setPendingAction(null);
     } finally {
       setBusy(false);
     }
@@ -141,15 +158,15 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
       if (res.refund?.hash) setTxHash(res.refund.hash);
       form.reset();
       await loadDeal();
-      setNotice(
-        handover
-          ? "Đã ghi nhận thông báo đã bàn giao hàng. Nếu người mua không đồng ý, vụ việc có thể chuyển sang khiếu nại."
-          : res.refund?.refunded
-            ? `Đã xác nhận hủy và hoàn 100% ${getDealAsset(order)} về ví người mua (Refunded).`
-            : "Đã ghi nhận xác nhận chưa bàn giao và xếp lịch hoàn tiền trên Stellar."
-      );
+      const msg = handover
+        ? "Đã ghi nhận thông báo đã bàn giao hàng. Nếu người mua không đồng ý, vụ việc có thể chuyển sang khiếu nại."
+        : res.refund?.refunded
+          ? `Đã xác nhận hủy và hoàn 100% ${getDealAsset(order)} về ví người mua.`
+          : "Đã ghi nhận xác nhận chưa bàn giao và xếp lịch hoàn tiền.";
+      setNotice(msg);
+      pushToast({ title: "Đã gửi phản hồi", description: msg, tone: "emerald" });
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : "Chưa thể gửi phản hồi.");
+      setActionError(errorMessage(cause, "Chưa thể gửi phản hồi."));
     } finally {
       setBusy(false);
     }
@@ -162,23 +179,20 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     try {
       const refreshed = await escrowService.reconcileDeal(order.id, wallet);
       setOrder(refreshed);
-      if (refreshed.phase === "Refunded") {
-        setNotice(
-          `Stellar đã xác nhận hoàn 100% ${getDealAsset(refreshed)} về ví người mua (Refunded).`
-        );
-      } else {
-        setNotice("Đã đồng bộ trạng thái mới nhất từ sổ cái Stellar Testnet.");
-      }
+      const msg =
+        refreshed.phase === "Refunded"
+          ? `Đã xác nhận hoàn 100% ${getDealAsset(refreshed)} về ví người mua.`
+          : "Đã đồng bộ trạng thái mới nhất.";
+      setNotice(msg);
+      pushToast({ title: "Đã đồng bộ trạng thái", description: msg, tone: "emerald" });
     } catch (cause) {
-      setActionError(
-        cause instanceof Error ? cause.message : "Không thể đối soát trạng thái hoàn tiền."
-      );
+      setActionError(errorMessage(cause, "Không thể đối soát trạng thái hoàn tiền."));
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleBuyerClaimRefund() {
+  async function executeBuyerClaimRefund() {
     if (!order || !wallet) return;
     setBusy(true);
     setActionError("");
@@ -190,20 +204,20 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
       setTxHash(res.hash);
       const refreshed = await escrowService.reconcileDeal(order.id, wallet);
       setOrder(refreshed);
-      setNotice(
-        `Đã ký nhận (Claim) tiền hoàn ${getDealAsset(refreshed)} về ví thành công.`
-      );
+      setPendingAction(null);
+      const msg = `Đã ${TERMS.CLAIM.toLowerCase()} tiền hoàn ${getDealAsset(refreshed)} về ví thành công.`;
+      setNotice(msg);
+      pushToast({ title: `${TERMS.CLAIM} thành công`, description: msg, tone: "emerald" });
     } catch (cause) {
-      setActionError(
-        cause instanceof Error ? cause.message : "Chưa hoàn tất lệnh ký nhận tiền hoàn."
-      );
+      setActionError(errorMessage(cause, "Chưa hoàn tất lệnh nhận tiền hoàn."));
+      setPendingAction(null);
     } finally {
       setBusy(false);
     }
   }
 
   const loadDeal = useCallback(async () => {
-    setError("");
+    setError(null);
     try {
       const data = await escrowService.getDeal(txId);
       setOrder(data);
@@ -221,7 +235,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           ? data.quotedVnd || data.terms.amountVnd || ""
           : formatBaseUnitsInput(getDealPrincipalMinor(data))
       );
-      setQuantity(data.terms.quantity);
+      setQuantityInput(String(data.terms.quantity));
       setCondition(data.terms.condition || "");
       setDescription(data.terms.description || "");
       setCommitments(data.terms.commitments);
@@ -229,11 +243,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
       setInspectionSec(data.terms.inspection);
       setShipWindowSec(data.terms.ship_window);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải thông tin giao dịch."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -244,62 +254,44 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     void loadDeal();
   }, [loadDeal]);
 
-  const handleSellerCancel = async () => {
+  const executeSellerCancel = async () => {
     if (!order) return;
-    if (
-      !window.confirm(
-        "Xác nhận hủy vĩnh viễn giao dịch này trước khi ký quỹ?"
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     setActionError("");
     setNotice("");
     try {
       await escrowService.cancelDeal(order.id, wallet);
+      setPendingAction(null);
       await loadDeal();
-      setNotice("Giao dịch đã được hủy thành công (Cancelled).");
+      const msg = "Giao dịch đã được hủy thành công.";
+      setNotice(msg);
+      pushToast({ title: "Đã hủy giao dịch", description: msg, tone: "emerald" });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể hủy giao dịch."
-      );
+      setActionError(errorMessage(err, "Không thể hủy giao dịch."));
+      setPendingAction(null);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleBuyerLeave = async () => {
+  const executeBuyerLeave = async () => {
     if (!order) return;
-    if (
-      !window.confirm(
-        "Rời khỏi giao dịch và nhả lượt giữ chỗ hiện tại? Giao dịch sẽ quay về Chờ người mua."
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     setActionError("");
     try {
       await escrowService.leaveDeal(order.id, wallet);
+      setPendingAction(null);
+      pushToast({ title: "Đã rời giao dịch", tone: "emerald" });
       router.replace(VPAY_ROUTES.APP_TRANSACTIONS());
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể rời giao dịch."
-      );
+      setActionError(errorMessage(err, "Không thể rời giao dịch."));
+      setPendingAction(null);
       setBusy(false);
     }
   };
 
-  const handleBuyerRequestCancel = async () => {
+  const executeBuyerRequestCancel = async () => {
     if (!order || !wallet) return;
-    if (
-      !window.confirm(
-        `Ký lệnh yêu cầu hủy trên Stellar Soroban? Nếu người bán chưa bàn giao hàng cho đơn vị vận chuyển, ${getDealAsset(order)} sẽ được hoàn 100%.`
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     setActionError("");
     setNotice("");
@@ -308,30 +300,29 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
         action: "request_cancel",
       });
       setTxHash(res.hash);
+      setPendingAction(null);
       await loadDeal();
-      setNotice(
-        "Đã gửi yêu cầu hủy lên Stellar Testnet. Trạng thái chuyển sang Chờ xác minh hủy (CancelPending)."
-      );
+      const msg = "Đã gửi yêu cầu hủy đơn. Trạng thái chuyển sang Chờ xác minh hủy.";
+      setNotice(msg);
+      pushToast({ title: "Đã gửi yêu cầu hủy", description: msg, tone: "emerald" });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể ký yêu cầu hủy."
-      );
+      setActionError(errorMessage(err, "Không thể ký yêu cầu hủy."));
+      setPendingAction(null);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleSaveTerms = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!order) return;
-    setActionError("");
-    setNotice("");
+  const validateTermsForm = () => {
+    if (!order) return null;
+    const errs: Record<string, string> = {};
+    if (!title.trim()) errs.title = "Vui lòng nhập tên hàng hóa.";
     const assetCode = getDealAsset(order);
     const isVndMode = editPricingMode === "VND_QUOTED";
     let parsedValue = "0";
     try {
       if (isVndMode) {
-        parsedValue = parseVndInteger(amountInput);
+        parsedValue = parseVndInput(amountInput);
       } else {
         parsedValue = parseAssetToBaseUnits(amountInput, assetCode);
         if (BigInt(parsedValue) <= 0n) {
@@ -339,22 +330,39 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
         }
       }
     } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : `Số ${isVndMode ? "VND" : assetCode} không hợp lệ.`
-      );
-      return;
+      errs.amount = errorMessage(err, `Số ${isVndMode ? "VND" : assetCode} không hợp lệ.`);
     }
-
-    if (
-      !window.confirm(
-        "Lưu phiên bản điều khoản mới? Giao dịch sẽ chuyển về AwaitingBuyer và người mua cần chấp nhận lại."
-      )
-    ) {
-      return;
+    const qtyTrim = quantityInput.trim();
+    const qtyNum = Number(qtyTrim);
+    if (!qtyTrim || !Number.isInteger(qtyNum) || qtyNum < 1) {
+      errs.quantity = "Số lượng phải là số nguyên lớn hơn hoặc bằng 1.";
     }
+    if (!condition.trim()) errs.condition = "Vui lòng nhập tình trạng sản phẩm.";
+    if (!description.trim()) errs.description = "Vui lòng nhập mô tả hàng hóa.";
+    if (!commitments.trim()) errs.commitments = "Vui lòng nhập cam kết người bán.";
+    if (!returnTerms.trim()) errs.returnTerms = "Vui lòng nhập điều kiện trả hàng.";
+    if (inspectionSec < 3600) errs.inspection = "Thời gian hậu kiểm tối thiểu là 1 giờ.";
+    if (shipWindowSec < 3600) errs.shipWindow = "Hạn gửi hàng tối thiểu là 1 giờ.";
 
+    setTermsErrors(errs);
+    if (Object.keys(errs).length > 0) return null;
+    return { parsedValue, quantity: qtyNum, isVndMode };
+  };
+
+  const handleSaveTerms = (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError("");
+    setNotice("");
+    const payload = validateTermsForm();
+    if (!payload) return;
+    setPendingTermsPayload(payload);
+    setPendingAction("save_terms");
+  };
+
+  const executeSaveTerms = async () => {
+    if (!order || !pendingTermsPayload) return;
+    const assetCode = getDealAsset(order);
+    const { parsedValue, quantity, isVndMode } = pendingTermsPayload;
     setBusy(true);
     try {
       await escrowService.updateDealTerms(order.id, {
@@ -372,15 +380,16 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
         inspection: inspectionSec,
         ship_window: shipWindowSec,
       });
+      setPendingAction(null);
+      setPendingTermsPayload(null);
       setShowTermsEditor(false);
       await loadDeal();
-      setNotice(
-        "Đã phát hành phiên bản điều khoản mới. Hãy chia sẻ lại lời mời nếu cần."
-      );
+      const msg = "Đã phát hành phiên bản điều khoản mới. Hãy chia sẻ lại lời mời nếu cần.";
+      setNotice(msg);
+      pushToast({ title: "Đã cập nhật điều khoản", description: msg, tone: "emerald" });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể cập nhật điều khoản."
-      );
+      setActionError(errorMessage(err, "Không thể cập nhật điều khoản."));
+      setPendingAction(null);
     } finally {
       setBusy(false);
     }
@@ -390,14 +399,33 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy giao dịch #${txId}`}
+          description={
+            error
+              ? errorMessage(error, "Giao dịch không tồn tại.")
+              : "Giao dịch không tồn tại."
+          }
+          actionLabel="Về danh sách giao dịch"
+          actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy giao dịch #${txId}`}
-        description={error || "Giao dịch không tồn tại."}
-        actionLabel="Về danh sách giao dịch"
-        actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+        variant="error"
+        title="Không thể tải thông tin giao dịch"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải trang hủy giao dịch.")}
+        onAction={() => {
+          setLoading(true);
+          void loadDeal();
+        }}
+        secondaryActionLabel="Về danh sách giao dịch"
+        secondaryActionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
       />
     );
   }
@@ -454,7 +482,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           </span>
         </div>
 
-        <Button asChild size="sm" variant="outline">
+        <Button asChild size="sm" variant="outline" className="min-h-9">
           <Link href={VPAY_ROUTES.APP_TX_DETAIL(order.id)}>
             <ArrowLeft className="h-3.5 w-3.5" />
             Quay lại chi tiết đơn
@@ -472,9 +500,9 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                 v{order.version}
               </Badge>
             </div>
-            <h1 className="text-xl font-bold text-vpay-ink">
+            <h2 className="text-xl font-bold text-vpay-ink">
               {order.terms.title}
-            </h1>
+            </h2>
           </div>
           <EscrowAmount
             amount={getDealPrincipalMinor(order)}
@@ -525,7 +553,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                 type="button"
                 variant="destructive"
                 disabled={busy}
-                onClick={() => void handleSellerCancel()}
+                onClick={() => setPendingAction("seller_cancel")}
               >
                 <Ban className="h-4 w-4" />
                 {busy ? "Đang xử lý..." : "Xác nhận hủy giao dịch"}
@@ -575,9 +603,15 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                   id="edit-title"
                   maxLength={160}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  required
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setTermsErrors((p) => ({ ...p, title: "" }));
+                  }}
+                  aria-invalid={Boolean(termsErrors.title)}
                 />
+                {termsErrors.title && (
+                  <p role="alert" className="text-xs font-medium text-vpay-danger">{termsErrors.title}</p>
+                )}
               </div>
 
               {getDealAsset(order) === "USDC" && (
@@ -599,9 +633,11 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                       <button
                         key={opt.mode}
                         type="button"
+                        aria-pressed={editPricingMode === opt.mode}
                         onClick={() => {
                           setEditPricingMode(opt.mode);
                           setAmountInput("");
+                          setTermsErrors((p) => ({ ...p, amount: "" }));
                         }}
                         className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors ${
                           editPricingMode === opt.mode
@@ -627,24 +663,70 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                     id="edit-amount"
                     inputMode={editPricingMode === "VND_QUOTED" ? "numeric" : "decimal"}
                     value={amountInput}
-                    onChange={(e) => setAmountInput(e.target.value)}
+                    onChange={(e) => {
+                      setAmountInput(e.target.value);
+                      setTermsErrors((p) => ({ ...p, amount: "" }));
+                    }}
+                    onBlur={() => {
+                      if (!amountInput.trim()) return;
+                      try {
+                        if (editPricingMode === "VND_QUOTED") {
+                          parseVndInput(amountInput);
+                        } else {
+                          const v = parseAssetToBaseUnits(amountInput, getDealAsset(order));
+                          if (BigInt(v) <= 0n) throw new Error("Giá trị phải lớn hơn 0.");
+                        }
+                      } catch (err) {
+                        setTermsErrors((p) => ({
+                          ...p,
+                          amount: errorMessage(err, "Giá trị không hợp lệ."),
+                        }));
+                      }
+                    }}
+                    aria-invalid={Boolean(termsErrors.amount)}
                     className="font-mono-tabular"
-                    required
                   />
+                  {editPricingMode === "VND_QUOTED" && (() => {
+                    try {
+                      const clean = parseVndInput(amountInput);
+                      return (
+                        <p className="font-mono-tabular text-[11px] font-semibold text-vpay-emerald-deep">
+                          Hiển thị: {formatVndInteger(clean)}
+                        </p>
+                      );
+                    } catch {
+                      return null;
+                    }
+                  })()}
+                  {termsErrors.amount && (
+                    <p role="alert" className="text-xs font-medium text-vpay-danger">{termsErrors.amount}</p>
+                  )}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="edit-qty">Số lượng</Label>
                   <Input
                     id="edit-qty"
-                    type="number"
-                    min={1}
-                    value={quantity}
-                    onChange={(e) =>
-                      setQuantity(Math.max(1, Number(e.target.value) || 1))
-                    }
+                    inputMode="numeric"
+                    value={quantityInput}
+                    onChange={(e) => {
+                      setQuantityInput(e.target.value);
+                      setTermsErrors((p) => ({ ...p, quantity: "" }));
+                    }}
+                    onBlur={() => {
+                      const n = Number(quantityInput.trim());
+                      if (!quantityInput.trim() || !Number.isInteger(n) || n < 1) {
+                        setTermsErrors((p) => ({
+                          ...p,
+                          quantity: "Số lượng phải là số nguyên lớn hơn hoặc bằng 1.",
+                        }));
+                      }
+                    }}
+                    aria-invalid={Boolean(termsErrors.quantity)}
                     className="font-mono-tabular"
-                    required
                   />
+                  {termsErrors.quantity && (
+                    <p role="alert" className="text-xs font-medium text-vpay-danger">{termsErrors.quantity}</p>
+                  )}
                 </div>
               </div>
 
@@ -653,9 +735,15 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                 <Input
                   id="edit-condition"
                   value={condition}
-                  onChange={(e) => setCondition(e.target.value)}
-                  required
+                  onChange={(e) => {
+                    setCondition(e.target.value);
+                    setTermsErrors((p) => ({ ...p, condition: "" }));
+                  }}
+                  aria-invalid={Boolean(termsErrors.condition)}
                 />
+                {termsErrors.condition && (
+                  <p role="alert" className="text-xs font-medium text-vpay-danger">{termsErrors.condition}</p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -664,9 +752,15 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                   id="edit-desc"
                   rows={3}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  required
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    setTermsErrors((p) => ({ ...p, description: "" }));
+                  }}
+                  aria-invalid={Boolean(termsErrors.description)}
                 />
+                {termsErrors.description && (
+                  <p role="alert" className="text-xs font-medium text-vpay-danger">{termsErrors.description}</p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -675,9 +769,15 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                   id="edit-commit"
                   rows={2}
                   value={commitments}
-                  onChange={(e) => setCommitments(e.target.value)}
-                  required
+                  onChange={(e) => {
+                    setCommitments(e.target.value);
+                    setTermsErrors((p) => ({ ...p, commitments: "" }));
+                  }}
+                  aria-invalid={Boolean(termsErrors.commitments)}
                 />
+                {termsErrors.commitments && (
+                  <p role="alert" className="text-xs font-medium text-vpay-danger">{termsErrors.commitments}</p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -686,40 +786,48 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                   id="edit-return"
                   rows={2}
                   value={returnTerms}
-                  onChange={(e) => setReturnTerms(e.target.value)}
-                  required
+                  onChange={(e) => {
+                    setReturnTerms(e.target.value);
+                    setTermsErrors((p) => ({ ...p, returnTerms: "" }));
+                  }}
+                  aria-invalid={Boolean(termsErrors.returnTerms)}
                 />
+                {termsErrors.returnTerms && (
+                  <p role="alert" className="text-xs font-medium text-vpay-danger">{termsErrors.returnTerms}</p>
+                )}
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="edit-inspect">Hậu kiểm (giây)</Label>
-                  <Input
-                    id="edit-inspect"
-                    type="number"
-                    min={1}
-                    value={inspectionSec}
-                    onChange={(e) =>
-                      setInspectionSec(Math.max(1, Number(e.target.value) || 1))
+                <DurationInput
+                  id="edit-inspect"
+                  label={TERMS.INSPECTION}
+                  seconds={inspectionSec}
+                  onSecondsChange={(sec) => {
+                    setInspectionSec(sec);
+                    setTermsErrors((p) => ({ ...p, inspection: "" }));
+                  }}
+                  error={termsErrors.inspection}
+                  onBlurValidate={() => {
+                    if (inspectionSec < 3600) {
+                      setTermsErrors((p) => ({ ...p, inspection: "Thời gian hậu kiểm tối thiểu là 1 giờ." }));
                     }
-                    className="font-mono-tabular"
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="edit-ship">Hạn gửi hàng (giây)</Label>
-                  <Input
-                    id="edit-ship"
-                    type="number"
-                    min={1}
-                    value={shipWindowSec}
-                    onChange={(e) =>
-                      setShipWindowSec(Math.max(1, Number(e.target.value) || 1))
+                  }}
+                />
+                <DurationInput
+                  id="edit-ship"
+                  label="Hạn gửi hàng"
+                  seconds={shipWindowSec}
+                  onSecondsChange={(sec) => {
+                    setShipWindowSec(sec);
+                    setTermsErrors((p) => ({ ...p, shipWindow: "" }));
+                  }}
+                  error={termsErrors.shipWindow}
+                  onBlurValidate={() => {
+                    if (shipWindowSec < 3600) {
+                      setTermsErrors((p) => ({ ...p, shipWindow: "Hạn gửi hàng tối thiểu là 1 giờ." }));
                     }
-                    className="font-mono-tabular"
-                    required
-                  />
-                </div>
+                  }}
+                />
               </div>
 
               <Button type="submit" variant="accent" disabled={busy}>
@@ -735,7 +843,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <LogOut className="h-4 w-4 text-amber-700" />
-              Rời khỏi lượt giữ chỗ (Reserved)
+              Rời khỏi lượt giữ chỗ
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-4 text-xs">
@@ -748,7 +856,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
               type="button"
               variant="outline"
               disabled={busy}
-              onClick={() => void handleBuyerLeave()}
+              onClick={() => setPendingAction("buyer_leave")}
             >
               <LogOut className="h-4 w-4" />
               {busy ? "Đang xử lý..." : "Rời giao dịch"}
@@ -762,7 +870,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <ShieldAlert className="h-4 w-4 text-amber-700" />
-              Yêu cầu hủy đơn &amp; Hoàn 100% {getDealAsset(order)} (request_cancel)
+              Yêu cầu hủy đơn &amp; {TERMS.REFUND} 100% {getDealAsset(order)}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-4 text-xs">
@@ -775,6 +883,8 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                   <EscrowAmount
                     amount={order.financial.lockedMinor || getDealPrincipalMinor(order)}
                     asset={getDealAsset(order)}
+                    vndAmount={getDealVndInfo(order).vndAmount}
+                    vndLabelMode={getDealVndInfo(order).mode}
                     size="sm"
                   />
                 </div>
@@ -783,8 +893,8 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
                   Ví nhận hoàn tiền (Người mua)
                 </div>
-                <div className="mt-1 font-mono-tabular font-semibold text-vpay-ink">
-                  {order.buyer ? truncateMiddle(order.buyer, 8, 6) : "—"}
+                <div className="mt-1">
+                  {order.buyer ? <CopyableAddress address={order.buyer} head={8} tail={6} /> : "—"}
                 </div>
               </div>
             </div>
@@ -792,26 +902,16 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
             <Alert variant="info">
               <Truck className="h-4 w-4" />
               <AlertTitle>
-                Quy trình hoàn tiền tự động 2 bước trên Soroban
+                Quy trình hoàn tiền tự động 2 bước
               </AlertTitle>
               <AlertDescription className="mt-1 space-y-1 text-xs">
                 <p>
-                  1. Bạn ký lệnh{" "}
-                  <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
-                    request_cancel
-                  </code>{" "}
-                  bằng ví Varial -&gt; đơn chuyển sang{" "}
-                  <strong>Chờ xác minh hủy (CancelPending)</strong>.
+                  1. Bạn ký yêu cầu hủy trên {TERMS.VARIAL_WALLET} → đơn chuyển sang{" "}
+                  <strong>Chờ xác minh hủy</strong>.
                 </p>
                 <p>
-                  2. Khi người bán xác nhận chưa gửi hàng (hoặc vận chuyển xác
-                  nhận{" "}
-                  <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
-                    NoHandover
-                  </code>
-                  ), hợp đồng Soroban tự động chuyển trạng thái{" "}
-                  <strong>Refunded</strong> và hoàn trả 100%{" "}
-                  {getDealAsset(order)} về ví của bạn.
+                  2. Khi người bán xác nhận chưa gửi hàng (hoặc đơn vị vận chuyển xác nhận chưa bàn giao), hệ thống tự động{" "}
+                  <strong>{TERMS.REFUND.toLowerCase()}</strong> 100% {getDealAsset(order)} về ví của bạn.
                 </p>
               </AlertDescription>
             </Alert>
@@ -819,7 +919,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
               type="button"
               variant="destructive"
               disabled={busy}
-              onClick={() => void handleBuyerRequestCancel()}
+              onClick={() => setPendingAction("buyer_request_cancel")}
             >
               <Ban className="h-4 w-4" />
               {busy ? "Đang mở ví Varial..." : "Ký yêu cầu hủy & hoàn tiền"}
@@ -834,7 +934,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
             <CardHeader className="border-b border-border pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <ShieldAlert className="h-4 w-4 text-amber-700" />
-                Đơn đang chờ xác nhận hoàn tiền (CancelPending)
+                Đơn đang chờ xác nhận hoàn tiền
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4 pt-4 text-xs">
@@ -847,6 +947,8 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                     <EscrowAmount
                       amount={order.financial.lockedMinor || getDealPrincipalMinor(order)}
                       asset={getDealAsset(order)}
+                      vndAmount={getDealVndInfo(order).vndAmount}
+                      vndLabelMode={getDealVndInfo(order).mode}
                       size="sm"
                     />
                   </div>
@@ -855,8 +957,8 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-vpay-muted">
                     Ví nhận hoàn tiền
                   </div>
-                  <div className="mt-1 font-mono-tabular font-semibold text-vpay-ink">
-                    {order.buyer ? truncateMiddle(order.buyer, 8, 6) : "—"}
+                  <div className="mt-1">
+                    {order.buyer ? <CopyableAddress address={order.buyer} head={8} tail={6} /> : "—"}
                   </div>
                 </div>
               </div>
@@ -882,8 +984,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                   </div>
                   <p className="text-vpay-muted">
                     Nếu bạn chưa bàn giao hàng cho đơn vị vận chuyển, bấm nút dưới
-                    đây để hệ thống gửi lệnh <code className="font-mono-tabular">cancel</code> lên
-                    hợp đồng Soroban và hoàn 100% {getDealAsset(order)} về ví người mua ngay.
+                    đây để hoàn trả 100% {getDealAsset(order)} về ví người mua ngay lập tức.
                   </p>
                   <div className="space-y-1.5">
                     <Label htmlFor="approve-refund-note">Ghi chú hoàn tiền (tuỳ chọn)</Label>
@@ -899,7 +1000,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                     type="button"
                     variant="accent"
                     disabled={busy}
-                    onClick={() => void handleSellerApproveRefund()}
+                    onClick={() => setPendingAction("seller_approve_refund")}
                   >
                     <CheckCircle2 className="h-4 w-4" />
                     {busy
@@ -920,7 +1021,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
                     <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
                     Kiểm tra cập nhật hoàn tiền
                   </Button>
-                  <Button asChild variant="destructive" size="sm">
+                  <Button asChild variant="destructive" size="sm" className="min-h-9">
                     <Link href={VPAY_ROUTES.APP_DISPUTE_NEW(order.id)}>
                       Mở khiếu nại để yêu cầu hoàn tiền
                     </Link>
@@ -967,7 +1068,7 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
           <CardHeader className="border-b border-vpay-emerald/20 pb-3">
             <CardTitle className="flex items-center gap-2 text-base text-vpay-emerald-deep">
               <CheckCircle2 className="h-5 w-5 text-vpay-emerald" />
-              Hoàn tiền thành công (Refunded)
+              {TERMS.REFUND} thành công
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-4 text-xs">
@@ -1002,25 +1103,26 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
             {hasBuyerUnclaimed ? (
               <Alert variant="warning">
                 <Wallet className="h-4 w-4" />
-                <AlertTitle>Cần ký nhận tiền hoàn về ví (Claim)</AlertTitle>
+                <AlertTitle>Cần {TERMS.CLAIM.toLowerCase()} tiền hoàn về ví</AlertTitle>
                 <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-3">
                   <span>
-                    Hợp đồng đã phân bổ hoàn tiền nhưng chuyển trực tiếp lúc quyết toán chưa thành công. Hãy ký lệnh Claim để rút toàn bộ về ví.
+                    Hợp đồng đã phân bổ hoàn tiền nhưng chuyển trực tiếp chưa thành công. Hãy xác nhận để rút toàn bộ về ví của bạn.
                   </span>
                   <Button
                     type="button"
                     size="sm"
                     variant="accent"
+                    className="min-h-9"
                     disabled={busy}
-                    onClick={() => void handleBuyerClaimRefund()}
+                    onClick={() => setPendingAction("buyer_claim")}
                   >
-                    Ký nhận tiền hoàn (Claim)
+                    {TERMS.CLAIM} hoàn về ví
                   </Button>
                 </AlertDescription>
               </Alert>
             ) : (
               <p className="text-vpay-emerald-deep">
-                Toàn bộ số {getDealAsset(order)} đã được hợp đồng Soroban hoàn trả trực tiếp về ví người mua trên Stellar Testnet.
+                Toàn bộ số {getDealAsset(order)} đã được hợp đồng ký quỹ hoàn trả trực tiếp về ví người mua trên Stellar Testnet.
               </p>
             )}
 
@@ -1029,13 +1131,13 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
             )}
 
             <div className="flex flex-wrap gap-2">
-              <Button asChild variant="outline" size="sm">
+              <Button asChild variant="outline" size="sm" className="min-h-9">
                 <Link href={VPAY_ROUTES.APP_FINANCE_RECEIPT(order.id)}>
                   <FileCheck2 className="h-4 w-4" />
                   Xem biên nhận hoàn tiền
                 </Link>
               </Button>
-              <Button asChild variant="outline" size="sm">
+              <Button asChild variant="outline" size="sm" className="min-h-9">
                 <Link href={VPAY_ROUTES.APP_FINANCE_VERIFY(order.id)}>
                   Xác minh Stellar RPC
                 </Link>
@@ -1058,28 +1160,155 @@ export function TransactionCancelView({ txId }: TransactionCancelViewProps) {
             </div>
             <p className="text-xs leading-relaxed text-vpay-muted">
               {order.phase === "Cancelled"
-                ? "Giao dịch đã chấm dứt trước khi khóa tiền trên hợp đồng."
+                ? "Giao dịch đã chấm dứt trước khi khóa tiền ký quỹ."
                 : isSeller && order.phase === "Funded"
-                  ? "Tiền đã khóa trong hợp đồng Soroban. Để hoàn 100% tiền cho người mua, người mua cần bấm Yêu cầu hủy (request_cancel) để bạn xác nhận chưa gửi hàng, hoặc một bên mở khiếu nại để Trọng tài phân xử hoàn tiền."
-                  : "Ở giai đoạn hiện tại sau khi đã bàn giao hoặc đang kiểm tra hàng, yêu cầu hoàn tiền được thực hiện thông qua cơ chế Mở khiếu nại / Hoàn trả hàng có Trọng tài phân xử."}
+                  ? "Tiền đã khóa trong ký quỹ. Để hoàn 100% tiền cho người mua, người mua cần gửi yêu cầu hủy để bạn xác nhận chưa gửi hàng, hoặc một bên mở khiếu nại để Trọng tài viên phân xử."
+                  : "Ở giai đoạn hiện tại sau khi đã bàn giao hoặc đang kiểm tra hàng, yêu cầu hoàn tiền được thực hiện thông qua cơ chế Mở khiếu nại có Trọng tài viên phân xử."}
             </p>
+            <TechDetails summary="Chi tiết kỹ thuật trạng thái hợp đồng">
+              <p>Mã pha hệ thống: <code className="font-mono-tabular">{order.phase}</code> ({phaseLabel(order.phase)}).</p>
+            </TechDetails>
             <div className="flex flex-wrap gap-2">
               {order.shipments.length > 0 && (
-                <Button asChild variant="outline" size="sm">
+                <Button asChild variant="outline" size="sm" className="min-h-9">
                   <Link href={VPAY_ROUTES.APP_TX_TRACKING(order.id)}>
                     Theo dõi vận đơn
                   </Link>
                 </Button>
               )}
-              <Button asChild variant="outline" size="sm">
+              <Button asChild variant="outline" size="sm" className="min-h-9">
                 <Link href={VPAY_ROUTES.APP_DISPUTE_NEW(order.id)}>
-                  Mở khiếu nại &amp; yêu cầu hoàn tiền
+                  Mở {TERMS.DISPUTE.toLowerCase()} &amp; yêu cầu hoàn tiền
                 </Link>
               </Button>
             </div>
           </CardContent>
         </Card>
       )}
+
+      <ConfirmActionDialog
+        open={pendingAction === "seller_approve_refund"}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        tone="financial"
+        title={`Xác nhận chưa gửi hàng & ${TERMS.REFUND} 100%`}
+        description="Hệ thống sẽ hoàn trả toàn bộ khoản ký quỹ về ví người mua ngay lập tức."
+        confirmLabel={`Xác nhận ${TERMS.REFUND.toLowerCase()} 100%`}
+        busy={busy}
+        acknowledgeLabel="Tôi xác nhận chưa bàn giao kiện hàng cho đơn vị vận chuyển và đồng ý hoàn 100% về ví người mua."
+        onConfirm={executeSellerApproveRefund}
+      >
+        <PayoutSplitSummary
+          asset={getDealAsset(order)}
+          totalBaseUnits={order.financial.lockedMinor || getDealPrincipalMinor(order)}
+          buyerBaseUnits={order.financial.lockedMinor || getDealPrincipalMinor(order)}
+          vndTotal={getDealVndInfo(order).mode === "locked" ? getDealVndInfo(order).vndAmount : null}
+          fxRateNum={order.activeQuote?.fxRateNum ?? order.indicativeFx?.fxRateNum}
+          fxRateDen={order.activeQuote?.fxRateDen ?? order.indicativeFx?.fxRateDen}
+        />
+      </ConfirmActionDialog>
+
+      <ConfirmActionDialog
+        open={pendingAction === "buyer_request_cancel"}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        tone="financial"
+        title="Ký yêu cầu hủy đơn & hoàn tiền"
+        description={`Mở ${TERMS.VARIAL_WALLET} để gửi yêu cầu hủy. Nếu người bán chưa bàn giao hàng, toàn bộ tiền ký quỹ sẽ được hoàn về ví của bạn.`}
+        confirmLabel="Ký yêu cầu hủy"
+        busy={busy}
+        onConfirm={executeBuyerRequestCancel}
+      >
+        <PayoutSplitSummary
+          asset={getDealAsset(order)}
+          totalBaseUnits={order.financial.lockedMinor || getDealPrincipalMinor(order)}
+          buyerBaseUnits={order.financial.lockedMinor || getDealPrincipalMinor(order)}
+          vndTotal={getDealVndInfo(order).mode === "locked" ? getDealVndInfo(order).vndAmount : null}
+          fxRateNum={order.activeQuote?.fxRateNum ?? order.indicativeFx?.fxRateNum}
+          fxRateDen={order.activeQuote?.fxRateDen ?? order.indicativeFx?.fxRateDen}
+        />
+      </ConfirmActionDialog>
+
+      <ConfirmActionDialog
+        open={pendingAction === "buyer_claim"}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        tone="financial"
+        title={`Xác nhận ${TERMS.CLAIM.toLowerCase()} hoàn về ví`}
+        description={`Mở ${TERMS.VARIAL_WALLET} để rút toàn bộ khoản tiền hoàn đang chờ trên hợp đồng về ví của bạn.`}
+        confirmLabel={`Ký ${TERMS.CLAIM.toLowerCase()}`}
+        busy={busy}
+        onConfirm={executeBuyerClaimRefund}
+      >
+        <div className="space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-vpay-muted">Số tiền nhận</span>
+            <EscrowAmount
+              amount={order.financial.buyerUnclaimedMinor ?? getDealPrincipalMinor(order)}
+              asset={getDealAsset(order)}
+              vndAmount={getDealVndInfo(order).vndAmount}
+              vndLabelMode={getDealVndInfo(order).mode}
+              size="sm"
+              className="items-end"
+            />
+          </div>
+          {order.buyer && (
+            <div className="flex items-center justify-between">
+              <span className="text-vpay-muted">Ví nhận</span>
+              <span className="font-mono-tabular font-semibold text-vpay-ink">
+                {truncateMiddle(order.buyer, 8, 6)}
+              </span>
+            </div>
+          )}
+        </div>
+      </ConfirmActionDialog>
+
+      <ConfirmActionDialog
+        open={pendingAction === "seller_cancel"}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        tone="destructive"
+        title="Xác nhận hủy vĩnh viễn giao dịch"
+        description="Giao dịch đang ở giai đoạn trước ký quỹ và sẽ bị đóng vĩnh viễn sau khi hủy. Liên kết mời sẽ không còn hiệu lực."
+        confirmLabel="Xác nhận hủy giao dịch"
+        busy={busy}
+        onConfirm={executeSellerCancel}
+      >
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-vpay-muted">{order.terms.title}</span>
+          <EscrowAmount
+            amount={getDealPrincipalMinor(order)}
+            asset={getDealAsset(order)}
+            vndAmount={getDealVndInfo(order).vndAmount}
+            vndLabelMode={getDealVndInfo(order).mode}
+            size="sm"
+            className="items-end"
+          />
+        </div>
+      </ConfirmActionDialog>
+
+      <ConfirmActionDialog
+        open={pendingAction === "buyer_leave"}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        tone="destructive"
+        title="Rời khỏi lượt giữ chỗ giao dịch"
+        description="Lượt giữ chỗ hiện tại của bạn sẽ được giải phóng và giao dịch quay về trạng thái Chờ người mua."
+        confirmLabel="Xác nhận rời giao dịch"
+        busy={busy}
+        onConfirm={executeBuyerLeave}
+      />
+
+      <ConfirmActionDialog
+        open={pendingAction === "save_terms"}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingAction(null);
+            setPendingTermsPayload(null);
+          }
+        }}
+        tone="default"
+        title={`Lưu điều khoản phiên bản v${order.version + 1}`}
+        description="Giao dịch sẽ chuyển về trạng thái Chờ người mua và hủy lượt giữ chỗ hiện tại (nếu có). Người mua cần xem và chấp nhận lại phiên bản điều khoản mới."
+        confirmLabel="Phát hành điều khoản mới"
+        busy={busy}
+        onConfirm={executeSaveTerms}
+      />
     </div>
   );
 }

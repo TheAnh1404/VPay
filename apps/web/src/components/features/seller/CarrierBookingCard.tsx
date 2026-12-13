@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useToast } from "@/components/ui/toast";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
+import { errorMessage } from "@/lib/errors";
 import { formatUnixTimestampVi, formatVndInteger } from "@/lib/formatters";
 import { api } from "@/services/stellar.service";
 
@@ -28,12 +31,16 @@ export function CarrierBookingCard({ deal, wallet, allowNew, onBooked }: {
   allowNew: boolean;
   onBooked: () => Promise<void>;
 }) {
+  const { pushToast } = useToast();
   const route = `transactions/${encodeURIComponent(deal)}`;
   const [status, setStatus] = useState<{ enabled: boolean; booking: Booking | null }>();
   const [offers, setOffers] = useState<Offer[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showContact, setShowContact] = useState(false);
+  const [weightInput, setWeightInput] = useState("");
+  const [weightError, setWeightError] = useState("");
+  const [confirmOffer, setConfirmOffer] = useState<Offer | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -56,8 +63,25 @@ export function CarrierBookingCard({ deal, wallet, allowNew, onBooked }: {
   const canQuote = status?.enabled && allowNew && (!bookingState || bookingState === "REJECTED");
   const booking = status?.booking;
 
+  const validateWeight = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setWeightError("Vui lòng nhập khối lượng kiện hàng (gam).");
+      return null;
+    }
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 100000) {
+      setWeightError("Khối lượng phải là số nguyên từ 1 đến 100.000 gam.");
+      return null;
+    }
+    setWeightError("");
+    return n;
+  };
+
   async function quote(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const weightGrams = validateWeight(weightInput);
+    if (weightGrams == null) return;
     const fields = new FormData(event.currentTarget);
     const contact = (prefix: string) => ({
       name: fields.get(`${prefix}-name`), phone: fields.get(`${prefix}-phone`), address: fields.get(`${prefix}-address`),
@@ -70,12 +94,12 @@ export function CarrierBookingCard({ deal, wallet, allowNew, onBooked }: {
         walletAddress: wallet,
         sender: contact("sender"),
         recipient: contact("recipient"),
-        weightGrams: Number(fields.get("weight")),
+        weightGrams,
         shareContact: fields.has("shareContact"),
       });
       setOffers(result.offers);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Chưa lấy được báo giá.");
+      setError(errorMessage(cause, "Chưa lấy được báo giá."));
     } finally {
       setBusy(false);
     }
@@ -91,8 +115,15 @@ export function CarrierBookingCard({ deal, wallet, allowNew, onBooked }: {
       setStatus({ enabled: true, booking: result });
       setOffers([]);
       setShowContact(false);
+      setConfirmOffer(null);
+      pushToast({
+        title: "Đã gửi yêu cầu tạo vận đơn",
+        description: `${offer.carrier} · ${offer.service}`,
+        tone: "emerald",
+      });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Chưa gửi được yêu cầu tạo vận đơn.");
+      setError(errorMessage(cause, "Chưa gửi được yêu cầu tạo vận đơn."));
+      setConfirmOffer(null);
     } finally {
       setBusy(false);
     }
@@ -119,13 +150,32 @@ export function CarrierBookingCard({ deal, wallet, allowNew, onBooked }: {
             </div>
             <div className="space-y-1">
               <Label htmlFor="booking-weight">Khối lượng (gam)</Label>
-              <Input id="booking-weight" name="weight" type="number" min="1" max="100000" step="1" required />
+              <Input
+                id="booking-weight"
+                name="weight"
+                inputMode="numeric"
+                value={weightInput}
+                onChange={(e) => {
+                  setWeightInput(e.target.value);
+                  if (weightError) setWeightError("");
+                }}
+                onBlur={() => {
+                  if (weightInput.trim()) validateWeight(weightInput);
+                }}
+                placeholder="VD: 1200"
+                aria-invalid={Boolean(weightError)}
+              />
+              {weightError && (
+                <p role="alert" className="text-xs font-medium text-vpay-danger">
+                  {weightError}
+                </p>
+              )}
             </div>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" name="shareContact" required className="mt-1" />
               Tôi đồng ý gửi thông tin giao nhận của kiện này cho đối tác để lấy báo giá.
             </label>
-            <Button type="submit" size="sm" disabled={busy}>Lấy báo giá</Button>
+            <Button type="submit" size="sm" className="min-h-9" disabled={busy}>Lấy báo giá</Button>
           </form>
         )}
         {canQuote && offers.map((offer) => (
@@ -134,12 +184,46 @@ export function CarrierBookingCard({ deal, wallet, allowNew, onBooked }: {
               <p className="text-sm font-medium">{offer.carrier} · {offer.service} · {formatVndInteger(offer.priceVnd)}</p>
               <p className="text-xs text-vpay-muted">Hiệu lực đến {formatUnixTimestampVi(offer.expires)}</p>
             </div>
-            <Button type="button" size="sm" variant="outline" disabled={busy || Date.now() >= offer.expires * 1000} onClick={() => void book(offer)}>
+            <Button type="button" size="sm" variant="outline" className="min-h-9" disabled={busy || Date.now() >= offer.expires * 1000} onClick={() => setConfirmOffer(offer)}>
               Chọn và tạo vận đơn
             </Button>
           </div>
         ))}
       </CardContent>
+
+      <ConfirmActionDialog
+        open={Boolean(confirmOffer)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmOffer(null);
+        }}
+        tone="default"
+        title="Xác nhận đặt vận đơn với đối tác"
+        description="Hệ thống sẽ gửi yêu cầu tạo vận đơn tới đối tác vận chuyển đã chọn. Phí vận chuyển được xử lý riêng với khoản ký quỹ."
+        confirmLabel="Xác nhận tạo vận đơn"
+        busy={busy}
+        onConfirm={async () => {
+          if (confirmOffer) await book(confirmOffer);
+        }}
+      >
+        {confirmOffer && (
+          <div className="space-y-1.5 text-xs">
+            <div className="flex justify-between gap-2">
+              <span className="text-vpay-muted">Đơn vị vận chuyển</span>
+              <span className="font-semibold text-vpay-ink">{confirmOffer.carrier}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-vpay-muted">Gói dịch vụ</span>
+              <span className="font-semibold text-vpay-ink">{confirmOffer.service}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-vpay-muted">Cước vận chuyển dự kiến</span>
+              <span className="font-mono-tabular font-semibold text-vpay-ink">
+                {formatVndInteger(confirmOffer.priceVnd)}
+              </span>
+            </div>
+          </div>
+        )}
+      </ConfirmActionDialog>
     </Card>
   );
 }

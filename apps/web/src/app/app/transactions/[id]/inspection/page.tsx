@@ -9,8 +9,8 @@ export default async function Page({
   const { id } = await params;
   return (
     <AppShell
-      pageTitle="Hậu kiểm & Xác nhận giải ngân"
-      pageSubtitle="Đối chiếu hàng hóa với cam kết trước khi hết hạn hậu kiểm hoặc mở khiếu nại."
+      pageTitle="Hậu kiểm giao dịch"
+      pageSubtitle="Đối chiếu hàng hóa với cam kết trong thời gian hậu kiểm."
     >
       <InspectionClient txId={id} />
     </AppShell>

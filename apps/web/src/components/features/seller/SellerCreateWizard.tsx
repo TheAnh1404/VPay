@@ -22,12 +22,26 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import { useOptionalAccount } from "@/components/live/session";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StepWizard, type WizardStep } from "@/components/shared/StepWizard";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
-import { saveInviteToken } from "@/components/features/transactions/transaction-helpers";
+import { DurationInput } from "@/components/features/transactions/DurationInput";
+import {
+  parseVndInput,
+  saveInviteToken,
+} from "@/components/features/transactions/transaction-helpers";
+import { errorMessage } from "@/lib/errors";
 import {
   computeCeilBaseUnitsFromVnd,
   computeVndFromBaseUnits,
@@ -35,10 +49,11 @@ import {
   formatDurationVi,
   formatVndInteger,
   parseAssetToBaseUnits,
-  parseVndInteger,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
+import { cn } from "@/lib/utils";
 import { escrowService } from "@/services/escrow.service";
 import type {
   CreateLiveDealInput,
@@ -53,19 +68,30 @@ const WIZARD_STEPS: WizardStep[] = [
   {
     id: 2,
     title: "Cam kết & Thời hạn",
-    description: "Hậu kiểm, gửi hàng, hoàn trả",
+    description: `${TERMS.INSPECTION}, gửi hàng, hoàn trả`,
   },
   {
     id: 3,
     title: "Xem lại & Khởi tạo",
-    description: "Tạo hợp đồng & liên kết mời",
+    description: "Tạo giao dịch & liên kết mời",
   },
 ];
+
+function scrollToField(elementId: string) {
+  if (typeof document === "undefined") return;
+  const el = document.getElementById(elementId);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (typeof (el as HTMLElement).focus === "function") {
+    (el as HTMLElement).focus({ preventScroll: true });
+  }
+}
 
 export function SellerCreateWizard() {
   const router = useRouter();
   const session = useOptionalAccount();
   const user = session?.user;
+  const { pushToast } = useToast();
 
   const [policy, setPolicy] = useState<LivePolicy | null>(null);
   const [wallet, setWallet] = useState<LiveWalletOverview | null>(null);
@@ -73,48 +99,78 @@ export function SellerCreateWizard() {
     () => user?.address ?? user?.wallets?.[0] ?? undefined
   );
   const [choosingWallet, setChoosingWallet] = useState(false);
-  const payoutWallet = user?.email ? (chosenWallet ?? user?.wallets?.[0]) : user?.address ?? undefined;
+  const availableWallets = useMemo(
+    () =>
+      user?.wallets?.length
+        ? user.wallets
+        : user?.address
+          ? [user.address]
+          : [],
+    [user?.address, user?.wallets]
+  );
+  const payoutWallet = user?.email
+    ? chosenWallet ?? availableWallets[0]
+    : user?.address ?? undefined;
   const [policyLoading, setPolicyLoading] = useState(true);
   const [policyError, setPolicyError] = useState("");
   const [enablingTrustline, setEnablingTrustline] = useState(false);
+  const [confirmTrustlineOpen, setConfirmTrustlineOpen] = useState(false);
   const [trustlineNotice, setTrustlineNotice] = useState("");
 
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Step 1 fields
+  // Step 1 fields — never pre-fill money amounts
   const [title, setTitle] = useState("");
   const [selectedPricingMode, setPricingMode] = useState<PricingMode>();
-  const [amountAssetInput, setAmountAssetInput] = useState("100");
-  const [amountVndInput, setAmountVndInput] = useState("2500000");
-  const [quantity, setQuantity] = useState(1);
+  const [amountAssetInput, setAmountAssetInput] = useState("");
+  const [amountVndInput, setAmountVndInput] = useState("");
+  const [quantityInput, setQuantityInput] = useState("1");
   const [condition, setCondition] = useState("Nguyên bản, đầy đủ phụ kiện");
   const [description, setDescription] = useState("");
 
   // Step 2 fields
   const [commitments, setCommitments] = useState("");
   const [returnTerms, setReturnTerms] = useState(
-    "Chấp nhận hoàn trả nếu sản phẩm không đúng mô tả hoặc lỗi kỹ thuật khi đồng kiểm."
+    `Chấp nhận hoàn trả nếu sản phẩm không đúng mô tả hoặc lỗi kỹ thuật khi ${TERMS.INSPECTION.toLowerCase()}.`
   );
   const [inspectionSec, setInspectionSec] = useState<number>(259200);
   const [shipWindowSec, setShipWindowSec] = useState<number>(172800);
 
+  // Resync wallet selection when session user or linked wallets change
+  useEffect(() => {
+    if (!user) {
+      setChosenWallet(undefined);
+      return;
+    }
+    if (availableWallets.length === 0) {
+      setChosenWallet(undefined);
+      return;
+    }
+    setChosenWallet((prev) => {
+      if (prev && availableWallets.includes(prev)) return prev;
+      return user.address ?? availableWallets[0];
+    });
+  }, [user, availableWallets]);
+
   // Idempotent requestId cache for exact payload
   const idempotencyRef = useRef<{ body: string; id: string } | null>(null);
+
+  const policyLoadedRef = useRef(false);
 
   const loadPolicy = useCallback(async () => {
     setPolicyLoading(true);
     setPolicyError("");
     try {
-      const [p, w] = await Promise.all([
-        escrowService.getPolicy(),
-        payoutWallet ? escrowService.getWallet(payoutWallet).catch(() => null) : null,
-      ]);
+      const p = await escrowService.getPolicy();
       setPolicy(p);
-      setWallet(w);
-      if (p.inspection > 0) setInspectionSec(p.inspection);
-      if (p.ship_window > 0) setShipWindowSec(p.ship_window);
+      if (!policyLoadedRef.current) {
+        if (p.inspection > 0) setInspectionSec(p.inspection);
+        if (p.ship_window > 0) setShipWindowSec(p.ship_window);
+        policyLoadedRef.current = true;
+      }
     } catch (err) {
       setPolicyError(
         err instanceof Error ? err.message : "Không tải được chính sách hệ thống."
@@ -122,11 +178,30 @@ export function SellerCreateWizard() {
     } finally {
       setPolicyLoading(false);
     }
-  }, [payoutWallet]);
+  }, []);
 
   useEffect(() => {
     void loadPolicy();
   }, [loadPolicy]);
+
+  useEffect(() => {
+    if (!payoutWallet) {
+      setWallet(null);
+      return;
+    }
+    let active = true;
+    escrowService
+      .getWallet(payoutWallet)
+      .then((w) => {
+        if (active) setWallet(w);
+      })
+      .catch(() => {
+        if (active) setWallet(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [payoutWallet]);
 
   const activeAssets = policy?.contracts?.length
     ? policy.contracts.filter((contract) => contract.status === "active").map((contract) => contract.assetCode)
@@ -157,11 +232,21 @@ export function SellerCreateWizard() {
   const parsedVnd = useMemo(() => {
     if (pricingMode !== "VND_QUOTED") return null;
     try {
-      return parseVndInteger(amountVndInput);
+      return parseVndInput(amountVndInput);
     } catch {
       return null;
     }
   }, [amountVndInput, pricingMode]);
+
+  const parsedQuantity = useMemo(() => {
+    const trimmed = quantityInput.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isInteger(n) && n >= 1 ? n : null;
+  }, [quantityInput]);
+
+  const pricingCardCount =
+    (usdcAvailable ? 2 : 0) + (xlmAvailable ? 1 : 0);
 
   const sellerMissingUsdcTrustline =
     escrowAsset === "USDC" &&
@@ -176,16 +261,24 @@ export function SellerCreateWizard() {
     BigInt(wallet.xlmSpendableStroops || "0") < sellerTrustlineMinXlm;
 
   const indicativeFx = policy?.fx;
+  const estimatedUsdcMinor = useMemo(() => {
+    if (!indicativeFx?.vndPerUsdc || escrowAsset !== "USDC" || pricingMode !== "VND_QUOTED" || !parsedVnd) {
+      return null;
+    }
+    const num = indicativeFx.fxRateNum || indicativeFx.vndPerUsdc.replace(/[^\d]/g, "");
+    const den = indicativeFx.fxRateDen || "1";
+    if (!num) return null;
+    const estMinor = computeCeilBaseUnitsFromVnd(parsedVnd, num, den);
+    return estMinor !== "0" ? estMinor : null;
+  }, [indicativeFx, escrowAsset, pricingMode, parsedVnd]);
+
   const indicativePreviewText = useMemo(() => {
     if (!indicativeFx?.vndPerUsdc || escrowAsset !== "USDC") return null;
     const num = indicativeFx.fxRateNum || indicativeFx.vndPerUsdc.replace(/[^\d]/g, "");
     const den = indicativeFx.fxRateDen || "1";
     if (!num) return null;
-    if (pricingMode === "VND_QUOTED" && parsedVnd) {
-      const estMinor = computeCeilBaseUnitsFromVnd(parsedVnd, num, den);
-      if (estMinor !== "0") {
-        return `Ước tính hiện tại: ~${formatAssetFromBaseUnits(estMinor, "USDC", { showUnit: true })} (1 USDC ≈ ${indicativeFx.vndPerUsdc} ₫)`;
-      }
+    if (pricingMode === "VND_QUOTED" && estimatedUsdcMinor) {
+      return `Ước tính hiện tại: ~${formatAssetFromBaseUnits(estimatedUsdcMinor, "USDC", { showUnit: true })} (1 USDC ≈ ${indicativeFx.vndPerUsdc} ₫)`;
     }
     if (pricingMode === "USDC_FIXED" && parsedMinor) {
       const estVnd = computeVndFromBaseUnits(parsedMinor, num, den);
@@ -194,7 +287,7 @@ export function SellerCreateWizard() {
       }
     }
     return null;
-  }, [indicativeFx, escrowAsset, pricingMode, parsedVnd, parsedMinor]);
+  }, [indicativeFx, escrowAsset, pricingMode, estimatedUsdcMinor, parsedMinor]);
 
   const handleChooseWallet = async () => {
     if (!session) return;
@@ -205,8 +298,13 @@ export function SellerCreateWizard() {
       const address = await session.connect();
       setChosenWallet(address);
       setWallet(await escrowService.getWallet(address).catch(() => null));
+      pushToast({
+        title: "Đã cập nhật ví nhận tiền",
+        description: truncateMiddle(address, 6, 4),
+        tone: "emerald",
+      });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể kết nối Varial.");
+      setErrorMsg(errorMessage(err, "Không thể kết nối ví Varial."));
     } finally {
       setChoosingWallet(false);
     }
@@ -224,68 +322,130 @@ export function SellerCreateWizard() {
       );
       const updatedWallet = await escrowService.getWallet(payoutWallet).catch(() => null);
       if (updatedWallet) setWallet(updatedWallet);
-      setTrustlineNotice(
-        "Đã kích hoạt trustline USDC cho ví người bán thành công."
-      );
+      setConfirmTrustlineOpen(false);
+      const msg = "Đã kích hoạt trustline USDC cho ví người bán thành công.";
+      setTrustlineNotice(msg);
+      pushToast({ title: "Đã bật USDC cho ví", description: msg, tone: "emerald" });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Không thể kích hoạt trustline USDC."
-      );
+      setErrorMsg(errorMessage(err, "Không thể kích hoạt trustline USDC."));
+      setConfirmTrustlineOpen(false);
     } finally {
       setEnablingTrustline(false);
     }
   };
 
+  const validateStep1 = (): boolean => {
+    const errs: Record<string, string> = {};
+    let firstId = "";
+    const pushErr = (key: string, msg: string, elId: string) => {
+      errs[key] = msg;
+      if (!firstId) firstId = elId;
+    };
+
+    if (!title.trim()) {
+      pushErr("title", "Vui lòng nhập tên hàng hóa giao dịch.", "deal-title");
+    }
+    if (pricingMode === "VND_QUOTED") {
+      if (!amountVndInput.trim()) {
+        pushErr("amountVnd", "Vui lòng nhập giá bán bằng VND.", "deal-amount-vnd");
+      } else if (!parsedVnd) {
+        pushErr("amountVnd", "Giá trị VND phải là số nguyên dương (VD: 2.500.000).", "deal-amount-vnd");
+      }
+    } else {
+      if (!amountAssetInput.trim()) {
+        pushErr("amountAsset", `Vui lòng nhập giá trị ký quỹ (${escrowAsset}).`, "deal-amount");
+      } else if (!parsedMinor) {
+        pushErr(
+          "amountAsset",
+          `Giá trị ${escrowAsset} phải lớn hơn 0 (tối đa 7 chữ số thập phân).`,
+          "deal-amount"
+        );
+      }
+    }
+    if (!parsedQuantity) {
+      pushErr("quantity", "Số lượng phải là số nguyên lớn hơn hoặc bằng 1.", "deal-qty");
+    }
+    if (!condition.trim()) {
+      pushErr("condition", "Vui lòng nhập tình trạng sản phẩm.", "deal-condition");
+    }
+    if (!description.trim()) {
+      pushErr("description", "Vui lòng nhập mô tả chi tiết sản phẩm.", "deal-desc");
+    }
+
+    setFieldErrors((prev) => ({
+      ...prev,
+      title: errs.title ?? "",
+      amountVnd: errs.amountVnd ?? "",
+      amountAsset: errs.amountAsset ?? "",
+      quantity: errs.quantity ?? "",
+      condition: errs.condition ?? "",
+      description: errs.description ?? "",
+    }));
+
+    if (firstId) {
+      setErrorMsg("Vui lòng kiểm tra lại các trường được đánh dấu bên dưới.");
+      scrollToField(firstId);
+      return false;
+    }
+    return true;
+  };
+
+  const validateStep2 = (): boolean => {
+    const errs: Record<string, string> = {};
+    let firstId = "";
+    const pushErr = (key: string, msg: string, elId: string) => {
+      errs[key] = msg;
+      if (!firstId) firstId = elId;
+    };
+
+    if (!commitments.trim()) {
+      pushErr("commitments", "Vui lòng nhập cam kết của người bán.", "deal-commitments");
+    }
+    if (!returnTerms.trim()) {
+      pushErr("returnTerms", "Vui lòng nhập điều kiện & quy định trả hàng.", "deal-return");
+    }
+    if (inspectionSec < 3600) {
+      pushErr("inspection", `Thời gian ${TERMS.INSPECTION.toLowerCase()} tối thiểu là 1 giờ.`, "deal-inspection");
+    }
+    if (shipWindowSec < 3600) {
+      pushErr("shipWindow", "Hạn gửi hàng tối thiểu là 1 giờ.", "deal-ship");
+    }
+
+    setFieldErrors((prev) => ({
+      ...prev,
+      commitments: errs.commitments ?? "",
+      returnTerms: errs.returnTerms ?? "",
+      inspection: errs.inspection ?? "",
+      shipWindow: errs.shipWindow ?? "",
+    }));
+
+    if (firstId) {
+      setErrorMsg("Vui lòng kiểm tra lại các trường được đánh dấu bên dưới.");
+      scrollToField(firstId);
+      return false;
+    }
+    return true;
+  };
+
   const handleNext = () => {
     setErrorMsg("");
-    if (step === 0) {
-      if (!title.trim()) {
-        setErrorMsg("Vui lòng nhập tên hàng hóa giao dịch.");
-        return;
-      }
-      if (pricingMode === "VND_QUOTED" && !parsedVnd) {
-        setErrorMsg("Giá trị VND phải là số nguyên dương (VD: 2500000).");
-        return;
-      }
-      if (pricingMode !== "VND_QUOTED" && !parsedMinor) {
-        setErrorMsg(
-          `Giá trị ${escrowAsset} phải lớn hơn 0 (tối đa 7 chữ số thập phân).`
-        );
-        return;
-      }
-      if (!Number.isInteger(quantity) || quantity < 1) {
-        setErrorMsg("Số lượng phải là số nguyên lớn hơn hoặc bằng 1.");
-        return;
-      }
-      if (!condition.trim() || !description.trim()) {
-        setErrorMsg("Vui lòng nhập tình trạng và mô tả chi tiết sản phẩm.");
-        return;
-      }
-    }
-    if (step === 1) {
-      if (!commitments.trim() || !returnTerms.trim()) {
-        setErrorMsg("Vui lòng nhập cam kết người bán và điều kiện trả hàng.");
-        return;
-      }
-      if (inspectionSec < 1 || shipWindowSec < 1) {
-        setErrorMsg("Thời hạn hậu kiểm và gửi hàng phải lớn hơn 0 giây.");
-        return;
-      }
-    }
+    if (step === 0 && !validateStep1()) return;
+    if (step === 1 && !validateStep2()) return;
     setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1));
   };
 
   const handleCreateDeal = async () => {
     setErrorMsg("");
-    if (!payoutWallet) return;
-    if (pricingMode === "VND_QUOTED" && !parsedVnd) {
-      setErrorMsg("Số tiền VND không hợp lệ.");
+    if (!validateStep1()) {
+      setStep(0);
       return;
     }
-    if (pricingMode !== "VND_QUOTED" && !parsedMinor) {
-      setErrorMsg(`Số tiền ${escrowAsset} không hợp lệ.`);
+    if (!validateStep2()) {
+      setStep(1);
+      return;
+    }
+    if (!payoutWallet) {
+      setErrorMsg(`Vui lòng kết nối hoặc chọn ${TERMS.VARIAL_WALLET} nhận tiền trước khi tạo giao dịch.`);
       return;
     }
     if (user?.disabled || user?.tradingRestricted) {
@@ -299,7 +459,7 @@ export function SellerCreateWizard() {
         walletAddress: payoutWallet,
         title: title.trim(),
         description: description.trim(),
-        quantity,
+        quantity: parsedQuantity!,
         condition: condition.trim(),
         commitments: commitments.trim(),
         returnTerms: returnTerms.trim(),
@@ -328,11 +488,14 @@ export function SellerCreateWizard() {
         saveInviteToken(payoutWallet, result.id, result.invitation);
       }
 
+      pushToast({
+        title: "Đã tạo giao dịch ký quỹ",
+        description: "Đang chuyển sang trang chia sẻ lời mời người mua.",
+        tone: "emerald",
+      });
       router.push(VPAY_ROUTES.APP_TX_INVITE(result.id));
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Không thể khởi tạo giao dịch."
-      );
+      setErrorMsg(errorMessage(err, "Không thể khởi tạo giao dịch."));
     } finally {
       setSubmitting(false);
     }
@@ -400,16 +563,16 @@ export function SellerCreateWizard() {
   return (
     <div className="space-y-6">
       {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 text-xs font-medium text-vpay-muted">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-vpay-muted">
         <Link href={VPAY_ROUTES.APP_DASHBOARD} className="hover:text-vpay-ink">
           Tổng quan
         </Link>
         <ChevronRight className="h-3.5 w-3.5" />
         <Link
-          href={VPAY_ROUTES.APP_SELLER_ORDERS}
+          href={VPAY_ROUTES.APP_TRANSACTIONS("selling")}
           className="hover:text-vpay-ink"
         >
-          Đơn hàng Người bán
+          {TERMS.SELLER_ORDER}
         </Link>
         <ChevronRight className="h-3.5 w-3.5" />
         <span className="font-semibold text-vpay-ink">Tạo giao dịch mới</span>
@@ -449,8 +612,9 @@ export function SellerCreateWizard() {
                   type="button"
                   size="sm"
                   variant="accent"
+                  className="min-h-9"
                   disabled={enablingTrustline}
-                  onClick={() => void handleEnableTrustline()}
+                  onClick={() => setConfirmTrustlineOpen(true)}
                 >
                   {enablingTrustline ? (
                     <>
@@ -458,7 +622,7 @@ export function SellerCreateWizard() {
                       Đang mở Varial...
                     </>
                   ) : (
-                    "Kích hoạt USDC (1-click)"
+                    "Kích hoạt USDC cho ví"
                   )}
                 </Button>
               )}
@@ -517,20 +681,48 @@ export function SellerCreateWizard() {
                     id="deal-title"
                     maxLength={160}
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (fieldErrors.title) setFieldErrors((p) => ({ ...p, title: "" }));
+                    }}
+                    onBlur={() => {
+                      if (!title.trim()) {
+                        setFieldErrors((p) => ({ ...p, title: "Vui lòng nhập tên hàng hóa giao dịch." }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.title)}
+                    aria-describedby={fieldErrors.title ? "deal-title-error" : undefined}
                     placeholder="VD: MacBook Pro M3 Pro 14-inch 18GB/512GB..."
+                    className={cn(fieldErrors.title && "border-vpay-danger focus-visible:ring-vpay-danger")}
                   />
+                  {fieldErrors.title && (
+                    <p id="deal-title-error" role="alert" className="text-xs font-medium text-vpay-danger">
+                      {fieldErrors.title}
+                    </p>
+                  )}
                 </div>
 
                 {/* Pricing Mode Selector */}
                 <div className="space-y-2">
                   <Label>Chế độ định giá &amp; Tài sản ký quỹ</Label>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div
+                    className={cn(
+                      "grid gap-3",
+                      pricingCardCount >= 3
+                        ? "grid-cols-1 md:grid-cols-3"
+                        : pricingCardCount === 2
+                          ? "grid-cols-1 sm:grid-cols-2"
+                          : "grid-cols-1"
+                    )}
+                  >
                     <button
                       type="button"
                       disabled={!usdcAvailable}
                       aria-pressed={pricingMode === "USDC_FIXED"}
-                      onClick={() => setPricingMode("USDC_FIXED")}
+                      onClick={() => {
+                        setPricingMode("USDC_FIXED");
+                        setFieldErrors((p) => ({ ...p, amountVnd: "", amountAsset: "" }));
+                      }}
                       className={`rounded-xl border p-3.5 text-left transition-all disabled:opacity-60 ${
                         pricingMode === "USDC_FIXED"
                           ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
@@ -540,9 +732,9 @@ export function SellerCreateWizard() {
                       <div className="text-xs font-bold text-vpay-ink">
                         Ký quỹ trực tiếp bằng USDC
                       </div>
-                      <div className="mt-1 text-[11px] text-vpay-muted">
+                      <div className="mt-1 text-[11px] leading-relaxed text-vpay-muted">
                         {usdcAvailable
-                          ? "Người mua nạp đúng số USDC bạn nhập. Phí mạng Stellar trả riêng bằng XLM."
+                          ? "Người mua nạp đúng số USDC bạn nhập. Phí mạng ~0,1 XLM / lệnh."
                           : "Hợp đồng ký quỹ USDC chưa được kích hoạt."}
                       </div>
                     </button>
@@ -550,7 +742,10 @@ export function SellerCreateWizard() {
                       <button
                         type="button"
                         aria-pressed={pricingMode === "VND_QUOTED"}
-                        onClick={() => setPricingMode("VND_QUOTED")}
+                        onClick={() => {
+                          setPricingMode("VND_QUOTED");
+                          setFieldErrors((p) => ({ ...p, amountVnd: "", amountAsset: "" }));
+                        }}
                         className={`rounded-xl border p-3.5 text-left transition-all ${
                           pricingMode === "VND_QUOTED"
                             ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
@@ -560,8 +755,8 @@ export function SellerCreateWizard() {
                         <div className="text-xs font-bold text-vpay-ink">
                           Niêm yết VND, ký quỹ USDC
                         </div>
-                        <div className="mt-1 text-[11px] text-vpay-muted">
-                          Hệ thống chốt tỷ giá USDC khi người mua thanh toán.
+                        <div className="mt-1 text-[11px] leading-relaxed text-vpay-muted">
+                          Nhập giá bằng VND; hệ thống khóa tỷ giá USDC khi người mua thanh toán.
                         </div>
                       </button>
                     )}
@@ -569,7 +764,10 @@ export function SellerCreateWizard() {
                       <button
                         type="button"
                         aria-pressed={pricingMode === "XLM_FIXED"}
-                        onClick={() => setPricingMode("XLM_FIXED")}
+                        onClick={() => {
+                          setPricingMode("XLM_FIXED");
+                          setFieldErrors((p) => ({ ...p, amountVnd: "", amountAsset: "" }));
+                        }}
                         className={`rounded-xl border p-3.5 text-left transition-all ${
                           pricingMode === "XLM_FIXED"
                             ? "border-primary bg-surface-lowest shadow-card ring-1 ring-primary/20"
@@ -577,10 +775,10 @@ export function SellerCreateWizard() {
                         }`}
                       >
                         <div className="text-xs font-bold text-vpay-ink">
-                          Cố định bằng XLM (Legacy)
+                          Cố định bằng XLM (Hệ cũ)
                         </div>
-                        <div className="mt-1 text-[11px] text-vpay-muted">
-                          Ký quỹ trực tiếp bằng native XLM trên hợp đồng cũ.
+                        <div className="mt-1 text-[11px] leading-relaxed text-vpay-muted">
+                          Ký quỹ bằng XLM trên hợp đồng phiên bản cũ.
                         </div>
                       </button>
                     )}
@@ -598,10 +796,37 @@ export function SellerCreateWizard() {
                         id="deal-amount-vnd"
                         inputMode="numeric"
                         value={amountVndInput}
-                        onChange={(e) => setAmountVndInput(e.target.value)}
-                        placeholder="2500000"
-                        className="font-mono-tabular text-base font-bold"
+                        onChange={(e) => {
+                          setAmountVndInput(e.target.value);
+                          if (fieldErrors.amountVnd) setFieldErrors((p) => ({ ...p, amountVnd: "" }));
+                        }}
+                        onBlur={() => {
+                          if (!amountVndInput.trim()) return;
+                          if (!parsedVnd) {
+                            setFieldErrors((p) => ({
+                              ...p,
+                              amountVnd: "Giá trị VND phải là số nguyên dương (VD: 2.500.000).",
+                            }));
+                          }
+                        }}
+                        aria-invalid={Boolean(fieldErrors.amountVnd)}
+                        aria-describedby={fieldErrors.amountVnd ? "deal-amount-vnd-error" : undefined}
+                        placeholder="Nhập số tiền VND (VD: 2.500.000)"
+                        className={cn(
+                          "font-mono-tabular text-base font-bold",
+                          fieldErrors.amountVnd && "border-vpay-danger focus-visible:ring-vpay-danger"
+                        )}
                       />
+                      {parsedVnd && (
+                        <div className="rounded-md bg-surface-low px-2.5 py-1.5 font-mono-tabular text-xs font-bold text-vpay-ink">
+                          Giá hiển thị: {formatVndInteger(parsedVnd)}
+                        </div>
+                      )}
+                      {fieldErrors.amountVnd && (
+                        <p id="deal-amount-vnd-error" role="alert" className="text-xs font-medium text-vpay-danger">
+                          {fieldErrors.amountVnd}
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-1.5">
                         {[
                           { label: "500k ₫", val: "500000" },
@@ -612,8 +837,11 @@ export function SellerCreateWizard() {
                           <button
                             key={preset.val}
                             type="button"
-                            onClick={() => setAmountVndInput(preset.val)}
-                            className="rounded bg-surface-low px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
+                            onClick={() => {
+                              setAmountVndInput(preset.val);
+                              setFieldErrors((p) => ({ ...p, amountVnd: "" }));
+                            }}
+                            className="min-h-9 rounded bg-surface-low px-2.5 py-1 font-mono-tabular text-[11px] font-semibold text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
                           >
                             {preset.label}
                           </button>
@@ -622,7 +850,7 @@ export function SellerCreateWizard() {
                       <p className="text-[11px] text-vpay-muted">
                         Quy đổi sang USDC làm tròn lên ở chữ số thập phân thứ 7 theo tỷ giá khóa
                         {policy?.fx
-                          ? ` (hiệu lực ${policy.fx.quoteTtlSeconds}s, spread ${(policy.fx.spreadBps / 100).toFixed(2)}%).`
+                          ? ` (hiệu lực ${policy.fx.quoteTtlSeconds} giây, chênh lệch tỷ giá ${(policy.fx.spreadBps / 100).toFixed(2)}%).`
                           : "."}
                       </p>
                       {indicativePreviewText && (
@@ -641,17 +869,42 @@ export function SellerCreateWizard() {
                         id="deal-amount"
                         inputMode="decimal"
                         value={amountAssetInput}
-                        onChange={(e) => setAmountAssetInput(e.target.value)}
-                        placeholder="100"
-                        className="font-mono-tabular text-base font-bold"
+                        onChange={(e) => {
+                          setAmountAssetInput(e.target.value);
+                          if (fieldErrors.amountAsset) setFieldErrors((p) => ({ ...p, amountAsset: "" }));
+                        }}
+                        onBlur={() => {
+                          if (!amountAssetInput.trim()) return;
+                          if (!parsedMinor) {
+                            setFieldErrors((p) => ({
+                              ...p,
+                              amountAsset: `Giá trị ${escrowAsset} phải lớn hơn 0 (tối đa 7 chữ số thập phân).`,
+                            }));
+                          }
+                        }}
+                        aria-invalid={Boolean(fieldErrors.amountAsset)}
+                        aria-describedby={fieldErrors.amountAsset ? "deal-amount-error" : undefined}
+                        placeholder={`Nhập số ${escrowAsset} (VD: 100)`}
+                        className={cn(
+                          "font-mono-tabular text-base font-bold",
+                          fieldErrors.amountAsset && "border-vpay-danger focus-visible:ring-vpay-danger"
+                        )}
                       />
+                      {fieldErrors.amountAsset && (
+                        <p id="deal-amount-error" role="alert" className="text-xs font-medium text-vpay-danger">
+                          {fieldErrors.amountAsset}
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-1.5">
                         {["10", "25", "50", "100", "250"].map((preset) => (
                           <button
                             key={preset}
                             type="button"
-                            onClick={() => setAmountAssetInput(preset)}
-                            className="rounded bg-surface-low px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
+                            onClick={() => {
+                              setAmountAssetInput(preset);
+                              setFieldErrors((p) => ({ ...p, amountAsset: "" }));
+                            }}
+                            className="min-h-9 rounded bg-surface-low px-2.5 py-1 font-mono-tabular text-[11px] font-semibold text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
                           >
                             {preset} {escrowAsset}
                           </button>
@@ -671,14 +924,33 @@ export function SellerCreateWizard() {
                     </Label>
                     <Input
                       id="deal-qty"
-                      type="number"
-                      min={1}
-                      value={quantity}
-                      onChange={(e) =>
-                        setQuantity(Math.max(1, Number(e.target.value) || 1))
-                      }
-                      className="font-mono-tabular"
+                      inputMode="numeric"
+                      value={quantityInput}
+                      onChange={(e) => {
+                        setQuantityInput(e.target.value);
+                        if (fieldErrors.quantity) setFieldErrors((p) => ({ ...p, quantity: "" }));
+                      }}
+                      onBlur={() => {
+                        if (!parsedQuantity) {
+                          setFieldErrors((p) => ({
+                            ...p,
+                            quantity: "Số lượng phải là số nguyên lớn hơn hoặc bằng 1.",
+                          }));
+                        }
+                      }}
+                      aria-invalid={Boolean(fieldErrors.quantity)}
+                      aria-describedby={fieldErrors.quantity ? "deal-qty-error" : undefined}
+                      placeholder="1"
+                      className={cn(
+                        "font-mono-tabular",
+                        fieldErrors.quantity && "border-vpay-danger focus-visible:ring-vpay-danger"
+                      )}
                     />
+                    {fieldErrors.quantity && (
+                      <p id="deal-qty-error" role="alert" className="text-xs font-medium text-vpay-danger">
+                        {fieldErrors.quantity}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -690,9 +962,24 @@ export function SellerCreateWizard() {
                   <Input
                     id="deal-condition"
                     value={condition}
-                    onChange={(e) => setCondition(e.target.value)}
+                    onChange={(e) => {
+                      setCondition(e.target.value);
+                      if (fieldErrors.condition) setFieldErrors((p) => ({ ...p, condition: "" }));
+                    }}
+                    onBlur={() => {
+                      if (!condition.trim()) {
+                        setFieldErrors((p) => ({ ...p, condition: "Vui lòng nhập tình trạng sản phẩm." }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.condition)}
                     placeholder="VD: Mới 100% nguyên seal / 99% nguyên zin..."
+                    className={cn(fieldErrors.condition && "border-vpay-danger focus-visible:ring-vpay-danger")}
                   />
+                  {fieldErrors.condition && (
+                    <p role="alert" className="text-xs font-medium text-vpay-danger">
+                      {fieldErrors.condition}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -704,9 +991,24 @@ export function SellerCreateWizard() {
                     id="deal-desc"
                     rows={4}
                     value={description}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onChange={(e) => {
+                      setDescription(e.target.value);
+                      if (fieldErrors.description) setFieldErrors((p) => ({ ...p, description: "" }));
+                    }}
+                    onBlur={() => {
+                      if (!description.trim()) {
+                        setFieldErrors((p) => ({ ...p, description: "Vui lòng nhập mô tả chi tiết sản phẩm." }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.description)}
                     placeholder="Ghi rõ thông số kỹ thuật, số serial/IMEI, phụ kiện đi kèm..."
+                    className={cn(fieldErrors.description && "border-vpay-danger focus-visible:ring-vpay-danger")}
                   />
+                  {fieldErrors.description && (
+                    <p role="alert" className="text-xs font-medium text-vpay-danger">
+                      {fieldErrors.description}
+                    </p>
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -732,9 +1034,24 @@ export function SellerCreateWizard() {
                     id="deal-commitments"
                     rows={3}
                     value={commitments}
-                    onChange={(e) => setCommitments(e.target.value)}
-                    placeholder="VD: Máy nguyên bản chưa qua sửa chữa, bao test lỗi 72h..."
+                    onChange={(e) => {
+                      setCommitments(e.target.value);
+                      if (fieldErrors.commitments) setFieldErrors((p) => ({ ...p, commitments: "" }));
+                    }}
+                    onBlur={() => {
+                      if (!commitments.trim()) {
+                        setFieldErrors((p) => ({ ...p, commitments: "Vui lòng nhập cam kết của người bán." }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.commitments)}
+                    placeholder="VD: Máy nguyên bản chưa qua sửa chữa, hậu kiểm lỗi trong 72 giờ..."
+                    className={cn(fieldErrors.commitments && "border-vpay-danger focus-visible:ring-vpay-danger")}
                   />
+                  {fieldErrors.commitments && (
+                    <p role="alert" className="text-xs font-medium text-vpay-danger">
+                      {fieldErrors.commitments}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -746,77 +1063,63 @@ export function SellerCreateWizard() {
                     id="deal-return"
                     rows={3}
                     value={returnTerms}
-                    onChange={(e) => setReturnTerms(e.target.value)}
+                    onChange={(e) => {
+                      setReturnTerms(e.target.value);
+                      if (fieldErrors.returnTerms) setFieldErrors((p) => ({ ...p, returnTerms: "" }));
+                    }}
+                    onBlur={() => {
+                      if (!returnTerms.trim()) {
+                        setFieldErrors((p) => ({ ...p, returnTerms: "Vui lòng nhập điều kiện trả hàng." }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.returnTerms)}
+                    className={cn(fieldErrors.returnTerms && "border-vpay-danger focus-visible:ring-vpay-danger")}
                   />
+                  {fieldErrors.returnTerms && (
+                    <p role="alert" className="text-xs font-medium text-vpay-danger">
+                      {fieldErrors.returnTerms}
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="deal-inspection">
-                      Thời gian hậu kiểm (giây)
-                    </Label>
-                    <Input
-                      id="deal-inspection"
-                      type="number"
-                      min={1}
-                      value={inspectionSec}
-                      onChange={(e) =>
-                        setInspectionSec(
-                          Math.max(1, Number(e.target.value) || 1)
-                        )
+                  <DurationInput
+                    id="deal-inspection"
+                    label={`Thời gian ${TERMS.INSPECTION.toLowerCase()}`}
+                    seconds={inspectionSec}
+                    onSecondsChange={(sec) => {
+                      setInspectionSec(sec);
+                      if (fieldErrors.inspection) setFieldErrors((p) => ({ ...p, inspection: "" }));
+                    }}
+                    error={fieldErrors.inspection}
+                    onBlurValidate={() => {
+                      if (inspectionSec < 3600) {
+                        setFieldErrors((p) => ({
+                          ...p,
+                          inspection: `Thời gian ${TERMS.INSPECTION.toLowerCase()} tối thiểu là 1 giờ.`,
+                        }));
                       }
-                      className="font-mono-tabular"
-                    />
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-vpay-muted">
-                      <span>Tương đương: {formatDurationVi(inspectionSec)}</span>
-                      {[
-                        { label: "24h", sec: 86400 },
-                        { label: "72h", sec: 259200 },
-                      ].map((p) => (
-                        <button
-                          key={p.label}
-                          type="button"
-                          onClick={() => setInspectionSec(p.sec)}
-                          className="rounded bg-surface-low px-2 py-0.5 font-semibold hover:bg-surface-container"
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                    }}
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="deal-ship">Hạn gửi hàng (giây)</Label>
-                    <Input
-                      id="deal-ship"
-                      type="number"
-                      min={1}
-                      value={shipWindowSec}
-                      onChange={(e) =>
-                        setShipWindowSec(
-                          Math.max(1, Number(e.target.value) || 1)
-                        )
+                  <DurationInput
+                    id="deal-ship"
+                    label="Hạn gửi hàng"
+                    seconds={shipWindowSec}
+                    onSecondsChange={(sec) => {
+                      setShipWindowSec(sec);
+                      if (fieldErrors.shipWindow) setFieldErrors((p) => ({ ...p, shipWindow: "" }));
+                    }}
+                    error={fieldErrors.shipWindow}
+                    onBlurValidate={() => {
+                      if (shipWindowSec < 3600) {
+                        setFieldErrors((p) => ({
+                          ...p,
+                          shipWindow: "Hạn gửi hàng tối thiểu là 1 giờ.",
+                        }));
                       }
-                      className="font-mono-tabular"
-                    />
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-vpay-muted">
-                      <span>Tương đương: {formatDurationVi(shipWindowSec)}</span>
-                      {[
-                        { label: "24h", sec: 86400 },
-                        { label: "48h", sec: 172800 },
-                        { label: "72h", sec: 259200 },
-                      ].map((p) => (
-                        <button
-                          key={p.label}
-                          type="button"
-                          onClick={() => setShipWindowSec(p.sec)}
-                          className="rounded bg-surface-low px-2 py-0.5 font-semibold hover:bg-surface-container"
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                    }}
+                  />
                 </div>
               </CardContent>
             </Card>
@@ -832,11 +1135,11 @@ export function SellerCreateWizard() {
               </CardHeader>
               <CardContent className="space-y-4 pt-6 text-sm">
                 <div className="rounded-xl border border-border bg-surface-low p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <div className="text-xs text-vpay-muted">Sản phẩm</div>
                       <div className="text-base font-bold text-vpay-ink">
-                        {title} (SL: {quantity})
+                        {title} (SL: {parsedQuantity ?? 1})
                       </div>
                     </div>
                     {pricingMode === "VND_QUOTED" && parsedVnd ? (
@@ -845,7 +1148,9 @@ export function SellerCreateWizard() {
                           {formatVndInteger(parsedVnd)}
                         </div>
                         <div className="text-xs font-medium text-vpay-emerald-deep">
-                          Ký quỹ bằng USDC (khóa tỷ giá khi mua)
+                          {estimatedUsdcMinor
+                            ? `Ước tính ~${formatAssetFromBaseUnits(estimatedUsdcMinor, "USDC", { showUnit: true })} (khóa tỷ giá khi mua)`
+                            : "Ký quỹ bằng USDC (khóa tỷ giá khi mua)"}
                         </div>
                       </div>
                     ) : (
@@ -853,6 +1158,8 @@ export function SellerCreateWizard() {
                         <EscrowAmount
                           amount={parsedMinor}
                           asset={escrowAsset}
+                          indicativeFxRate={indicativeFx?.fxRateNum}
+                          indicativeFxDen={indicativeFx?.fxRateDen}
                           size="lg"
                           className="items-end"
                         />
@@ -869,11 +1176,17 @@ export function SellerCreateWizard() {
                     <div>
                       <span className="text-vpay-muted">Phí nền tảng: </span>
                       <span className="font-semibold text-vpay-emerald">
-                        0 {escrowAsset} (phí gas mạng bằng XLM)
+                        0 {escrowAsset}
                       </span>
                     </div>
                     <div>
-                      <span className="text-vpay-muted">Hậu kiểm: </span>
+                      <span className="text-vpay-muted">Phí mạng Stellar: </span>
+                      <span className="font-medium text-vpay-ink">
+                        ~0,1 XLM / lệnh (trả riêng)
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-vpay-muted">{TERMS.INSPECTION}: </span>
                       <span className="font-medium text-vpay-ink">
                         {formatDurationVi(inspectionSec)}
                       </span>
@@ -884,6 +1197,24 @@ export function SellerCreateWizard() {
                         {formatDurationVi(shipWindowSec)}
                       </span>
                     </div>
+                    {pricingMode === "VND_QUOTED" && policy?.fx && (
+                      <>
+                        <div>
+                          <span className="text-vpay-muted">Chênh lệch tỷ giá (FX spread): </span>
+                          <span className="font-mono-tabular font-medium text-vpay-ink">
+                            {(policy.fx.spreadBps / 100).toFixed(2)}% (trượt tối đa {(policy.fx.maxSlippageBps / 100).toFixed(2)}%)
+                          </span>
+                        </div>
+                        {policy.fx.vndPerUsdc && (
+                          <div>
+                            <span className="text-vpay-muted">Tỷ giá tham khảo: </span>
+                            <span className="font-mono-tabular font-medium text-vpay-ink">
+                              1 USDC ≈ {policy.fx.vndPerUsdc} ₫ (giữ {policy.fx.quoteTtlSeconds} giây)
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                   <div className="border-t border-border pt-2 text-xs">
                     <div className="font-semibold text-vpay-ink">Cam kết:</div>
@@ -898,13 +1229,40 @@ export function SellerCreateWizard() {
                 </div>
 
                 {user?.email && (
-                  <div className="space-y-2 rounded-lg border border-border p-4">
+                  <div className="space-y-3 rounded-lg border border-border p-4">
                     <p className="text-sm font-semibold">Ví nhận tiền của giao dịch</p>
-                    {payoutWallet && <p className="break-all font-mono text-xs">{payoutWallet}</p>}
-                    <p className="text-xs text-vpay-muted">Chọn tài khoản trong Varial. Bạn có thể chọn ví khác cho giao dịch sau.</p>
+                    {availableWallets.length > 1 ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="wizard-wallet-select">Chọn ví đã liên kết</Label>
+                        <Select
+                          value={payoutWallet ?? ""}
+                          onValueChange={(val) => setChosenWallet(val)}
+                        >
+                          <SelectTrigger id="wizard-wallet-select">
+                            <SelectValue placeholder="Chọn ví nhận tiền" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {availableWallets.map((addr) => (
+                              <SelectItem key={addr} value={addr}>
+                                {truncateMiddle(addr, 10, 8)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    ) : (
+                      payoutWallet && (
+                        <p className="break-all font-mono-tabular text-xs font-medium text-vpay-ink">
+                          {payoutWallet}
+                        </p>
+                      )
+                    )}
+                    <p className="text-xs text-vpay-muted">
+                      Chọn tài khoản trong {TERMS.VARIAL_WALLET}. Bạn có thể liên kết hoặc đổi sang ví khác.
+                    </p>
                     <Button type="button" variant="outline" disabled={choosingWallet || submitting || enablingTrustline} onClick={() => void handleChooseWallet()}>
                       <WalletCards className="h-4 w-4" />
-                      {choosingWallet ? "Đang kết nối Varial…" : payoutWallet ? "Đổi ví nhận tiền" : "Chọn ví nhận tiền"}
+                      {choosingWallet ? "Đang kết nối Varial…" : payoutWallet ? "Đổi / liên kết ví khác" : `Chọn ${TERMS.VARIAL_WALLET}`}
                     </Button>
                   </div>
                 )}
@@ -967,7 +1325,7 @@ export function SellerCreateWizard() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-4 text-xs">
-            <div className="flex items-baseline justify-between">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-vpay-muted">Giá trị ký quỹ</span>
               {pricingMode === "VND_QUOTED" ? (
                 parsedVnd ? (
@@ -976,67 +1334,89 @@ export function SellerCreateWizard() {
                       {formatVndInteger(parsedVnd)}
                     </div>
                     <div className="text-[11px] font-medium text-vpay-emerald-deep">
-                      Quy đổi USDC khi checkout
+                      {estimatedUsdcMinor
+                        ? `~${formatAssetFromBaseUnits(estimatedUsdcMinor, "USDC", { showUnit: true })} (khóa khi mua)`
+                        : "Quy đổi USDC khi thanh toán"}
                     </div>
                   </div>
                 ) : (
-                  <span className="font-mono-tabular font-semibold text-vpay-danger">
-                    Chưa hợp lệ
+                  <span className="font-medium text-vpay-muted">
+                    Chưa nhập số tiền
                   </span>
                 )
               ) : parsedMinor ? (
                 <EscrowAmount
                   amount={parsedMinor}
                   asset={escrowAsset}
+                  indicativeFxRate={indicativeFx?.fxRateNum}
+                  indicativeFxDen={indicativeFx?.fxRateDen}
                   size="lg"
                   className="items-end"
                 />
               ) : (
-                <span className="font-mono-tabular font-semibold text-vpay-danger">
-                  Chưa hợp lệ
+                <span className="font-medium text-vpay-muted">
+                  Chưa nhập số tiền
                 </span>
               )}
             </div>
 
             <div className="space-y-2 rounded-lg bg-surface-low p-3">
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-vpay-muted">Tài sản ký quỹ</span>
                 <span className="font-mono-tabular font-semibold text-vpay-ink">
-                  {escrowAsset === "USDC" ? "USDC (SAC)" : "XLM (Legacy)"}
+                  {escrowAsset === "USDC" ? "USDC" : "XLM (Hệ cũ)"}
                 </span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-vpay-muted">Phí nền tảng VPay</span>
                 <span className="font-mono-tabular font-semibold text-vpay-emerald">
                   0 {escrowAsset}
                 </span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-vpay-muted">Phí mạng Stellar</span>
                 <span className="font-semibold text-vpay-ink">
-                  Trả riêng bằng XLM
+                  ~0,1 XLM / lệnh
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-vpay-muted">Mạng lưới</span>
-                <span className="font-semibold text-vpay-ink">
-                  Stellar Testnet
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-vpay-muted">Hạn hậu kiểm</span>
+              {pricingMode === "VND_QUOTED" && policy?.fx && (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-vpay-muted">Chênh lệch tỷ giá (Spread)</span>
+                    <span className="font-mono-tabular font-semibold text-vpay-ink">
+                      {(policy.fx.spreadBps / 100).toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-vpay-muted">Biên độ trượt tối đa</span>
+                    <span className="font-mono-tabular font-semibold text-vpay-ink">
+                      {(policy.fx.maxSlippageBps / 100).toFixed(2)}%
+                    </span>
+                  </div>
+                  {policy.fx.vndPerUsdc && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-vpay-muted">Tỷ giá tham khảo</span>
+                      <span className="font-mono-tabular font-semibold text-vpay-ink">
+                        1 USDC ≈ {policy.fx.vndPerUsdc} ₫
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-vpay-muted">Hạn {TERMS.INSPECTION.toLowerCase()}</span>
                 <span className="font-semibold text-vpay-ink">
                   {formatDurationVi(inspectionSec)}
                 </span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-vpay-muted">Hạn gửi hàng</span>
                 <span className="font-semibold text-vpay-ink">
                   {formatDurationVi(shipWindowSec)}
                 </span>
               </div>
               {policy && (
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-vpay-muted">Hạn hoàn trả (mặc định)</span>
                   <span className="font-semibold text-vpay-ink">
                     {formatDurationVi(policy.return_window)}
@@ -1049,12 +1429,34 @@ export function SellerCreateWizard() {
               <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-vpay-emerald" />
               <span>
                 Chỉ đóng gói và bàn giao vận đơn sau khi trạng thái chuyển sang{" "}
-                <strong className="text-vpay-ink">Đã ký quỹ (Funded)</strong>.
+                <strong className="text-vpay-ink">Đã ký quỹ</strong>.
               </span>
             </div>
           </CardContent>
         </Card>
       </div>
+
+      <ConfirmActionDialog
+        open={confirmTrustlineOpen}
+        onOpenChange={setConfirmTrustlineOpen}
+        tone="financial"
+        title="Kích hoạt ví nhận USDC"
+        description={`Mở ${TERMS.VARIAL_WALLET} để bật trustline nhận USDC cho giao dịch này.`}
+        confirmLabel="Ký kích hoạt USDC"
+        busy={enablingTrustline}
+        onConfirm={handleEnableTrustline}
+      >
+        <div className="space-y-1.5 text-xs">
+          <div className="flex justify-between gap-2">
+            <span className="text-vpay-muted">Dự trữ hoàn lại trên Stellar</span>
+            <span className="font-mono-tabular font-semibold text-vpay-ink">0,5 XLM</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-vpay-muted">Phí mạng ước tính</span>
+            <span className="font-mono-tabular font-semibold text-vpay-ink">~0,1 XLM</span>
+          </div>
+        </div>
+      </ConfirmActionDialog>
     </div>
   );
 }

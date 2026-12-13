@@ -17,16 +17,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { useOptionalAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
+import { Pagination } from "@/components/shared/Pagination";
+import { ResponsiveTable, type ResponsiveTableColumn } from "@/components/shared/ResponsiveTable";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -39,13 +34,14 @@ import {
   needsUserAction,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage } from "@/lib/errors";
 import {
   formatAssetFromBaseUnits,
   formatUnixTimestampVi,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
-import { cn } from "@/lib/utils";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveDealSummary } from "@/types/vpay";
 
@@ -86,19 +82,17 @@ export function SellerOrdersView() {
   const [error, setError] = useState("");
   const [pipelineTab, setPipelineTab] = useState<PipelineTab>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const list = await escrowService.listDeals({ role: "selling", limit: 100 });
+      const list = await escrowService.listDeals({ role: "selling", limit: 200 });
       setOrders(list);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải danh sách đơn bán hàng."
-      );
+      setError(errorMessage(err, "Không thể tải danh sách đơn bán hàng."));
     } finally {
       setLoading(false);
     }
@@ -177,6 +171,80 @@ export function SellerOrdersView() {
     });
   }, [orders, pipelineTab, searchQuery]);
 
+  const pageCount = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
+  const pagedOrders = useMemo(
+    () => filteredOrders.slice((page - 1) * pageSize, page * pageSize),
+    [filteredOrders, page]
+  );
+
+  const columns: ResponsiveTableColumn<LiveDealSummary>[] = useMemo(
+    () => [
+      {
+        key: "title",
+        header: "Sản phẩm & Mã đơn",
+        cell: (deal) => (
+          <Link
+            href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
+            className="block space-y-0.5 hover:underline"
+          >
+            <div className="font-semibold text-vpay-ink">{deal.terms.title}</div>
+            <div className="font-mono-tabular text-[11px] text-vpay-muted">
+              #{truncateMiddle(deal.id, 8, 5)} • {formatUnixTimestampVi(deal.created)}
+            </div>
+          </Link>
+        ),
+      },
+      {
+        key: "buyer",
+        header: "Người mua",
+        className: "font-mono-tabular text-xs text-vpay-muted",
+        cell: (deal) =>
+          deal.buyer ? (
+            <span className="inline-flex items-center gap-1 text-vpay-ink">
+              <CheckCircle2 className="h-3.5 w-3.5 text-vpay-emerald" />
+              {shortenAddress(deal.buyer)}
+            </span>
+          ) : (
+            "Chưa tham gia"
+          ),
+      },
+      {
+        key: "phase",
+        header: "Trạng thái",
+        cell: (deal) => <StatusBadge status={deal.phase} />,
+      },
+      {
+        key: "amount",
+        header: "Giá trị",
+        className: "text-right",
+        cell: (deal) => (
+          <EscrowAmount
+            amount={getDealPrincipalMinor(deal)}
+            asset={getDealAsset(deal)}
+            vndAmount={getDealVndInfo(deal).vndAmount}
+            vndLabelMode={getDealVndInfo(deal).mode}
+            size="sm"
+            className="items-end"
+          />
+        ),
+      },
+      {
+        key: "action",
+        header: "Thao tác",
+        className: "text-right",
+        cell: (deal) => {
+          const cta = needsUserAction(deal, walletForDeal(user, deal) ?? deal.seller);
+          return (
+            <Button asChild size="sm" variant={cta.urgent ? "accent" : "outline"} className="min-h-9">
+              <Link href={cta.href}>{cta.ctaLabel}</Link>
+            </Button>
+          );
+        },
+      },
+    ],
+    [user]
+  );
+
   const handleExportCsv = () => {
     const headers = [
       "DealId",
@@ -249,6 +317,7 @@ export function SellerOrdersView() {
             type="button"
             variant="outline"
             size="sm"
+            className="min-h-9"
             onClick={() => void loadOrders()}
           >
             <RefreshCw className="h-4 w-4" />
@@ -258,19 +327,20 @@ export function SellerOrdersView() {
             type="button"
             variant="outline"
             size="sm"
+            className="min-h-9"
             onClick={handleExportCsv}
             disabled={filteredOrders.length === 0}
           >
             <Download className="h-4 w-4" />
             Xuất CSV
           </Button>
-          <Button asChild variant="accent" size="sm">
-            <Link href={VPAY_ROUTES.APP_CREATE_ESCROW}>
+          <Button asChild variant="accent" size="sm" className="min-h-9">
+            <Link href={VPAY_ROUTES.APP_TX_NEW}>
               <PlusCircle className="h-4 w-4" />
               Tạo đơn ký quỹ mới
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className="min-h-9">
             <Link href={VPAY_ROUTES.APP_SELLER_REPORT}>Báo cáo bán hàng</Link>
           </Button>
         </div>
@@ -289,7 +359,7 @@ export function SellerOrdersView() {
             <EscrowAmount amount={kpis.lockedUsdc} asset="USDC" size="lg" />
             {BigInt(kpis.lockedXlm) > 0n && (
               <div className="text-[11px] text-vpay-muted">
-                Legacy:{" "}
+                Hệ cũ:{" "}
                 {formatAssetFromBaseUnits(kpis.lockedXlm, "XLM", {
                   showUnit: true,
                 })}
@@ -297,7 +367,7 @@ export function SellerOrdersView() {
             )}
             <div className="text-xs text-vpay-muted">
               <strong className="text-vpay-ink">{kpis.lockedCount} đơn</strong>{" "}
-              đang khóa trên Soroban
+              đang khóa ký quỹ
             </div>
           </CardContent>
         </Card>
@@ -321,7 +391,7 @@ export function SellerOrdersView() {
               )}
             </div>
             <div className="text-xs text-vpay-muted">
-              Khai mã vận đơn trong hạn ship_window
+              Khai mã vận đơn trong thời hạn gửi hàng
             </div>
           </CardContent>
         </Card>
@@ -337,7 +407,7 @@ export function SellerOrdersView() {
             <EscrowAmount amount={kpis.inspectingUsdc} asset="USDC" size="lg" />
             {BigInt(kpis.inspectingXlm) > 0n && (
               <div className="text-[11px] text-vpay-muted">
-                Legacy:{" "}
+                Hệ cũ:{" "}
                 {formatAssetFromBaseUnits(kpis.inspectingXlm, "XLM", {
                   showUnit: true,
                 })}
@@ -370,58 +440,34 @@ export function SellerOrdersView() {
       {/* Pipeline Tabs & Table */}
       <Card>
         <CardHeader className="space-y-4 border-b border-border pb-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: "ALL", label: "Tất cả", count: counts.ALL },
-                {
-                  id: "AWAITING",
-                  label: "Chờ người mua",
-                  count: counts.AWAITING,
-                },
-                {
-                  id: "FUNDED",
-                  label: "Đã ký quỹ — Gửi hàng",
-                  count: counts.FUNDED,
-                },
-                { id: "SHIPPED", label: "Đang giao", count: counts.SHIPPED },
-                {
-                  id: "INSPECTING",
-                  label: "Hậu kiểm",
-                  count: counts.INSPECTING,
-                },
-                {
-                  id: "DISPUTED",
-                  label: "Tranh chấp",
-                  count: counts.DISPUTED,
-                },
-                { id: "FINAL", label: "Đã kết thúc", count: counts.FINAL },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setPipelineTab(tab.id)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all",
-                  pipelineTab === tab.id
-                    ? "border-primary bg-primary text-white"
-                    : "border-border bg-surface-lowest text-vpay-muted hover:text-vpay-ink"
-                )}
-              >
-                <span>{tab.label}</span>
-                <span className="rounded bg-black/10 px-1.5 py-0.5 font-mono-tabular text-[10px]">
-                  {tab.count}
-                </span>
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs<PipelineTab>
+            ariaLabel="Lọc theo giai đoạn đơn bán"
+            value={pipelineTab}
+            onValueChange={(v) => {
+              setPipelineTab(v);
+              setPage(1);
+            }}
+            size="sm"
+            items={[
+              { value: "ALL", label: "Tất cả", count: counts.ALL },
+              { value: "AWAITING", label: "Chờ người mua", count: counts.AWAITING },
+              { value: "FUNDED", label: "Đã ký quỹ — Gửi hàng", count: counts.FUNDED },
+              { value: "SHIPPED", label: "Đang giao", count: counts.SHIPPED },
+              { value: "INSPECTING", label: TERMS.INSPECTION, count: counts.INSPECTING },
+              { value: "DISPUTED", label: TERMS.DISPUTE, count: counts.DISPUTED },
+              { value: "FINAL", label: "Đã kết thúc", count: counts.FINAL },
+            ]}
+          />
 
           <div className="relative max-w-md">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-vpay-muted" />
             <Input
+              aria-label="Tìm đơn bán theo mã hoặc tên hàng"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
               placeholder="Tìm theo mã giao dịch, tên hàng hoặc địa chỉ người mua..."
               className="pl-9"
             />
@@ -437,76 +483,23 @@ export function SellerOrdersView() {
                 title="Không có đơn bán nào khớp bộ lọc"
                 description="Tạo giao dịch bán hàng mới hoặc chuyển sang tab Tất cả để xem toàn bộ đơn."
                 actionLabel="Tạo giao dịch mới"
-                actionHref={VPAY_ROUTES.APP_CREATE_ESCROW}
+                actionHref={VPAY_ROUTES.APP_TX_NEW}
               />
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Sản phẩm &amp; Mã đơn</TableHead>
-                  <TableHead>Người mua</TableHead>
-                  <TableHead>Trạng thái</TableHead>
-                  <TableHead className="text-right">Giá trị</TableHead>
-                  <TableHead className="text-right">Thao tác</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredOrders.map((deal) => {
-                  const cta = needsUserAction(deal, walletForDeal(user, deal) ?? deal.seller);
-                  return (
-                    <TableRow key={deal.id}>
-                      <TableCell>
-                        <Link
-                          href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
-                          className="block space-y-0.5 hover:underline"
-                        >
-                          <div className="font-semibold text-vpay-ink">
-                            {deal.terms.title}
-                          </div>
-                          <div className="font-mono-tabular text-[11px] text-vpay-muted">
-                            #{truncateMiddle(deal.id, 8, 5)} •{" "}
-                            {formatUnixTimestampVi(deal.created)}
-                          </div>
-                        </Link>
-                      </TableCell>
-                      <TableCell className="font-mono-tabular text-xs text-vpay-muted">
-                        {deal.buyer ? (
-                          <span className="inline-flex items-center gap-1 text-vpay-ink">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-vpay-emerald" />
-                            {shortenAddress(deal.buyer)}
-                          </span>
-                        ) : (
-                          "Chưa tham gia"
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={deal.phase} />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <EscrowAmount
-                          amount={getDealPrincipalMinor(deal)}
-                          asset={getDealAsset(deal)}
-                          vndAmount={getDealVndInfo(deal).vndAmount}
-                          vndLabelMode={getDealVndInfo(deal).mode}
-                          size="sm"
-                          className="items-end"
-                        />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          asChild
-                          size="sm"
-                          variant={cta.urgent ? "accent" : "outline"}
-                        >
-                          <Link href={cta.href}>{cta.ctaLabel}</Link>
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+            <>
+              <div className="p-4 md:p-0">
+                <ResponsiveTable
+                  rows={pagedOrders}
+                  getKey={(deal) => deal.id}
+                  columns={columns}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-vpay-muted">
+                <span>Tổng {filteredOrders.length} đơn bán</span>
+                <Pagination page={page} pageCount={pageCount} onPageChange={setPage} className="pt-0" />
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

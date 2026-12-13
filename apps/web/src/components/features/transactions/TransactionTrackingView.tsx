@@ -15,6 +15,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useToast } from "@/components/ui/toast";
+import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -26,8 +28,11 @@ import {
   getLiveLabel,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
 import { formatUnixTimestampVi, truncateMiddle } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
+import { walletForDeal } from "@/lib/wallet";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveOrder } from "@/types/vpay";
 
@@ -46,22 +51,22 @@ const LOGISTICS_EVENT_KINDS = new Set([
 export function TransactionTrackingView({
   txId,
 }: TransactionTrackingViewProps) {
+  const user = useOptionalAccount()?.user;
+  const { pushToast } = useToast();
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState("");
+  const [syncError, setSyncError] = useState("");
 
   const loadDeal = useCallback(async () => {
-    setError("");
+    setError(null);
     try {
       const data = await escrowService.getDeal(txId);
       setOrder(data);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải hành trình giao nhận."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -75,11 +80,29 @@ export function TransactionTrackingView({
   const handleSync = async () => {
     if (!order) return;
     setSyncing(true);
+    setSyncNotice("");
+    setSyncError("");
     try {
-      const reconciled = await escrowService.reconcileDeal(order.id);
+      const reconciled = await escrowService.reconcileDeal(
+        order.id,
+        walletForDeal(user, order)
+      );
       setOrder(reconciled);
-    } catch {
-      await loadDeal();
+      const msg = "Đã đồng bộ trạng thái vận chuyển và ký quỹ mới nhất.";
+      setSyncNotice(msg);
+      pushToast({
+        title: "Đồng bộ thành công",
+        description: msg,
+        tone: "emerald",
+      });
+    } catch (err) {
+      const msg = errorMessage(err, "Không thể đồng bộ trạng thái giao nhận.");
+      setSyncError(msg);
+      pushToast({
+        title: "Đồng bộ thất bại",
+        description: msg,
+        tone: "destructive",
+      });
     } finally {
       setSyncing(false);
     }
@@ -94,14 +117,33 @@ export function TransactionTrackingView({
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy giao dịch #${txId}`}
+          description={
+            error
+              ? errorMessage(error, "Giao dịch không tồn tại.")
+              : "Giao dịch không tồn tại."
+          }
+          actionLabel="Về danh sách giao dịch"
+          actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy giao dịch #${txId}`}
-        description={error || "Giao dịch không tồn tại."}
-        actionLabel="Về danh sách giao dịch"
-        actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+        variant="error"
+        title="Không thể tải hành trình giao nhận"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải thông tin vận đơn.")}
+        onAction={() => {
+          setLoading(true);
+          void loadDeal();
+        }}
+        secondaryActionLabel="Về danh sách giao dịch"
+        secondaryActionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
       />
     );
   }
@@ -127,7 +169,7 @@ export function TransactionTrackingView({
           </span>
         </div>
 
-        <Button asChild size="sm" variant="outline">
+        <Button asChild size="sm" variant="outline" className="min-h-9">
           <Link href={VPAY_ROUTES.APP_TX_DETAIL(order.id)}>
             <ArrowLeft className="h-3.5 w-3.5" />
             Quay lại chi tiết đơn
@@ -144,10 +186,10 @@ export function TransactionTrackingView({
               {order.shipments.length} vận đơn
             </Badge>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-vpay-ink">
+          <h2 className="text-xl font-bold tracking-tight text-vpay-ink sm:text-2xl">
             {order.terms.title}
-          </h1>
-          <div className="flex items-center gap-3 text-xs text-vpay-muted">
+          </h2>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-vpay-muted">
             <EscrowAmount
               amount={getDealPrincipalMinor(order)}
               asset={getDealAsset(order)}
@@ -163,29 +205,42 @@ export function TransactionTrackingView({
           type="button"
           size="sm"
           variant="outline"
+          className="min-h-9"
           disabled={syncing}
           onClick={() => void handleSync()}
         >
           <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-          {syncing ? "Đang đối soát..." : "Đồng bộ trạng thái"}
+          {syncing ? "Đang đồng bộ..." : "Đồng bộ trạng thái"}
         </Button>
       </div>
+
+      {syncNotice && (
+        <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+          <CheckCircle2 className="h-4 w-4 text-vpay-emerald" />
+          <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+            {syncNotice}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {syncError && (
+        <Alert variant="destructive">
+          <AlertTitle className="text-xs font-semibold">Không thể đồng bộ trạng thái</AlertTitle>
+          <AlertDescription className="text-xs">{syncError}</AlertDescription>
+        </Alert>
+      )}
 
       {/* Architectural Notice */}
       <Alert variant="info">
         <ShieldCheck className="h-4 w-4" />
         <AlertTitle>
-          Tách bạch dữ liệu vận chuyển &amp; giải ngân Soroban
+          Tách bạch dữ liệu vận chuyển &amp; {TERMS.RELEASE.toLowerCase()} ký quỹ
         </AlertTitle>
         <AlertDescription className="text-xs leading-relaxed">
-          Mốc giao thành công (
-          <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
-            Delivered
-          </code>
-          ) từ hãng vận chuyển chỉ kích hoạt cửa sổ hậu kiểm, không tự động giải
-          ngân ngay lập tức. Tài sản {getDealAsset(order)} được giữ trên hợp
-          đồng Soroban đến khi người mua xác nhận hoặc hết hạn hậu kiểm không có
-          khiếu nại.
+          Mốc <strong>Đã giao hàng</strong> từ hãng vận chuyển chỉ kích hoạt cửa sổ{" "}
+          {TERMS.INSPECTION.toLowerCase()}, không tự động giải ngân ngay lập tức. Tài sản{" "}
+          {getDealAsset(order)} được giữ an toàn cho đến khi người mua xác nhận hoặc hết hạn{" "}
+          {TERMS.INSPECTION.toLowerCase()} không có {TERMS.DISPUTE.toLowerCase()}.
         </AlertDescription>
       </Alert>
 
@@ -212,8 +267,8 @@ export function TransactionTrackingView({
                   <div className="flex items-center justify-between gap-2">
                     <Badge variant="secondary">
                       {s.leg === "return"
-                        ? "Chiều hoàn hàng (return)"
-                        : "Chiều giao đi (outbound)"}
+                        ? "Chiều hoàn hàng"
+                        : "Chiều giao đi"}
                     </Badge>
                     <StatusBadge status={s.status} />
                   </div>
@@ -243,7 +298,7 @@ export function TransactionTrackingView({
           <CardContent className="space-y-3 pt-5">
             {logisticsEvents.length === 0 ? (
               <p className="text-xs text-vpay-muted">
-                Chưa phát sinh sự kiện webhook vận chuyển nào.
+                Chưa phát sinh sự kiện cập nhật nào từ đơn vị vận chuyển.
               </p>
             ) : (
               logisticsEvents.map((ev) => (

@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useToast } from "@/components/ui/toast";
 import { useOptionalAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
 import { CarrierBookingCard } from "@/components/features/seller/CarrierBookingCard";
@@ -32,14 +33,17 @@ import {
   getDealAsset,
   getDealPrincipalMinor,
   getDealVndInfo,
+  isFinalEscrowPhase,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
 import {
   formatUnixTimestampVi,
   getUnixCountdownParts,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { phaseLabel, TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import { stellarService } from "@/services/stellar.service";
 import type { LiveOrder } from "@/types/vpay";
@@ -51,27 +55,25 @@ interface SellerShipmentViewProps {
 export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
   const session = useOptionalAccount();
   const user = session?.user;
+  const { pushToast } = useToast();
 
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [tracking, setTracking] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
+  const [, setTick] = useState(0);
 
   const loadDeal = useCallback(async () => {
-    setError("");
+    setError(null);
     try {
       const data = await escrowService.getDeal(txId);
       setOrder(data);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải thông tin vận chuyển."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -81,6 +83,14 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
     setLoading(true);
     void loadDeal();
   }, [loadDeal]);
+
+  useEffect(() => {
+    if (!order || isFinalEscrowPhase(order.phase) || !order.deadline) return;
+    const timer = window.setInterval(() => {
+      setTick((t) => (t + 1) % 1_000_000);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [order]);
 
   const handleDeclareShipment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,14 +109,12 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
         tracking: code,
       });
       await loadDeal();
-      setNotice(
-        `Đã khai báo vận đơn ${res.tracking} (${res.provider}). Theo dõi trạng thái giao nhận khi hãng cập nhật.`
-      );
+      const msg = `Đã khai báo vận đơn ${res.tracking}. Theo dõi trạng thái giao nhận khi hãng cập nhật.`;
+      setNotice(msg);
+      pushToast({ title: "Đã khai báo vận đơn", description: msg, tone: "emerald" });
       setTracking("");
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể khai báo vận đơn."
-      );
+      setActionError(errorMessage(err, "Không thể khai báo vận đơn."));
     } finally {
       setSubmitting(false);
     }
@@ -135,11 +143,11 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
         base64,
       });
       await loadDeal();
-      setNotice(`Đã tải lên chứng cứ đóng gói "${file.name}".`);
+      const msg = `Đã tải lên bằng chứng đóng gói "${file.name}".`;
+      setNotice(msg);
+      pushToast({ title: "Đã tải bằng chứng", description: msg, tone: "emerald" });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể tải lên chứng cứ."
-      );
+      setActionError(errorMessage(err, "Không thể tải lên bằng chứng."));
     } finally {
       setUploading(false);
     }
@@ -149,14 +157,33 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy đơn hàng #${txId}`}
+          description={
+            error
+              ? errorMessage(error, "Đơn hàng không tồn tại.")
+              : "Đơn hàng không tồn tại."
+          }
+          actionLabel={`Về danh sách ${TERMS.SELLER_ORDER.toLowerCase()}`}
+          actionHref={VPAY_ROUTES.APP_TRANSACTIONS("selling")}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy đơn hàng #${txId}`}
-        description={error || "Đơn hàng không tồn tại."}
-        actionLabel="Về đơn bán hàng"
-        actionHref={VPAY_ROUTES.APP_SELLER_ORDERS}
+        variant="error"
+        title="Không thể tải thông tin vận chuyển"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải trang khai báo vận đơn.")}
+        onAction={() => {
+          setLoading(true);
+          void loadDeal();
+        }}
+        secondaryActionLabel={`Về danh sách ${TERMS.SELLER_ORDER.toLowerCase()}`}
+        secondaryActionHref={VPAY_ROUTES.APP_TRANSACTIONS("selling")}
       />
     );
   }
@@ -175,11 +202,15 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
       {/* Breadcrumb */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-vpay-muted">
+          <Link href={VPAY_ROUTES.APP_DASHBOARD} className="hover:text-vpay-ink">
+            Tổng quan
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
           <Link
-            href={VPAY_ROUTES.APP_SELLER_ORDERS}
+            href={VPAY_ROUTES.APP_TRANSACTIONS("selling")}
             className="hover:text-vpay-ink"
           >
-            Đơn bán hàng
+            {TERMS.SELLER_ORDER}
           </Link>
           <ChevronRight className="h-3.5 w-3.5" />
           <Link
@@ -194,7 +225,7 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
           </span>
         </div>
 
-        <Button asChild size="sm" variant="outline">
+        <Button asChild size="sm" variant="outline" className="min-h-9">
           <Link href={VPAY_ROUTES.APP_TX_DETAIL(order.id)}>
             <ArrowLeft className="h-3.5 w-3.5" />
             Về chi tiết giao dịch
@@ -217,9 +248,9 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
                 />
               )}
             </div>
-            <h1 className="text-xl font-bold text-vpay-ink">
+            <h2 className="text-xl font-bold text-vpay-ink">
               {order.terms.title}
-            </h1>
+            </h2>
             <p className="text-xs text-vpay-muted">
               Người mua: {shortenAddress(order.buyer)} • Số lượng:{" "}
               {order.terms.quantity}
@@ -262,7 +293,7 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
               </div>
               <div className="space-y-1">
                 <div className="text-xs font-bold uppercase tracking-wider text-vpay-lime">
-                  {getDealAsset(order)} đã khóa trên hợp đồng Soroban
+                  {getDealAsset(order)} đã khóa trong hợp đồng ký quỹ
                 </div>
                 <p className="text-sm text-white/90">
                   {outbound
@@ -287,10 +318,10 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
       ) : (
         <Alert variant="info">
           <Clock className="h-4 w-4" />
-          <AlertTitle>Trạng thái hiện tại: {order.phase}</AlertTitle>
+          <AlertTitle>Trạng thái hiện tại: {phaseLabel(order.phase)}</AlertTitle>
           <AlertDescription className="text-xs">
             Chỉ có thể khai báo vận đơn gửi đi mới khi giao dịch đang ở trạng
-            thái <strong>Đã ký quỹ (Funded)</strong> và chưa có vận đơn chiều đi.
+            thái <strong>Đã ký quỹ</strong> và chưa có vận đơn chiều giao đi.
           </AlertDescription>
         </Alert>
       )}
@@ -301,7 +332,7 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <Package className="h-4 w-4 text-vpay-emerald" />
-              Khai báo mã vận đơn chiều giao đi (outbound)
+              Khai báo mã vận đơn chiều giao đi
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-5">
@@ -388,9 +419,10 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
                     SHA: {ev.hash}
                   </div>
                 </div>
-                <Button asChild size="sm" variant="outline">
+                <Button asChild size="sm" variant="outline" className="min-h-9 min-w-9">
                   <a
                     href={escrowService.getEvidenceDownloadUrl(order.id, ev.id)}
+                    aria-label={`Tải xuống ${ev.name}`}
                   >
                     <Download className="h-3.5 w-3.5" />
                   </a>

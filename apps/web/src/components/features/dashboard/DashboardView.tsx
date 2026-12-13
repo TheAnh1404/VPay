@@ -31,17 +31,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
 import { inviteToken } from "@/components/live/model";
 import { useOptionalAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
+import { ResponsiveTable, type ResponsiveTableColumn } from "@/components/shared/ResponsiveTable";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -54,6 +48,7 @@ import {
   isFinalEscrowPhase,
   needsUserAction,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage } from "@/lib/errors";
 import {
   formatRelativeUnixVi,
   formatUnixTimestampVi,
@@ -61,6 +56,7 @@ import {
   truncateMiddle,
 } from "@/lib/formatters";
 import { safeInternalHref, VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import { getNotificationIcon } from "@/components/features/notifications/notification-meta";
 import { useOptionalNotifications } from "@/components/features/notifications/NotificationProvider";
@@ -75,6 +71,7 @@ export function DashboardView() {
   const session = useOptionalAccount();
   const user = session?.user;
   const notifCtx = useOptionalNotifications();
+  const { pushToast } = useToast();
 
   const [portfolio, setPortfolio] = useState<LivePortfolio | null>(null);
   const [deals, setDeals] = useState<LiveDealSummary[]>([]);
@@ -82,6 +79,7 @@ export function DashboardView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [, setTick] = useState(0);
 
   const [inviteInput, setInviteInput] = useState("");
   const [inviteError, setInviteError] = useState("");
@@ -101,18 +99,14 @@ export function DashboardView() {
     try {
       const [dash, dealList, inbox] = await Promise.all([
         escrowService.getDashboard(),
-        escrowService.listDeals({ limit: 8 }),
+        escrowService.listDeals({ limit: 25 }),
         escrowService.getNotificationInbox({ limit: 5 }),
       ]);
       setPortfolio(dash);
       setDeals(dealList);
       setNotifications(inbox.items);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải dữ liệu bảng điều khiển."
-      );
+      setError(errorMessage(err, "Không thể tải dữ liệu bảng điều khiển."));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -126,8 +120,26 @@ export function DashboardView() {
   const urgentDeals = useMemo(() => {
     return deals
       .filter((d) => needsUserAction(d, walletForDeal(user, d)).urgent)
-      .slice(0, 3);
+      .slice(0, 6);
   }, [deals, user]);
+
+  const recentDeals = useMemo(() => deals.slice(0, 8), [deals]);
+
+  const hasLiveUrgentCountdown = useMemo(
+    () =>
+      urgentDeals.some(
+        (d) => getDealActiveDeadline(d) > 0 && !isFinalEscrowPhase(d.phase)
+      ),
+    [urgentDeals]
+  );
+
+  useEffect(() => {
+    if (!hasLiveUrgentCountdown) return;
+    const timer = window.setInterval(() => {
+      setTick((t) => (t + 1) % 1_000_000);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasLiveUrgentCountdown]);
 
   const handleConnectWallet = async () => {
     if (!session) return;
@@ -136,14 +148,12 @@ export function DashboardView() {
     setWalletBannerErr("");
     try {
       const addr = await session.connect();
-      setWalletBannerMsg(
-        `Đã kết nối ví ${truncateMiddle(addr, 6, 4)} với tài khoản của bạn.`
-      );
+      const msg = `Đã kết nối ví ${truncateMiddle(addr, 6, 4)} với tài khoản của bạn.`;
+      setWalletBannerMsg(msg);
+      pushToast({ title: "Đã kết nối ví", description: msg, tone: "emerald" });
       await loadData(true);
     } catch (err) {
-      setWalletBannerErr(
-        err instanceof Error ? err.message : "Không thể kết nối ví Varial."
-      );
+      setWalletBannerErr(errorMessage(err, `Không thể kết nối ${TERMS.VARIAL_WALLET}.`));
     } finally {
       setConnectingWallet(false);
     }
@@ -156,11 +166,92 @@ export function DashboardView() {
       const token = inviteToken(inviteInput);
       router.push(VPAY_ROUTES.JOIN_INVITE(token));
     } catch (err) {
-      setInviteError(
-        err instanceof Error ? err.message : "Mã mời hoặc liên kết không hợp lệ."
-      );
+      setInviteError(errorMessage(err, "Mã mời hoặc liên kết không hợp lệ."));
     }
   };
+
+  const recentColumns: ResponsiveTableColumn<LiveDealSummary>[] = useMemo(
+    () => [
+      {
+        key: "deal",
+        header: TERMS.DEAL,
+        cell: (deal) => (
+          <Link
+            href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
+            className="block space-y-0.5 hover:underline"
+          >
+            <div className="font-semibold text-vpay-ink">{deal.terms.title}</div>
+            <div className="font-mono-tabular text-[11px] text-vpay-muted">
+              #{truncateMiddle(deal.id, 7, 5)} • {formatUnixTimestampVi(deal.created)}
+            </div>
+          </Link>
+        ),
+      },
+      {
+        key: "role",
+        header: "Vai trò",
+        cell: (deal) => {
+          const role = getDealRoleForAddress(deal, walletForDeal(user, deal));
+          return (
+            <Badge
+              variant={role === "SELLER" ? "secondary" : "info"}
+              className="gap-1 text-[11px]"
+            >
+              {role === "SELLER" ? (
+                <ArrowUpRight className="h-3 w-3" />
+              ) : (
+                <ArrowDownLeft className="h-3 w-3" />
+              )}
+              {role === "SELLER"
+                ? "Bạn bán"
+                : role === "BUYER"
+                  ? "Bạn mua"
+                  : "Liên quan"}
+            </Badge>
+          );
+        },
+      },
+      {
+        key: "phase",
+        header: "Trạng thái",
+        cell: (deal) => <StatusBadge status={deal.phase} />,
+      },
+      {
+        key: "amount",
+        header: "Giá trị",
+        className: "text-right",
+        cell: (deal) => (
+          <EscrowAmount
+            amount={getDealPrincipalMinor(deal)}
+            asset={getDealAsset(deal)}
+            vndAmount={getDealVndInfo(deal).vndAmount}
+            vndLabelMode={getDealVndInfo(deal).mode}
+            size="sm"
+            className="items-end"
+          />
+        ),
+      },
+      {
+        key: "action",
+        header: "Thao tác",
+        className: "text-right",
+        cell: (deal) => {
+          const action = needsUserAction(deal, walletForDeal(user, deal));
+          return (
+            <Button
+              asChild
+              size="sm"
+              variant={action.urgent ? "accent" : "outline"}
+              className="min-h-9"
+            >
+              <Link href={action.href}>{action.ctaLabel}</Link>
+            </Button>
+          );
+        },
+      },
+    ],
+    [user]
+  );
 
   if (loading) {
     return <StateDisplay variant="loading" />;
@@ -188,7 +279,7 @@ export function DashboardView() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="emerald" className="gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-vpay-emerald" />
-                  Stellar Testnet • USDC &amp; Soroban Escrow
+                  Stellar Testnet • Ký quỹ USDC
                 </Badge>
                 {user?.address && (
                   <Badge variant="outline" className="font-mono-tabular">
@@ -200,8 +291,7 @@ export function DashboardView() {
                 Xin chào, {user?.name || "Thành viên VPay"}
               </h2>
               <p className="max-w-2xl text-sm text-vpay-muted">
-                Theo dõi số dư USDC / XLM đang khóa theo từng tài sản trên hợp đồng
-                Soroban, đơn hàng cần hành động và thông báo đối soát theo thời gian thực.
+                Theo dõi việc cần làm ngay, số dư USDC đang khóa ký quỹ và thông báo giao dịch theo thời gian thực.
               </p>
             </div>
 
@@ -285,6 +375,103 @@ export function DashboardView() {
         </Card>
       )}
 
+      {/* Action Centre FIRST: Việc cần làm ngay */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-vpay-ink">
+            <AlertTriangle
+              className={`h-4 w-4 ${urgentDeals.length > 0 ? "text-amber-600" : "text-vpay-emerald"}`}
+            />
+            Việc cần làm ngay {urgentDeals.length > 0 ? `(${urgentDeals.length})` : ""}
+          </h3>
+          <Link
+            href={VPAY_ROUTES.APP_TRANSACTIONS()}
+            className="text-xs font-semibold text-vpay-emerald hover:underline"
+          >
+            Xem tất cả →
+          </Link>
+        </div>
+
+        {urgentDeals.length > 0 ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {urgentDeals.map((deal) => {
+              const action = needsUserAction(deal, walletForDeal(user, deal));
+              const deadline = getDealActiveDeadline(deal);
+              const countdown =
+                deadline && !isFinalEscrowPhase(deal.phase)
+                  ? getUnixCountdownParts(deadline)
+                  : null;
+              return (
+                <Card
+                  key={deal.id}
+                  className="border-amber-500/35 bg-amber-50/30 shadow-card"
+                >
+                  <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <StatusBadge status={deal.phase} />
+                        <span className="font-mono-tabular text-xs font-semibold text-vpay-muted">
+                          #{truncateMiddle(deal.id, 6, 4)}
+                        </span>
+                      </div>
+                      <h4 className="line-clamp-1 text-base font-bold text-vpay-ink">
+                        {deal.terms.title}
+                      </h4>
+                      <p className="text-xs font-medium text-vpay-ink">
+                        {action.label}
+                      </p>
+                    </div>
+
+                    <div className="space-y-3 border-t border-border/70 pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <EscrowAmount
+                          amount={getDealPrincipalMinor(deal)}
+                          asset={getDealAsset(deal)}
+                          vndAmount={getDealVndInfo(deal).vndAmount}
+                          vndLabelMode={getDealVndInfo(deal).mode}
+                          size="sm"
+                        />
+                        {countdown && (
+                          <span className="inline-flex items-center gap-1 font-mono-tabular text-xs font-semibold text-amber-800">
+                            <Clock className="h-3.5 w-3.5" />
+                            {countdown.expired ? "Đã đến hạn" : countdown.label}
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        asChild
+                        variant="accent"
+                        size="sm"
+                        className="min-h-9 w-full"
+                      >
+                        <Link href={action.href}>
+                          {action.ctaLabel}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        ) : (
+          <Card className="border-vpay-emerald/25 bg-vpay-emerald/[0.03]">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+              <span className="font-medium text-vpay-emerald-deep">
+                Hiện không có {TERMS.DEAL.toLowerCase()} nào cần bạn xử lý gấp.
+              </span>
+              <Button asChild size="sm" variant="outline" className="min-h-9">
+                <Link href={VPAY_ROUTES.APP_TX_NEW}>
+                  <PlusCircle className="h-3.5 w-3.5" />
+                  Tạo {TERMS.DEAL.toLowerCase()} mới
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
       {/* Portfolio Metrics (strictly separated per asset) */}
       {portfolio && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -316,7 +503,7 @@ export function DashboardView() {
                     />
                     {showLegacyXlm && usdcTotals && (
                       <div className="text-[11px] text-vpay-muted">
-                        Legacy:{" "}
+                        Hệ cũ:{" "}
                         <EscrowAmount
                           amount={xlmTotals.buyerLockedMinor}
                           asset="XLM"
@@ -350,7 +537,7 @@ export function DashboardView() {
                     />
                     {showLegacyXlm && usdcTotals && (
                       <div className="text-[11px] text-vpay-muted">
-                        Legacy:{" "}
+                        Hệ cũ:{" "}
                         <EscrowAmount
                           amount={xlmTotals.sellerExpectedMinor}
                           asset="XLM"
@@ -393,7 +580,7 @@ export function DashboardView() {
             <CardContent className="flex flex-col justify-between gap-3 p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-vpay-muted">
-                  Hồ sơ khiếu nại / phân xử
+                  Hồ sơ {TERMS.DISPUTE.toLowerCase()}
                 </span>
                 <Scale className="h-4 w-4 text-vpay-danger" />
               </div>
@@ -404,7 +591,7 @@ export function DashboardView() {
                 href={VPAY_ROUTES.APP_DISPUTES}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-vpay-ink hover:underline"
               >
-                Mở trung tâm khiếu nại
+                Mở trung tâm {TERMS.DISPUTE.toLowerCase()}
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </CardContent>
@@ -412,171 +599,71 @@ export function DashboardView() {
         </div>
       )}
 
-      {/* Action-Needed Cards */}
-      {urgentDeals.length > 0 && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-vpay-ink">
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
-              Cần thao tác của bạn ({urgentDeals.length})
-            </h3>
-            <Link
-              href={VPAY_ROUTES.APP_TRANSACTIONS()}
-              className="text-xs font-semibold text-vpay-emerald hover:underline"
-            >
-              Xem tất cả →
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {urgentDeals.map((deal) => {
-              const action = needsUserAction(deal, walletForDeal(user, deal));
-              const deadline = getDealActiveDeadline(deal);
-              const countdown =
-                deadline && !isFinalEscrowPhase(deal.phase)
-                  ? getUnixCountdownParts(deadline)
-                  : null;
-              return (
-                <Card
-                  key={deal.id}
-                  className="border-amber-500/35 bg-amber-50/30 shadow-card"
-                >
-                  <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <StatusBadge status={deal.phase} />
-                        <span className="font-mono-tabular text-xs font-semibold text-vpay-muted">
-                          {truncateMiddle(deal.id, 6, 4)}
-                        </span>
-                      </div>
-                      <h4 className="line-clamp-1 text-base font-bold text-vpay-ink">
-                        {deal.terms.title}
-                      </h4>
-                      <p className="text-xs font-medium text-vpay-ink">
-                        {action.label}
-                      </p>
-                    </div>
-
-                    <div className="space-y-3 border-t border-border/70 pt-3">
-                      <div className="flex items-center justify-between">
-                        <EscrowAmount
-                          amount={getDealPrincipalMinor(deal)}
-                          asset={getDealAsset(deal)}
-                          vndAmount={getDealVndInfo(deal).vndAmount}
-                          vndLabelMode={getDealVndInfo(deal).mode}
-                          size="sm"
-                        />
-                        {countdown && (
-                          <span className="inline-flex items-center gap-1 font-mono-tabular text-xs font-semibold text-amber-800">
-                            <Clock className="h-3.5 w-3.5" />
-                            {countdown.expired ? "Đã đến hạn" : countdown.label}
-                          </span>
-                        )}
-                      </div>
-                      <Button
-                        asChild
-                        variant="accent"
-                        size="sm"
-                        className="w-full"
-                      >
-                        <Link href={action.href}>
-                          {action.ctaLabel}
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* Main Content Grid: Recent Deals + Right Rail (Invite Entry & Notifications) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Recent Deals Table */}
         <Card className="lg:col-span-8">
-          <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-4">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
             <div>
               <CardTitle className="text-base">
                 Giao dịch gần đây (8 mới nhất)
               </CardTitle>
               <CardDescription>
-                Cập nhật trực tiếp từ sổ cái giao dịch Soroban
+                Cập nhật trực tiếp trạng thái ký quỹ và tiến độ xử lý
               </CardDescription>
             </div>
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm" className="min-h-9">
               <Link href={VPAY_ROUTES.APP_TRANSACTIONS()}>
                 Xem tất cả
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </Button>
           </CardHeader>
-          <CardContent className="p-0">
-            {deals.length === 0 ? (
+          <CardContent className="p-0 md:p-0">
+            {recentDeals.length === 0 ? (
               <div className="p-6">
                 <StateDisplay
                   variant="empty"
                   compact
                   title="Bạn chưa có giao dịch ký quỹ nào"
-                  description="Tạo giao dịch bán hàng mới hoặc dán liên kết mời từ người bán để bắt đầu ký quỹ USDC / XLM trên Stellar Testnet."
+                  description="Tạo giao dịch bán hàng mới hoặc dán liên kết mời từ người bán để bắt đầu ký quỹ USDC."
                   actionLabel="Tạo giao dịch mới"
                   actionHref={VPAY_ROUTES.APP_TX_NEW}
                 />
               </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Giao dịch</TableHead>
-                    <TableHead>Vai trò</TableHead>
-                    <TableHead>Trạng thái</TableHead>
-                    <TableHead className="text-right">Giá trị</TableHead>
-                    <TableHead className="text-right">Thao tác</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {deals.map((deal) => {
+              <div className="p-4 md:p-0">
+                <ResponsiveTable
+                  rows={recentDeals}
+                  getKey={(deal) => deal.id}
+                  columns={recentColumns}
+                  mobileCard={(deal) => {
                     const role = getDealRoleForAddress(deal, walletForDeal(user, deal));
                     const action = needsUserAction(deal, walletForDeal(user, deal));
                     return (
-                      <TableRow key={deal.id}>
-                        <TableCell>
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
                           <Link
                             href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
-                            className="block space-y-0.5 hover:underline"
+                            className="min-w-0 flex-1 space-y-0.5 hover:underline"
                           >
                             <div className="font-semibold text-vpay-ink">
                               {deal.terms.title}
                             </div>
                             <div className="font-mono-tabular text-[11px] text-vpay-muted">
-                              {truncateMiddle(deal.id, 7, 5)} •{" "}
+                              #{truncateMiddle(deal.id, 7, 5)} •{" "}
                               {formatUnixTimestampVi(deal.created)}
                             </div>
                           </Link>
-                        </TableCell>
-                        <TableCell>
+                          <StatusBadge status={deal.phase} />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
                           <Badge
                             variant={role === "SELLER" ? "secondary" : "info"}
                             className="gap-1 text-[11px]"
                           >
-                            {role === "SELLER" ? (
-                              <ArrowUpRight className="h-3 w-3" />
-                            ) : (
-                              <ArrowDownLeft className="h-3 w-3" />
-                            )}
-                            {role === "SELLER"
-                              ? "Bạn bán"
-                              : role === "BUYER"
-                                ? "Bạn mua"
-                                : "Liên quan"}
+                            {role === "SELLER" ? "Bạn bán" : role === "BUYER" ? "Bạn mua" : "Liên quan"}
                           </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge status={deal.phase} />
-                        </TableCell>
-                        <TableCell className="text-right">
                           <EscrowAmount
                             amount={getDealPrincipalMinor(deal)}
                             asset={getDealAsset(deal)}
@@ -585,21 +672,20 @@ export function DashboardView() {
                             size="sm"
                             className="items-end"
                           />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            asChild
-                            size="sm"
-                            variant={action.urgent ? "accent" : "outline"}
-                          >
-                            <Link href={action.href}>{action.ctaLabel}</Link>
-                          </Button>
-                        </TableCell>
-                      </TableRow>
+                        </div>
+                        <Button
+                          asChild
+                          size="sm"
+                          variant={action.urgent ? "accent" : "outline"}
+                          className="min-h-9 w-full"
+                        >
+                          <Link href={action.href}>{action.ctaLabel}</Link>
+                        </Button>
+                      </div>
                     );
-                  })}
-                </TableBody>
-              </Table>
+                  }}
+                />
+              </div>
             )}
           </CardContent>
         </Card>
@@ -623,6 +709,7 @@ export function DashboardView() {
             <CardContent>
               <form onSubmit={handleJoinInvite} className="space-y-3">
                 <Input
+                  aria-label="Mã mời hoặc liên kết mời"
                   value={inviteInput}
                   onChange={(e) => {
                     setInviteInput(e.target.value);
@@ -649,7 +736,7 @@ export function DashboardView() {
           </Card>
 
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Bell className="h-4 w-4 text-vpay-ink" />
                 Thông báo gần đây

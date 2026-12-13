@@ -11,7 +11,7 @@ export default async function Page({
     <AppShell
       defaultRole={role === "selling" ? "SELLER" : "BUYER"}
       pageTitle="Giao dịch của bạn"
-      pageSubtitle="Lọc theo vai trò Mua / Bán, 15 trạng thái Soroban, khoảng thời gian và mã giao dịch."
+      pageSubtitle="Lọc theo vai trò Mua / Bán, trạng thái giao dịch, khoảng thời gian và mã giao dịch."
     >
       <UnifiedTransactionsView initialRole={role} />
     </AppShell>

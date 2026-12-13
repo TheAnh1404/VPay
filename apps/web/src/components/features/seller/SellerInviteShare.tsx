@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
@@ -40,6 +41,7 @@ import {
   saveInviteToken,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
 import {
   formatDurationVi,
   formatUnixTimestampVi,
@@ -47,6 +49,7 @@ import {
 } from "@/lib/formatters";
 import { useToast } from "@/components/ui/toast";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveOrder } from "@/types/vpay";
 
@@ -62,11 +65,12 @@ export function SellerInviteShare({
   const { pushToast } = useToast();
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [token, setToken] = useState("");
   const [origin, setOrigin] = useState("");
   const [copied, setCopied] = useState(false);
   const [rotating, setRotating] = useState(false);
+  const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
   const [rotateError, setRotateError] = useState("");
   const [rotateNotice, setRotateNotice] = useState("");
   const [targetEmail, setTargetEmail] = useState("");
@@ -79,7 +83,7 @@ export function SellerInviteShare({
 
   const loadDeal = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setError(null);
     try {
       const [data, share] = await Promise.all([
         escrowService.getDeal(txId),
@@ -94,11 +98,7 @@ export function SellerInviteShare({
         setToken(share.invitation ?? "");
       }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải thông tin hợp đồng."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -122,24 +122,20 @@ export function SellerInviteShare({
     try {
       await navigator.clipboard.writeText(fullInviteUrl);
       setCopied(true);
+      pushToast({
+        title: "Đã sao chép liên kết mời",
+        tone: "emerald",
+        durationMs: 2500,
+      });
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // Clipboard API unavailable
     }
   };
 
-  const handleRotateInvite = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const executeRotateInvite = async () => {
     if (!order) return;
     const cleanedEmail = targetEmail.trim();
-    if (
-      order.phase === "Reserved" &&
-      !window.confirm(
-        "Người mua đang giữ chỗ giao dịch này. Tạo liên kết mời mới sẽ hủy giữ chỗ hiện tại và cấp lại liên kết mới. Tiếp tục?"
-      )
-    ) {
-      return;
-    }
     setRotating(true);
     setRotateError("");
     setRotateNotice("");
@@ -147,6 +143,7 @@ export function SellerInviteShare({
       const res = await escrowService.rotateInvite(order.id, cleanedEmail);
       setToken(res.invitation);
       saveInviteToken(order.seller, order.id, res.invitation);
+      setConfirmRotateOpen(false);
       await loadDeal();
       if (cleanedEmail) {
         const msg = `Đã tạo liên kết mời riêng và gửi thông báo lời mời tới tài khoản có email ${cleanedEmail}.`;
@@ -157,17 +154,30 @@ export function SellerInviteShare({
           tone: "emerald",
         });
       } else {
-        setRotateNotice("Đã tạo liên kết mời công khai mới.");
+        const msg = "Đã tạo liên kết mời mới.";
+        setRotateNotice(msg);
+        pushToast({
+          title: "Đã đổi liên kết mời",
+          description: msg,
+          tone: "emerald",
+        });
       }
     } catch (err) {
-      setRotateError(
-        err instanceof Error
-          ? err.message
-          : "Không thể cấp lại liên kết mời."
-      );
+      setRotateError(errorMessage(err, "Không thể cấp lại liên kết mời."));
+      setConfirmRotateOpen(false);
     } finally {
       setRotating(false);
     }
+  };
+
+  const handleRotateInvite = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!order) return;
+    if (order.phase === "Reserved") {
+      setConfirmRotateOpen(true);
+      return;
+    }
+    void executeRotateInvite();
   };
 
   const handleDownloadQr = () => {
@@ -186,16 +196,30 @@ export function SellerInviteShare({
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy giao dịch #${txId}`}
+          description={
+            error
+              ? errorMessage(error, "Giao dịch không tồn tại hoặc bạn không có quyền xem.")
+              : "Giao dịch không tồn tại hoặc bạn không có quyền xem."
+          }
+          actionLabel="Về danh sách giao dịch"
+          actionHref={VPAY_ROUTES.APP_TRANSACTIONS("selling")}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy giao dịch #${txId}`}
-        description={
-          error || "Giao dịch không tồn tại hoặc bạn không có quyền xem."
-        }
-        actionLabel="Về danh sách đơn bán"
-        actionHref={VPAY_ROUTES.APP_SELLER_ORDERS}
+        variant="error"
+        title="Không thể tải lời mời giao dịch"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải liên kết mời.")}
+        onAction={() => void loadDeal()}
+        secondaryActionLabel="Về danh sách giao dịch"
+        secondaryActionHref={VPAY_ROUTES.APP_TRANSACTIONS("selling")}
       />
     );
   }
@@ -207,11 +231,15 @@ export function SellerInviteShare({
       {/* Breadcrumb & Status */}
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-vpay-muted">
+          <Link href={VPAY_ROUTES.APP_DASHBOARD} className="hover:text-vpay-ink">
+            Tổng quan
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
           <Link
-            href={VPAY_ROUTES.APP_SELLER_ORDERS}
+            href={VPAY_ROUTES.APP_TRANSACTIONS("selling")}
             className="hover:text-vpay-ink"
           >
-            Đơn bán hàng
+            {TERMS.SELLER_ORDER}
           </Link>
           <ChevronRight className="h-3.5 w-3.5" />
           <Link
@@ -237,8 +265,7 @@ export function SellerInviteShare({
         </AlertTitle>
         <AlertDescription className="mt-1 text-xs leading-relaxed">
           Chỉ tiến hành khai vận đơn và giao hàng khi trạng thái giao dịch
-          chuyển sang <strong>Đã ký quỹ (Funded)</strong> trên hợp đồng
-          Soroban.
+          chuyển sang <strong>Đã ký quỹ</strong> trên hệ thống.
         </AlertDescription>
       </Alert>
 
@@ -383,6 +410,7 @@ export function SellerInviteShare({
                     type="submit"
                     variant={targetEmail.trim() ? "default" : "outline"}
                     size="sm"
+                    className="min-h-9"
                     disabled={rotating}
                   >
                     {targetEmail.trim() ? (
@@ -419,7 +447,7 @@ export function SellerInviteShare({
             </div>
 
             {qrMatrix ? (
-              <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
+              <div className="rounded-xl border border-border bg-white p-4 shadow-card">
                 <svg
                   className="h-44 w-44"
                   viewBox={`0 0 ${qrMatrix.length + 8} ${qrMatrix.length + 8}`}
@@ -450,7 +478,7 @@ export function SellerInviteShare({
                 </svg>
               </div>
             ) : (
-              <div className="flex h-44 w-44 items-center justify-center rounded-2xl border border-dashed border-border bg-surface-low p-4 text-xs text-vpay-muted">
+              <div className="flex h-44 w-44 items-center justify-center rounded-xl border border-dashed border-border bg-surface-low p-4 text-xs text-vpay-muted">
                 Cần tạo liên kết mời mới để sinh mã QR
               </div>
             )}
@@ -558,8 +586,8 @@ export function SellerInviteShare({
         </Link>
         <div className="flex flex-wrap items-center gap-2.5">
           <Button asChild variant="outline">
-            <Link href={VPAY_ROUTES.APP_SELLER_ORDERS}>
-              Về đơn hàng Người bán
+            <Link href={VPAY_ROUTES.APP_TRANSACTIONS("selling")}>
+              Về danh sách {TERMS.SELLER_ORDER.toLowerCase()}
             </Link>
           </Button>
           <Button asChild variant="default">
@@ -570,6 +598,17 @@ export function SellerInviteShare({
           </Button>
         </div>
       </div>
+
+      <ConfirmActionDialog
+        open={confirmRotateOpen}
+        onOpenChange={setConfirmRotateOpen}
+        tone="destructive"
+        title="Đổi liên kết mời & Hủy lượt giữ chỗ hiện tại"
+        description="Người mua hiện tại đang giữ chỗ giao dịch này. Nếu cấp liên kết mời mới, lượt giữ chỗ hiện tại sẽ bị hủy và liên kết cũ không còn hiệu lực."
+        confirmLabel="Xác nhận đổi liên kết"
+        busy={rotating}
+        onConfirm={executeRotateInvite}
+      />
     </div>
   );
 }

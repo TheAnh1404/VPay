@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -17,32 +18,26 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useToast } from "@/components/ui/toast";
 import { useOptionalAccount } from "@/components/live/session";
 import { walletForDeal } from "@/lib/wallet";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
+import { PayoutSplitSummary } from "@/components/shared/PayoutSplitSummary";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
 import {
-  getDealAsset,
-  getDealPrincipalMinor,
-  getDealVndInfo,
-} from "@/components/features/transactions/transaction-helpers";
-import {
   canUserOpenDispute,
   canUserUploadEvidence,
+  getDealAsset,
+  getDealPrincipalMinor,
   getDealRoleForAddress,
+  getDealVndInfo,
   shortenAddress,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
 import {
   formatDurationVi,
   formatUnixTimestampVi,
@@ -50,6 +45,7 @@ import {
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { phaseLabel, TERMS } from "@/lib/terminology";
 import { escrowService } from "@/services/escrow.service";
 import type { LiveOrder } from "@/types/vpay";
 
@@ -58,13 +54,15 @@ interface InspectionClientProps {
 }
 
 export function InspectionClient({ txId }: InspectionClientProps) {
+  const router = useRouter();
   const session = useOptionalAccount();
   const user = session?.user;
+  const { pushToast } = useToast();
 
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const wallet = walletForDeal(user, order);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
 
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -75,16 +73,12 @@ export function InspectionClient({ txId }: InspectionClientProps) {
   const [releaseHash, setReleaseHash] = useState("");
 
   const loadDeal = useCallback(async () => {
-    setError("");
+    setError(null);
     try {
       const data = await escrowService.getDeal(txId);
       setOrder(data);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải phiên hậu kiểm."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -94,6 +88,12 @@ export function InspectionClient({ txId }: InspectionClientProps) {
     setLoading(true);
     void loadDeal();
   }, [loadDeal]);
+
+  useEffect(() => {
+    if (order?.phase === "ReturnInspect") {
+      router.replace(VPAY_ROUTES.APP_DISPUTE_RETURN_INSPECT(order.id));
+    }
+  }, [order, router]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -115,13 +115,23 @@ export function InspectionClient({ txId }: InspectionClientProps) {
       setReleaseHash(res.hash);
       setConfirmOpen(false);
       await loadDeal();
-      setNotice(
-        "Đã ký lệnh quyết toán (release) lên Stellar Testnet. Theo dõi xác nhận sổ cái trong biên nhận."
-      );
+      const msg =
+        "Đã ký xác nhận giải ngân cho người bán. Theo dõi xác nhận cuối cùng trong mục Biên nhận.";
+      setNotice(msg);
+      pushToast({
+        title: `Đã gửi lệnh ${TERMS.RELEASE.toLowerCase()}`,
+        description: msg,
+        tone: "emerald",
+      });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể ký lệnh giải ngân."
-      );
+      const msg = errorMessage(err, "Không thể ký lệnh giải ngân.");
+      setActionError(msg);
+      setConfirmOpen(false);
+      pushToast({
+        title: "Chưa hoàn tất giải ngân",
+        description: msg,
+        tone: "destructive",
+      });
     } finally {
       setReleasing(false);
     }
@@ -150,11 +160,11 @@ export function InspectionClient({ txId }: InspectionClientProps) {
         base64,
       });
       await loadDeal();
-      setNotice(`Đã nộp chứng cứ kiểm tra "${file.name}".`);
+      const msg = `Đã nộp bằng chứng kiểm tra "${file.name}".`;
+      setNotice(msg);
+      pushToast({ title: "Đã tải bằng chứng", description: msg, tone: "emerald" });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Không thể tải lên chứng cứ."
-      );
+      setActionError(errorMessage(err, "Không thể tải lên bằng chứng."));
     } finally {
       setUploading(false);
     }
@@ -164,14 +174,45 @@ export function InspectionClient({ txId }: InspectionClientProps) {
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy giao dịch #${txId}`}
+          description={
+            error
+              ? errorMessage(error, "Giao dịch không tồn tại.")
+              : "Giao dịch không tồn tại."
+          }
+          actionLabel="Về danh sách giao dịch"
+          actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy giao dịch #${txId}`}
-        description={error || "Giao dịch không tồn tại."}
-        actionLabel="Về danh sách giao dịch"
-        actionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+        variant="error"
+        title="Không thể tải phiên hậu kiểm"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải thông tin hậu kiểm.")}
+        onAction={() => {
+          setLoading(true);
+          void loadDeal();
+        }}
+        secondaryActionLabel="Về danh sách giao dịch"
+        secondaryActionHref={VPAY_ROUTES.APP_TRANSACTIONS()}
+      />
+    );
+  }
+
+  if (order.phase === "ReturnInspect") {
+    return (
+      <StateDisplay
+        variant="loading"
+        title="Đang chuyển sang trang kiểm tra hàng hoàn…"
+        description="Hồ sơ kiểm tra hàng hoàn được quản lý thống nhất trong phòng khiếu nại."
+        actionLabel="Mở kiểm tra hàng hoàn ngay"
+        actionHref={VPAY_ROUTES.APP_DISPUTE_RETURN_INSPECT(order.id)}
       />
     );
   }
@@ -179,14 +220,20 @@ export function InspectionClient({ txId }: InspectionClientProps) {
   const role = getDealRoleForAddress(order, wallet);
   const isBuyer = role === "BUYER";
   const isSeller = role === "SELLER";
-  const canRelease =
-    (isBuyer && order.phase === "Inspecting") ||
-    (isSeller && order.phase === "ReturnInspect");
+  const canRelease = isBuyer && order.phase === "Inspecting";
   const canDispute = canUserOpenDispute(order, wallet, nowUnix);
   const canUpload = canUserUploadEvidence(order, wallet);
   const countdown = order.deadline
     ? getUnixCountdownParts(order.deadline)
     : null;
+  const principalMinor = getDealPrincipalMinor(order);
+  const assetCode = getDealAsset(order);
+  const vndInfo = getDealVndInfo(order);
+  const roleHeading = isBuyer
+    ? "Hậu kiểm hàng hóa & Xác nhận giải ngân"
+    : isSeller
+      ? "Theo dõi người mua hậu kiểm"
+      : "Thông tin phiên hậu kiểm";
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -205,13 +252,11 @@ export function InspectionClient({ txId }: InspectionClientProps) {
           </Link>
           <ChevronRight className="h-3.5 w-3.5" />
           <span className="font-semibold text-vpay-ink">
-            {order.phase === "ReturnInspect"
-              ? "Kiểm tra hàng hoàn"
-              : "Hậu kiểm hàng hóa"}
+            {TERMS.INSPECTION} hàng hóa
           </span>
         </div>
 
-        <Button asChild size="sm" variant="outline">
+        <Button asChild size="sm" variant="outline" className="min-h-9">
           <Link href={VPAY_ROUTES.APP_TX_DETAIL(order.id)}>
             <ArrowLeft className="h-3.5 w-3.5" />
             Quay lại chi tiết đơn
@@ -226,16 +271,16 @@ export function InspectionClient({ txId }: InspectionClientProps) {
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={order.phase} />
               <Badge variant="outline" className="border-white/20 text-white">
-                Cửa sổ: {formatDurationVi(order.terms.inspection)}
+                {TERMS.INSPECTION} {formatDurationVi(order.terms.inspection)}
               </Badge>
             </div>
-            <h1 className="text-xl font-bold sm:text-2xl">
-              {order.terms.title}
-            </h1>
+            <h2 className="text-xl font-bold sm:text-2xl">
+              {roleHeading}: {order.terms.title}
+            </h2>
             <p className="text-xs text-white/80">
-              {order.phase === "ReturnInspect"
-                ? "Người bán kiểm tra hàng hoàn trước hạn. Nếu không khiếu nại, hệ thống tất toán theo phán quyết."
-                : "Người mua kiểm tra hàng theo cam kết. Xác nhận giải ngân sớm hoặc mở khiếu nại trước khi hết giờ."}
+              {isBuyer
+                ? "Kiểm tra hàng theo đúng cam kết. Xác nhận giải ngân sớm khi hài lòng hoặc mở khiếu nại trước khi hết hạn."
+                : `Đang chờ người mua kiểm tra hàng trong ${formatDurationVi(order.terms.inspection)}. Nếu hết hạn không khiếu nại, tiền sẽ tự động giải ngân cho bạn.`}
             </p>
           </div>
 
@@ -335,7 +380,7 @@ export function InspectionClient({ txId }: InspectionClientProps) {
                         {shortenAddress(ev.actor)} • {formatUnixTimestampVi(ev.at)}
                       </div>
                     </div>
-                    <Button asChild size="sm" variant="outline">
+                    <Button asChild size="sm" variant="outline" className="min-h-9">
                       <a
                         href={escrowService.getEvidenceDownloadUrl(
                           order.id,
@@ -413,25 +458,18 @@ export function InspectionClient({ txId }: InspectionClientProps) {
                     onClick={() => setConfirmOpen(true)}
                   >
                     <CheckCircle2 className="h-4 w-4" />
-                    {order.phase === "ReturnInspect"
-                      ? "Xác nhận hàng hoàn & Quyết toán"
-                      : `Hàng đúng cam kết — Giải ngân ${getDealAsset(order)}`}
+                    {`Hàng đúng cam kết — ${TERMS.RELEASE} ${assetCode}`}
                   </Button>
                   <p className="text-[11px] leading-relaxed text-vpay-muted">
-                    Lệnh{" "}
-                    <code className="rounded bg-surface-container px-1 py-0.5 font-mono-tabular text-vpay-ink">
-                      release
-                    </code>{" "}
-                    sẽ mở ví Varial để ký giao dịch trên Stellar Testnet. Giao
-                    dịch xác nhận trên sổ cái là không thể đảo ngược.
+                    Thao tác này sẽ mở {TERMS.VARIAL_WALLET} để xác nhận chuyển toàn bộ tiền ký quỹ cho người bán và không thể đảo ngược.
                   </p>
                 </div>
               ) : (
                 <Alert variant="info">
                   <AlertDescription className="text-xs">
-                    {order.phase === "Inspecting" || order.phase === "ReturnInspect"
-                      ? "Chỉ bên có quyền hậu kiểm mới có thể ký xác nhận giải ngân sớm."
-                      : `Giao dịch đang ở trạng thái ${order.phase}.`}
+                    {order.phase === "Inspecting"
+                      ? "Chỉ Người mua mới có thể xác nhận giải ngân sớm trong thời gian hậu kiểm."
+                      : `Giao dịch hiện đang ở trạng thái: ${phaseLabel(order.phase)}.`}
                   </AlertDescription>
                 </Alert>
               )}
@@ -458,44 +496,26 @@ export function InspectionClient({ txId }: InspectionClientProps) {
         </div>
       </div>
 
-      {/* Confirmation Dialog */}
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Xác nhận quyết toán trên Stellar Testnet</DialogTitle>
-            <DialogDescription>
-              Bạn sắp ký lệnh giải ngân{" "}
-              <strong>
-                <EscrowAmount
-                  amount={getDealPrincipalMinor(order)}
-                  asset={getDealAsset(order)}
-                  size="sm"
-                />
-              </strong>{" "}
-              trên hợp đồng Soroban. Sau khi Stellar xác nhận, giao dịch là
-              không thể đảo ngược.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={releasing}
-              onClick={() => setConfirmOpen(false)}
-            >
-              Hủy
-            </Button>
-            <Button
-              type="button"
-              variant="accent"
-              disabled={releasing}
-              onClick={() => void handleRelease()}
-            >
-              {releasing ? "Đang mở Varial..." : "Ký xác nhận giải ngân"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmActionDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        tone="financial"
+        title={`Xác nhận ${TERMS.RELEASE.toLowerCase()} cho người bán`}
+        description="Hành động này chuyển toàn bộ khoản tiền ký quỹ cho người bán và kết thúc giao dịch."
+        confirmLabel={`Ký xác nhận ${TERMS.RELEASE.toLowerCase()}`}
+        busy={releasing}
+        acknowledgeLabel="Tôi đã kiểm tra hàng hóa đúng cam kết và hiểu rằng thao tác giải ngân không thể hoàn tác."
+        onConfirm={handleRelease}
+      >
+        <PayoutSplitSummary
+          asset={assetCode}
+          totalBaseUnits={principalMinor}
+          buyerBaseUnits="0"
+          vndTotal={vndInfo.mode === "locked" ? vndInfo.vndAmount : null}
+          fxRateNum={order.activeQuote?.fxRateNum ?? order.indicativeFx?.fxRateNum}
+          fxRateDen={order.activeQuote?.fxRateDen ?? order.indicativeFx?.fxRateDen}
+        />
+      </ConfirmActionDialog>
     </div>
   );
 }

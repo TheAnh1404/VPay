@@ -4,10 +4,12 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ChevronRight,
   Landmark,
   Printer,
   RefreshCw,
   ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,10 +21,13 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/components/ui/toast";
+import { ConfirmActionDialog } from "@/components/shared/ConfirmActionDialog";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { EscrowAmount } from "@/components/shared/EscrowAmount";
+import { CopyableAddress } from "@/components/features/transactions/CopyableAddress";
 import { useOptionalAccount } from "@/components/live/session";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -33,9 +38,10 @@ import {
   classifyWeb3Error,
   getDealVndInfo,
   getLiveLabel,
-  shortenAddress,
   type Web3ErrorGuidance,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
+import { TERMS } from "@/lib/terminology";
 import { walletForDeal } from "@/lib/wallet";
 import {
   formatUnixTimestampVi,
@@ -53,28 +59,32 @@ interface FinanceDetailViewProps {
 
 export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
   const user = useOptionalAccount()?.user;
+  const { pushToast } = useToast();
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [reconciling, setReconciling] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [enablingTrustline, setEnablingTrustline] = useState(false);
   const [claimAddress, setClaimAddress] = useState<string | null>(null);
+  const [pendingClaim, setPendingClaim] = useState<{
+    label: string;
+    address: string;
+    amount: string;
+  } | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [actionError, setActionError] = useState("");
+  const [reconcileMessage, setReconcileMessage] = useState("");
+  const [reconcileError, setReconcileError] = useState("");
   const [claimGuidance, setClaimGuidance] = useState<Web3ErrorGuidance | null>(null);
 
   const loadDeal = useCallback(async () => {
-    setError("");
+    setError(null);
     try {
       const data = await escrowService.getDeal(financeId);
       setOrder(data);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải chứng từ tài chính."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -88,13 +98,19 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
   const handleReconcile = async () => {
     if (!order) return;
     setReconciling(true);
-    setActionError("");
+    setReconcileError("");
+    setReconcileMessage("");
     setClaimGuidance(null);
     try {
       const updated = await escrowService.reconcileDeal(order.id, walletForDeal(user, order));
       setOrder(updated);
+      const msg = "Đã đối soát trạng thái tài chính mới nhất từ Stellar.";
+      setReconcileMessage(msg);
+      pushToast({ title: "Đối soát thành công", description: msg, tone: "emerald" });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Chưa đối soát được với Stellar.");
+      const msg = errorMessage(err, "Chưa đối soát được với Stellar.");
+      setReconcileError(msg);
+      pushToast({ title: "Đối soát thất bại", description: msg, tone: "destructive" });
     } finally {
       setReconciling(false);
     }
@@ -107,7 +123,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
     setClaimGuidance(null);
     try {
       await escrowService.enableUsdcTrustline(address, order.escrowIssuer || undefined);
-      setStatusMessage("Đã kích hoạt trustline USDC thành công. Bạn có thể ký nhận tiền ngay.");
+      const msg = "Đã kích hoạt trustline USDC thành công. Bạn có thể nhận tiền ngay.";
+      setStatusMessage(msg);
+      pushToast({ title: "Đã bật USDC cho ví", description: msg, tone: "emerald" });
     } catch (err) {
       setClaimGuidance(classifyWeb3Error(err, "Không thể kích hoạt trustline USDC."));
     } finally {
@@ -124,12 +142,16 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
     setStatusMessage("");
     try {
       await escrowService.invokeAction(order.id, address, { action: "claim" });
-      setStatusMessage("Lệnh nhận tiền đang được đối soát với Stellar. Dùng nút Đối soát Stellar để kiểm tra lại.");
+      const msg = "Đã gửi lệnh nhận tiền lên Stellar và đối soát lại số dư.";
       setOrder(await escrowService.reconcileDeal(order.id, address));
+      setPendingClaim(null);
+      setStatusMessage(msg);
+      pushToast({ title: `${TERMS.CLAIM} thành công`, description: msg, tone: "emerald" });
     } catch (err) {
       const guidance = classifyWeb3Error(err, "Chưa hoàn tất thao tác nhận tiền.");
       setClaimGuidance(guidance);
       setActionError(guidance.message);
+      setPendingClaim(null);
     } finally {
       setClaiming(false);
     }
@@ -139,16 +161,33 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy chứng từ #${financeId}`}
+          description={
+            error
+              ? errorMessage(error, "Chứng từ không tồn tại hoặc ví không có quyền xem.")
+              : "Chứng từ không tồn tại hoặc ví không có quyền xem."
+          }
+          actionLabel="Quay lại Ví & Biên nhận"
+          actionHref={VPAY_ROUTES.APP_FINANCE}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy chứng từ #${financeId}`}
-        description={
-          error || "Chứng từ không tồn tại hoặc ví không có quyền xem."
-        }
-        actionLabel="Quay lại Ví & Biên nhận"
-        actionHref={VPAY_ROUTES.APP_FINANCE}
+        variant="error"
+        title="Không thể tải chứng từ tài chính"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải chứng từ tài chính.")}
+        onAction={() => {
+          setLoading(true);
+          void loadDeal();
+        }}
+        secondaryActionLabel="Quay lại Ví & Biên nhận"
+        secondaryActionHref={VPAY_ROUTES.APP_FINANCE}
       />
     );
   }
@@ -167,18 +206,32 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
     <div className="space-y-6">
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button variant="outline" size="sm" asChild>
-          <Link href={VPAY_ROUTES.APP_FINANCE}>
-            <ArrowLeft className="h-4 w-4" />
-            Quay lại Ví &amp; Biên nhận
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-vpay-muted">
+          <Link href={VPAY_ROUTES.APP_DASHBOARD} className="hover:text-vpay-ink">
+            Tổng quan
           </Link>
-        </Button>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <Link href={VPAY_ROUTES.APP_FINANCE} className="hover:text-vpay-ink">
+            Ví &amp; Biên nhận
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <span className="font-mono-tabular font-semibold text-vpay-ink">
+            #{truncateMiddle(order.id, 7, 5)}
+          </span>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" className="min-h-9" asChild>
+            <Link href={VPAY_ROUTES.APP_FINANCE}>
+              <ArrowLeft className="h-4 w-4" />
+              Quay lại
+            </Link>
+          </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className="min-h-9"
             disabled={reconciling}
             onClick={() => void handleReconcile()}
           >
@@ -187,13 +240,13 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
             />
             Đối soát Stellar
           </Button>
-          <Button variant="outline" size="sm" asChild>
+          <Button variant="outline" size="sm" className="min-h-9" asChild>
             <Link href={VPAY_ROUTES.APP_FINANCE_RECEIPT(order.id)}>
               <Printer className="h-4 w-4" />
               Biên nhận in
             </Link>
           </Button>
-          <Button variant="default" size="sm" asChild>
+          <Button variant="default" size="sm" className="min-h-9" asChild>
             <Link href={VPAY_ROUTES.APP_FINANCE_VERIFY(order.id)}>
               <ShieldCheck className="h-4 w-4 text-vpay-lime" />
               Xác minh Stellar
@@ -202,41 +255,18 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
         </div>
       </div>
 
-      {claimGuidance ? (
+      {reconcileError && (
         <Alert variant="destructive">
-          <AlertDescription className="space-y-2">
-            <p className="font-semibold">{claimGuidance.title}</p>
-            <p>{claimGuidance.message}</p>
-            <div className="flex flex-wrap gap-2">
-              {claimGuidance.recovery === "enable_trustline" && claimAddress && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={enablingTrustline}
-                  onClick={() => void handleEnableTrustline(claimAddress)}
-                >
-                  {enablingTrustline ? "Đang mở Varial..." : "Kích hoạt USDC"}
-                </Button>
-              )}
-              {claimGuidance.recovery === "reconcile" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={reconciling}
-                  onClick={() => void handleReconcile()}
-                >
-                  Đối soát Stellar ngay
-                </Button>
-              )}
-            </div>
+          <AlertDescription className="text-xs">{reconcileError}</AlertDescription>
+        </Alert>
+      )}
+      {reconcileMessage && (
+        <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+          <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+            {reconcileMessage}
           </AlertDescription>
         </Alert>
-      ) : (
-        actionError && <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert>
       )}
-      {statusMessage && <Alert><AlertDescription>{statusMessage}</AlertDescription></Alert>}
       {needsPayoutCheck && (
         <Alert>
           <AlertDescription>
@@ -244,32 +274,115 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
           </AlertDescription>
         </Alert>
       )}
-      {unclaimed.length > 0 && (
-        <Card>
+      {(unclaimed.length > 0 || claimGuidance || actionError || statusMessage) && (
+        <Card className="border-vpay-emerald/35 bg-vpay-emerald/[0.03]">
           <CardHeader>
-            <CardTitle>Tiền chờ nhận từ hợp đồng</CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Wallet className="h-4 w-4 text-vpay-emerald" />
+                Khoản tiền chờ {TERMS.CLAIM.toLowerCase()} từ hợp đồng
+              </CardTitle>
+              <Badge variant="outline" className="font-mono-tabular">
+                #{truncateMiddle(order.id, 7, 5)} • {order.terms.title}
+              </Badge>
+            </div>
             <CardDescription>
-              Dùng ví nhận tiền đã ghi trong giao dịch. Với USDC, ví cần trustline đang hoạt động và đủ hạn mức nhận.
+              Dùng đúng {TERMS.VARIAL_WALLET} đã ghi nhận trong giao dịch. Với USDC, ví cần bật trustline và còn hạn mức nhận.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {unclaimed.map(({ label, address, amount }) => (
-              <div key={label} className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-medium">{label} · {shortenAddress(address ?? "")}</div>
-                  <EscrowAmount amount={amount ?? "0"} asset={settlement.asset} />
+            {claimGuidance ? (
+              <Alert variant="destructive">
+                <AlertDescription className="space-y-2 text-xs">
+                  <p className="font-semibold">{claimGuidance.title}</p>
+                  <p>{claimGuidance.message}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {claimGuidance.recovery === "enable_trustline" && claimAddress && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="min-h-9"
+                        disabled={enablingTrustline}
+                        onClick={() => void handleEnableTrustline(claimAddress)}
+                      >
+                        {enablingTrustline ? "Đang mở Varial..." : "Kích hoạt USDC"}
+                      </Button>
+                    )}
+                    {claimGuidance.recovery === "reconcile" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="min-h-9"
+                        disabled={reconciling}
+                        onClick={() => void handleReconcile()}
+                      >
+                        Đối soát Stellar ngay
+                      </Button>
+                    )}
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : (
+              actionError && (
+                <Alert variant="destructive">
+                  <AlertDescription className="text-xs">{actionError}</AlertDescription>
+                </Alert>
+              )
+            )}
+            {statusMessage && (
+              <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
+                <AlertDescription className="text-xs font-medium text-vpay-emerald-deep">
+                  {statusMessage}
+                </AlertDescription>
+              </Alert>
+            )}
+            {unclaimed.map(({ label, address, amount }) => {
+              const isOwnWallet = Boolean(
+                address && (address === user?.address || user?.wallets?.includes(address))
+              );
+              return (
+                <div
+                  key={label}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-lowest p-3.5"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                      <span>{label}</span>
+                      {address && <CopyableAddress address={address} />}
+                    </div>
+                    <EscrowAmount
+                      amount={amount ?? "0"}
+                      asset={settlement.asset}
+                      indicativeFxRate={order.activeQuote?.fxRateNum ?? order.indicativeFx?.fxRateNum}
+                      indicativeFxDen={order.activeQuote?.fxRateDen ?? order.indicativeFx?.fxRateDen}
+                    />
+                    {!isOwnWallet && address && (
+                      <p className="text-[11px] text-vpay-muted">
+                        Chỉ tài khoản sở hữu ví này mới có thể ký nhận trên {TERMS.VARIAL_WALLET}.
+                      </p>
+                    )}
+                  </div>
+                  {isOwnWallet && address && (
+                    <Button
+                      type="button"
+                      variant="accent"
+                      disabled={claiming || reconciling}
+                      onClick={() =>
+                        setPendingClaim({
+                          label,
+                          address,
+                          amount: amount ?? "0",
+                        })
+                      }
+                    >
+                      {claiming ? "Đang xử lý…" : `${TERMS.CLAIM} bằng ${TERMS.VARIAL_WALLET}`}
+                    </Button>
+                  )}
                 </div>
-                {address && (address === user?.address || user?.wallets?.includes(address)) && (
-                  <Button
-                    type="button"
-                    disabled={claiming || reconciling}
-                    onClick={() => void handleClaim(address)}
-                  >
-                    {claiming ? "Đang xử lý…" : "Ký nhận tiền bằng Varial"}
-                  </Button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </CardContent>
         </Card>
       )}
@@ -324,7 +437,7 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Landmark className="h-4 w-4 text-vpay-emerald" />
-              Phân bổ dòng tiền {settlement.asset} trên Soroban
+              Phân bổ dòng tiền {settlement.asset} trong hợp đồng ký quỹ
             </CardTitle>
             <CardDescription>
               Phí nền tảng VPay: 0 {settlement.asset} (phí gas mạng Stellar trả bằng XLM) — 100% giá trị ký quỹ được phân bổ theo hợp đồng.
@@ -380,8 +493,9 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                     {needsPayoutCheck ? "Đang đối soát" : `${settlement.sellerPercent}% đã nhận`}
                   </Badge>
                 </div>
-                <div className="mt-2 font-mono-tabular text-xs text-vpay-muted">
-                  Ví: {shortenAddress(order.seller)}
+                <div className="mt-2 flex items-center gap-1.5 text-xs text-vpay-muted">
+                  <span>Ví:</span>
+                  <CopyableAddress address={order.seller} />
                 </div>
                 <div className="mt-1 text-xs text-vpay-muted">
                   Dự kiến nhận:{" "}
@@ -402,8 +516,13 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
                     {needsPayoutCheck ? "Đang đối soát" : `${settlement.buyerPercent}% đã hoàn`}
                   </Badge>
                 </div>
-                <div className="mt-2 font-mono-tabular text-xs text-vpay-muted">
-                  Ví: {shortenAddress(order.buyer)}
+                <div className="mt-2 flex items-center gap-1.5 text-xs text-vpay-muted">
+                  <span>Ví:</span>
+                  {order.buyer ? (
+                    <CopyableAddress address={order.buyer} />
+                  ) : (
+                    <span>Chưa tham gia</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -469,6 +588,48 @@ export function FinanceDetailView({ financeId }: FinanceDetailViewProps) {
           </CardContent>
         </Card>
       </div>
+      <ConfirmActionDialog
+        open={Boolean(pendingClaim)}
+        onOpenChange={(open) => {
+          if (!open) setPendingClaim(null);
+        }}
+        tone="financial"
+        title={`Xác nhận ${TERMS.CLAIM.toLowerCase()} về ví`}
+        description="Hệ thống sẽ mở ví Varial để ký giao dịch rút khoản tiền chờ từ hợp đồng ký quỹ."
+        confirmLabel={`Ký ${TERMS.CLAIM.toLowerCase()}`}
+        busy={claiming}
+        onConfirm={async () => {
+          if (pendingClaim) await handleClaim(pendingClaim.address);
+        }}
+      >
+        {pendingClaim && (
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-vpay-muted">Giao dịch</span>
+              <span className="font-mono-tabular font-semibold text-vpay-ink">
+                #{truncateMiddle(order.id, 7, 5)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-vpay-muted">Số tiền nhận</span>
+              <EscrowAmount
+                amount={pendingClaim.amount}
+                asset={settlement.asset}
+                indicativeFxRate={order.activeQuote?.fxRateNum ?? order.indicativeFx?.fxRateNum}
+                indicativeFxDen={order.activeQuote?.fxRateDen ?? order.indicativeFx?.fxRateDen}
+                size="sm"
+                className="items-end"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-vpay-muted">Ví nhận ({pendingClaim.label})</span>
+              <span className="font-mono-tabular font-semibold text-vpay-ink">
+                {truncateMiddle(pendingClaim.address, 8, 6)}
+              </span>
+            </div>
+          </div>
+        )}
+      </ConfirmActionDialog>
     </div>
   );
 }

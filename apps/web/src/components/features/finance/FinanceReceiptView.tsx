@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronRight,
   Download,
   Lock,
   Printer,
@@ -23,6 +24,7 @@ import {
   getDealVndInfo,
   getLiveLabel,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
 import {
   formatAssetFromBaseUnits,
   formatUnixTimestampVi,
@@ -41,17 +43,15 @@ interface FinanceReceiptViewProps {
 export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
 
   const loadDeal = useCallback(async () => {
-    setError("");
+    setError(null);
     try {
       const data = await escrowService.getDeal(financeId);
       setOrder(data);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Không thể tải biên nhận giao dịch."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -78,14 +78,33 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy biên nhận #${financeId}`}
+          description={
+            error
+              ? errorMessage(error, "Biên nhận không tồn tại.")
+              : "Biên nhận không tồn tại."
+          }
+          actionLabel="Quay lại Ví & Biên nhận"
+          actionHref={VPAY_ROUTES.APP_FINANCE}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy biên nhận #${financeId}`}
-        description={error || "Biên nhận không tồn tại."}
-        actionLabel="Quay lại Ví & Biên nhận"
-        actionHref={VPAY_ROUTES.APP_FINANCE}
+        variant="error"
+        title="Không thể tải biên nhận giao dịch"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải biên nhận.")}
+        onAction={() => {
+          setLoading(true);
+          void loadDeal();
+        }}
+        secondaryActionLabel="Quay lại Ví & Biên nhận"
+        secondaryActionHref={VPAY_ROUTES.APP_FINANCE}
       />
     );
   }
@@ -130,21 +149,40 @@ export function FinanceReceiptView({ financeId }: FinanceReceiptViewProps) {
       `}</style>
 
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
-        <Button variant="outline" size="sm" asChild>
-          <Link href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)}>
-            <ArrowLeft className="h-4 w-4" />
-            Về chi tiết tài chính
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-vpay-muted">
+          <Link href={VPAY_ROUTES.APP_DASHBOARD} className="hover:text-vpay-ink">
+            Tổng quan
           </Link>
-        </Button>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <Link href={VPAY_ROUTES.APP_FINANCE} className="hover:text-vpay-ink">
+            Ví &amp; Biên nhận
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <Link
+            href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)}
+            className="font-mono-tabular hover:text-vpay-ink"
+          >
+            #{truncateMiddle(order.id, 7, 5)}
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <span className="font-semibold text-vpay-ink">Biên nhận</span>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleDownloadText}>
+          <Button variant="outline" size="sm" className="min-h-9" asChild>
+            <Link href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)}>
+              <ArrowLeft className="h-4 w-4" />
+              Về chi tiết tài chính
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" className="min-h-9" onClick={handleDownloadText}>
             <Download className="h-4 w-4" />
             Tải bản lưu (.TXT)
           </Button>
           <Button
             variant="default"
             size="sm"
+            className="min-h-9"
             onClick={() => window.print()}
           >
             <Printer className="h-4 w-4 text-vpay-lime" />

@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronRight,
   Copy,
   ExternalLink,
   Lock,
@@ -23,6 +25,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/components/ui/toast";
+import { useOptionalAccount } from "@/components/live/session";
 import { StateDisplay } from "@/components/shared/StateDisplay";
 import { StellarTxBadge } from "@/components/shared/StellarTxBadge";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -31,12 +35,14 @@ import {
   getDealPrincipalMinor,
   getLiveLabel,
 } from "@/components/features/transactions/transaction-helpers";
+import { errorMessage, isNotFoundError } from "@/lib/errors";
 import {
   formatAssetFromBaseUnits,
   formatUnixTimestampVi,
   truncateMiddle,
 } from "@/lib/formatters";
 import { VPAY_ROUTES } from "@/lib/routes";
+import { walletForDeal } from "@/lib/wallet";
 import { escrowService } from "@/services/escrow.service";
 import { stellarService } from "@/services/stellar.service";
 import type { LiveOrder } from "@/types/vpay";
@@ -46,24 +52,23 @@ interface FinanceVerifyViewProps {
 }
 
 export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
+  const user = useOptionalAccount()?.user;
+  const { pushToast } = useToast();
   const [order, setOrder] = useState<LiveOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifiedAt, setVerifiedAt] = useState("");
+  const [verifyError, setVerifyError] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const loadDeal = useCallback(async () => {
-    setError("");
+    setError(null);
     try {
       const data = await escrowService.getDeal(financeId);
       setOrder(data);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải dữ liệu xác minh Stellar."
-      );
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -78,6 +83,11 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
+      pushToast({
+        title: "Đã sao chép vào bộ nhớ tạm",
+        tone: "emerald",
+        durationMs: 2000,
+      });
       setTimeout(() => setCopiedKey(null), 1500);
     } catch {
       // Clipboard unavailable
@@ -87,12 +97,28 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
   const handleReconcile = async () => {
     if (!order) return;
     setVerifying(true);
+    setVerifyError("");
     try {
-      const reconciled = await escrowService.reconcileDeal(order.id);
-      setOrder(reconciled);
-      setVerifiedAt(
-        `Đã đối soát RPC Stellar Testnet lúc ${new Date().toLocaleTimeString("vi-VN")}`
+      const reconciled = await escrowService.reconcileDeal(
+        order.id,
+        walletForDeal(user, order)
       );
+      setOrder(reconciled);
+      const timeLabel = `Đã đối soát Stellar lúc ${new Date().toLocaleTimeString("vi-VN")}`;
+      setVerifiedAt(timeLabel);
+      pushToast({
+        title: "Đối soát thành công",
+        description: timeLabel,
+        tone: "emerald",
+      });
+    } catch (err) {
+      const msg = errorMessage(err, "Không thể đối soát lại với mạng Stellar.");
+      setVerifyError(msg);
+      pushToast({
+        title: "Đối soát thất bại",
+        description: msg,
+        tone: "destructive",
+      });
     } finally {
       setVerifying(false);
     }
@@ -102,14 +128,33 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
     return <StateDisplay variant="loading" />;
   }
 
-  if (error || !order) {
+  if (!order) {
+    if (!error || isNotFoundError(error)) {
+      return (
+        <StateDisplay
+          variant="not_found"
+          title={`Không tìm thấy chứng từ xác minh #${financeId}`}
+          description={
+            error
+              ? errorMessage(error, "Không có bản ghi Stellar tương ứng.")
+              : "Không có bản ghi Stellar tương ứng."
+          }
+          actionLabel="Quay lại Ví & Biên nhận"
+          actionHref={VPAY_ROUTES.APP_FINANCE}
+        />
+      );
+    }
     return (
       <StateDisplay
-        variant="not_found"
-        title={`Không tìm thấy chứng từ xác minh #${financeId}`}
-        description={error || "Không có bản ghi Stellar Testnet nào tương ứng."}
-        actionLabel="Quay lại Ví & Biên nhận"
-        actionHref={VPAY_ROUTES.APP_FINANCE}
+        variant="error"
+        title="Không thể tải dữ liệu xác minh"
+        description={errorMessage(error, "Đã xảy ra lỗi khi tải chứng từ xác minh.")}
+        onAction={() => {
+          setLoading(true);
+          void loadDeal();
+        }}
+        secondaryActionLabel="Quay lại Ví & Biên nhận"
+        secondaryActionHref={VPAY_ROUTES.APP_FINANCE}
       />
     );
   }
@@ -122,28 +167,47 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button variant="outline" size="sm" asChild>
-          <Link href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)}>
-            <ArrowLeft className="h-4 w-4" />
-            Về chi tiết tài chính
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-vpay-muted">
+          <Link href={VPAY_ROUTES.APP_DASHBOARD} className="hover:text-vpay-ink">
+            Tổng quan
           </Link>
-        </Button>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <Link href={VPAY_ROUTES.APP_FINANCE} className="hover:text-vpay-ink">
+            Ví &amp; Biên nhận
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <Link
+            href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)}
+            className="font-mono-tabular hover:text-vpay-ink"
+          >
+            #{truncateMiddle(order.id, 7, 5)}
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <span className="font-semibold text-vpay-ink">Xác minh sổ cái</span>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" className="min-h-9" asChild>
+            <Link href={VPAY_ROUTES.APP_FINANCE_DETAIL(order.id)}>
+              <ArrowLeft className="h-4 w-4" />
+              Về chi tiết tài chính
+            </Link>
+          </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className="min-h-9"
             disabled={verifying}
             onClick={() => void handleReconcile()}
           >
             <RefreshCw
               className={`h-4 w-4 ${verifying ? "animate-spin" : ""}`}
             />
-            {verifying ? "Đang đối soát RPC..." : "Đối soát lại Stellar RPC"}
+            {verifying ? "Đang đối soát..." : "Đối soát lại Stellar"}
           </Button>
           {latestTxHash && (
-            <Button variant="accent" size="sm" asChild>
+            <Button variant="accent" size="sm" className="min-h-9" asChild>
               <a
                 href={stellarService.getExplorerTxUrl(latestTxHash, "TESTNET")}
                 target="_blank"
@@ -156,6 +220,14 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
           )}
         </div>
       </div>
+
+      {verifyError && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle className="text-xs font-semibold">Đối soát thất bại</AlertTitle>
+          <AlertDescription className="text-xs">{verifyError}</AlertDescription>
+        </Alert>
+      )}
 
       <Alert className="border-vpay-emerald/30 bg-vpay-emerald/5">
         <Lock className="h-4 w-4 text-vpay-emerald" />
@@ -212,13 +284,13 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
                     <button
                       type="button"
                       onClick={() => void handleCopy("contract", contractId)}
-                      className="rounded p-1 text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
                       aria-label="Sao chép Contract ID"
                     >
                       {copiedKey === "contract" ? (
-                        <Check className="h-3.5 w-3.5 text-vpay-emerald" />
+                        <Check className="h-4 w-4 text-vpay-emerald" />
                       ) : (
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy className="h-4 w-4" />
                       )}
                     </button>
                     <a
@@ -228,9 +300,10 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="rounded p-1 text-vpay-muted hover:bg-surface-container hover:text-vpay-emerald"
+                      aria-label="Xem hợp đồng trên Stellar Explorer"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-vpay-muted hover:bg-surface-container hover:text-vpay-emerald"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <ExternalLink className="h-4 w-4" />
                     </a>
                   </div>
                 )}
@@ -248,13 +321,13 @@ export function FinanceVerifyView({ financeId }: FinanceVerifyViewProps) {
                 <button
                   type="button"
                   onClick={() => void handleCopy("hash", order.hash)}
-                  className="rounded p-1 text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
-                  aria-label="Sao chép Terms Hash"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-vpay-muted hover:bg-surface-container hover:text-vpay-ink"
+                  aria-label="Sao chép mã băm điều khoản"
                 >
                   {copiedKey === "hash" ? (
-                    <Check className="h-3.5 w-3.5 text-vpay-emerald" />
+                    <Check className="h-4 w-4 text-vpay-emerald" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-4 w-4" />
                   )}
                 </button>
               </div>

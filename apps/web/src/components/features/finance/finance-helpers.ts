@@ -3,6 +3,7 @@ import {
   formatUnixTimestampVi,
   formatVndInteger,
 } from "@/lib/formatters";
+import { phaseLabel, TERMS } from "@/lib/terminology";
 import {
   getDealAsset,
   getDealPrincipalMinor,
@@ -15,19 +16,19 @@ export function getReceiptActionLabel(action: string): string {
     case "fund":
       return "Nạp ký quỹ";
     case "release":
-      return "Giải ngân cho người bán";
+      return `${TERMS.RELEASE} cho người bán`;
     case "claim":
-      return "Nhận khoản tiền chờ tại hợp đồng";
+      return `${TERMS.CLAIM} chờ tại hợp đồng`;
     case "cancel":
-      return "Hoàn ký quỹ khi hủy đơn";
+      return `${TERMS.REFUND} khi hủy đơn`;
     case "decide":
       return "Quyết toán theo phán quyết";
     case "request_cancel":
       return "Yêu cầu hủy đơn";
     case "dispute":
-      return "Mở khiếu nại on-chain";
+      return `Mở ${TERMS.DISPUTE.toLowerCase()}`;
     case "assign":
-      return "Phân công Trọng tài viên";
+      return `Phân công ${TERMS.ARBITRATOR}`;
     default:
       return action;
   }
@@ -43,7 +44,7 @@ export function getReceiptStatusSummary(status: string): {
     case "Submitted":
       return { label: "Đang chờ Stellar xác nhận", tone: "info" };
     case "Prepared":
-      return { label: "Đã tạo XDR — Chờ ký ví", tone: "warning" };
+      return { label: "Đã tạo lệnh ký — Chờ ký ví", tone: "warning" };
     case "RecoveryRequired":
       return { label: "Cần đối soát sổ cái", tone: "warning" };
     case "Failed":
@@ -106,54 +107,54 @@ export function buildTextReceiptContent(order: LiveOrder): string {
     order.financial.paidBuyerMinor || order.financial.paidBuyerStroops;
 
   const lines = [
-    `VPAY ESCROW - BIEN NHAN GIAO DICH KY QUY ${asset} STELLAR`,
+    `VPAY ESCROW — BIÊN NHẬN GIAO DỊCH KÝ QUY ${asset} STELLAR`,
     "=========================================================",
-    `Ma giao dich: ${order.id}`,
-    `Tieu de: ${order.terms.title}`,
-    `Trang thai hien tai: ${order.phase} (revision v${order.revision})`,
-    `Thoi gian tao: ${formatUnixTimestampVi(order.created)}`,
-    `Nguoi ban (Seller): ${order.seller}`,
-    `Nguoi mua (Buyer): ${order.buyer ?? "Chua tham gia"}`,
-    `Tai san ky quy: ${asset}${order.escrowIssuer ? ` (Issuer: ${order.escrowIssuer})` : ""}`,
-    `Gia tri hop dong: ${formatAssetFromBaseUnits(principalMinor, asset, { showUnit: true })}`,
+    `Mã giao dịch: ${order.id}`,
+    `Tiêu đề: ${order.terms.title}`,
+    `Trạng thái hiện tại: ${phaseLabel(order.phase)} (phiên bản xác nhận ${order.revision})`,
+    `Thời gian tạo: ${formatUnixTimestampVi(order.created)}`,
+    `Người bán: ${order.seller}`,
+    `Người mua: ${order.buyer ?? "Chưa tham gia"}`,
+    `Tài sản ký quỹ: ${asset}${order.escrowIssuer ? ` (Nhà phát hành: ${order.escrowIssuer})` : ""}`,
+    `Giá trị hợp đồng: ${formatAssetFromBaseUnits(principalMinor, asset, { showUnit: true })}`,
     ...(vndInfo.vndAmount
       ? [
-          `Gia tri quy doi VND (${vndInfo.mode === "locked" ? "khoa ty gia" : "tham khao"}): ${formatVndInteger(vndInfo.vndAmount)}`,
+          `Giá trị quy đổi VND (${vndInfo.mode === "locked" ? "đã khóa tỷ giá" : "tham khảo"}): ${formatVndInteger(vndInfo.vndAmount)}`,
         ]
       : []),
-    `Phi nen tang VPay: 0 ${asset} (Phi gas mang Stellar tra bang XLM)`,
-    `Dang khoa trong Escrow: ${formatAssetFromBaseUnits(lockedMinor, asset, { showUnit: true })}`,
-    `Da giai ngan Nguoi ban: ${formatAssetFromBaseUnits(paidSellerMinor, asset, { showUnit: true })}`,
-    `Da hoan tra Nguoi mua: ${formatAssetFromBaseUnits(paidBuyerMinor, asset, { showUnit: true })}`,
+    `Phí nền tảng VPay: 0 ${asset} (Phí mạng Stellar trả riêng bằng XLM)`,
+    `Đang khóa trong ký quỹ: ${formatAssetFromBaseUnits(lockedMinor, asset, { showUnit: true })}`,
+    `Đã giải ngân cho Người bán: ${formatAssetFromBaseUnits(paidSellerMinor, asset, { showUnit: true })}`,
+    `Đã hoàn tiền cho Người mua: ${formatAssetFromBaseUnits(paidBuyerMinor, asset, { showUnit: true })}`,
     ...(["Released", "Refunded", "Split"].includes(order.phase)
       ? order.financial.payoutCheckedLedger == null
-        ? ["Tien vao vi: Dang doi soat voi Stellar."]
+        ? ["Tiền vào ví: Đang đối soát với mạng Stellar."]
         : [
-            `Cho Nguoi mua nhan: ${formatAssetFromBaseUnits(order.financial.buyerUnclaimedMinor ?? "0", asset, { showUnit: true })}`,
-            `Cho Nguoi ban nhan: ${formatAssetFromBaseUnits(order.financial.sellerUnclaimedMinor ?? "0", asset, { showUnit: true })}`,
-            `Ledger doi soat tien vao vi: ${order.financial.payoutCheckedLedger}`,
+            `Chờ Người mua nhận: ${formatAssetFromBaseUnits(order.financial.buyerUnclaimedMinor ?? "0", asset, { showUnit: true })}`,
+            `Chờ Người bán nhận: ${formatAssetFromBaseUnits(order.financial.sellerUnclaimedMinor ?? "0", asset, { showUnit: true })}`,
+            `Số sổ cái đối soát tiền vào ví: #${order.financial.payoutCheckedLedger}`,
           ]
       : []),
-    `Hop dong Soroban: ${order.contract ?? "Chua trien khai"}`,
-    `Hash dieu khoan v${order.version}: ${order.hash}`,
+    `Hợp đồng thông minh: ${order.contract ?? "Chưa triển khai"}`,
+    `Mã băm điều khoản (v${order.version}): ${order.hash}`,
     "",
-    "BIEN NHAN SO CAI STELLAR (LEDGER RECEIPTS):",
+    "BIÊN NHẬN SỔ CÁI STELLAR:",
     ...(order.ledgerReceipts.length > 0
       ? order.ledgerReceipts.map(
           (lr) =>
-            `- [v${lr.revision}] ${lr.phase} | Ledger #${lr.ledger} | ${formatUnixTimestampVi(lr.at)} | Tx: ${lr.hash}`
+            `- [v${lr.revision}] ${phaseLabel(lr.phase)} | Sổ cái #${lr.ledger} | ${formatUnixTimestampVi(lr.at)} | Mã Tx: ${lr.hash}`
         )
-      : ["- Chua co xac nhan on-chain."]),
+      : ["- Chưa có xác nhận trên sổ cái."]),
     "",
-    "LENH GIAO DICH (INTENTS):",
+    "LỊCH SỬ LỆNH GIAO DỊCH:",
     ...(order.receipts.length > 0
       ? order.receipts.map(
           (r: LiveReceipt) =>
-            `- ${r.action} (${r.status}) | ${formatUnixTimestampVi(r.created)} | Hash: ${r.hash}`
+            `- ${getReceiptActionLabel(r.action)} (${getReceiptStatusSummary(r.status).label}) | ${formatUnixTimestampVi(r.created)} | Mã tham chiếu: ${r.hash}`
         )
-      : ["- Chua co lenh nao."]),
+      : ["- Chưa có lệnh nào."]),
     "",
-    "LUU Y: Day la chung tu xac nhan trang thai ky quy Stellar Testnet tren he thong VPay.",
+    "LƯU Ý: Đây là chứng từ xác nhận trạng thái ký quỹ trên hệ thống VPay.",
   ];
   return lines.join("\n");
 }

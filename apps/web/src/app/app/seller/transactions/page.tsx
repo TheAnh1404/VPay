@@ -1,14 +1,6 @@
-import { AppShell } from "@/components/layout/AppShell";
-import { SellerOrdersView } from "@/components/features/seller/SellerOrdersView";
+import { redirect } from "next/navigation";
+import { VPAY_ROUTES } from "@/lib/routes";
 
 export default function Page() {
-  return (
-    <AppShell
-      defaultRole="SELLER"
-      pageTitle="Đơn hàng Người bán"
-      pageSubtitle="Quản lý toàn bộ giao dịch bán hàng, bàn giao vận đơn và tiến độ giải ngân ký quỹ."
-    >
-      <SellerOrdersView />
-    </AppShell>
-  );
+  redirect(VPAY_ROUTES.APP_TRANSACTIONS("selling"));
 }

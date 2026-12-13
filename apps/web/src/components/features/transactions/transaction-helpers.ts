@@ -2,8 +2,10 @@ import {
   formatAssetFromBaseUnits,
   formatDurationVi,
   formatUnixTimestampVi,
+  parseVndInteger,
   truncateMiddle,
 } from "@/lib/formatters";
+import { ESCROW_PHASE_LABELS, phaseLabel, TERMS } from "@/lib/terminology";
 import { VPAY_ROUTES } from "@/lib/routes";
 import { escrowService } from "@/services/escrow.service";
 import { ApiFailure, WalletFailure } from "@/services/stellar.service";
@@ -39,21 +41,7 @@ export const ALL_LIVE_PHASES: readonly EscrowPhase[] = [
 ] as const;
 
 export const PHASE_LABELS: Record<string, string> = {
-  AwaitingBuyer: "Chờ người mua",
-  Reserved: "Đã giữ chỗ",
-  Processing: "Đang đối soát ký quỹ",
-  CancelPending: "Chờ xác minh hủy",
-  Funded: "Đã ký quỹ",
-  Shipped: "Đang giao hàng",
-  Inspecting: "Đang hậu kiểm",
-  Disputed: "Đang phân xử",
-  ReturnRequired: "Chờ trả hàng",
-  ReturnInspect: "Kiểm tra hàng hoàn",
-  ReturnDisputed: "Phân xử hàng hoàn",
-  Released: "Đã giải ngân",
-  Refunded: "Đã hoàn tiền",
-  Split: "Đã phân chia",
-  Cancelled: "Đã hủy",
+  ...ESCROW_PHASE_LABELS,
 };
 
 export const ACTIVITY_LABELS: Record<string, string> = {
@@ -64,15 +52,15 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   terms: "Cập nhật điều khoản",
   cancel: "Hủy giao dịch",
   leave: "Rời giao dịch",
-  EscrowConfirmed: "Stellar xác nhận escrow",
-  IntentCreated: "Đã chuẩn bị lệnh Soroban",
-  IntentConfirmed: "Đã xác nhận lệnh Soroban",
-  IntentFailed: "Lệnh thất bại",
-  IntentExpired: "Lệnh hết hạn",
-  IntentRecoveryRequired: "Cần đối soát lệnh",
+  EscrowConfirmed: "Xác nhận ký quỹ thành công",
+  IntentCreated: "Đã chuẩn bị giao dịch ví",
+  IntentConfirmed: "Đã xác nhận trên mạng Stellar",
+  IntentFailed: "Giao dịch thất bại",
+  IntentExpired: "Lệnh ký đã hết hạn",
+  IntentRecoveryRequired: "Cần đối soát trạng thái",
   ReservationReconciled: "Đã đối soát giữ chỗ",
-  EvidenceAdded: "Đã nộp chứng cứ",
-  EvidenceRequest: "Yêu cầu bổ sung chứng cứ",
+  EvidenceAdded: "Đã nộp bằng chứng",
+  EvidenceRequest: "Yêu cầu bổ sung bằng chứng",
   Response: "Phản hồi hồ sơ",
   DraftDecision: "Dự thảo kết luận",
   InternalNote: "Ghi chú nội bộ",
@@ -88,18 +76,18 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   Escalated: "Đã chuyển xử lý",
   fund: "Nạp ký quỹ",
   request_cancel: "Yêu cầu hủy đơn",
-  release: "Giải ngân ký quỹ",
-  claim: "Nhận tiền chờ từ hợp đồng",
+  release: `${TERMS.RELEASE} ký quỹ`,
+  claim: `${TERMS.CLAIM} chờ từ hợp đồng`,
   CancelResponse: "Người bán phản hồi yêu cầu hủy",
   TermsChangeRequested: "Yêu cầu chỉnh điều khoản từ lời mời",
   ReturnDeliveryUpdated: "Người bán cập nhật địa chỉ nhận hàng hoàn",
-  dispute: "Mở khiếu nại",
-  assign: "Phân công Trọng tài",
+  dispute: `Mở ${TERMS.DISPUTE.toLowerCase()}`,
+  assign: `Phân công ${TERMS.ARBITRATOR}`,
   decide: "Thực thi phán quyết",
   shipped: "Xác minh bàn giao",
   delivered: "Xác minh giao hàng",
   incident: "Sự cố giao nhận",
-  maintain: "Gia hạn lưu trữ Soroban",
+  maintain: "Gia hạn lưu trữ hợp đồng",
   Declared: "Đã khai báo vận đơn",
   AcceptedShipment: "Hãng đã tiếp nhận",
   InTransit: "Đang vận chuyển",
@@ -111,7 +99,17 @@ export const ACTIVITY_LABELS: Record<string, string> = {
 };
 
 export function getLiveLabel(key: string): string {
-  return ACTIVITY_LABELS[key] ?? PHASE_LABELS[key] ?? key;
+  const fromPhase = phaseLabel(key);
+  if (fromPhase !== key) return fromPhase;
+  return ACTIVITY_LABELS[key] ?? key;
+}
+
+/**
+ * Normalize VND input by stripping dots, commas, and whitespace used as thousands separators.
+ */
+export function parseVndInput(text: string): string {
+  const digitsOnly = text.trim().replace(/[\s.,]+/g, "");
+  return parseVndInteger(digitsOnly);
 }
 
 export function isFinalEscrowPhase(phase: string): boolean {
@@ -303,7 +301,7 @@ export function classifyWeb3Error(
           title: "Hợp đồng ký quỹ chưa sẵn sàng cho giao dịch mới",
           message:
             err.message ||
-            "Hợp đồng Soroban của tài sản này chưa được kích hoạt hoặc chỉ hỗ trợ đối soát hợp đồng cũ.",
+            "Hợp đồng ký quỹ của tài sản này chưa được kích hoạt hoặc chỉ hỗ trợ đối soát giao dịch cũ.",
           recovery: "none",
         };
       case "ACCOUNT_NOT_FOUND_SELLER":
@@ -338,7 +336,7 @@ export function classifyWeb3Error(
           title: "Không đủ XLM khả dụng cho phí mạng hoặc dự trữ tối thiểu",
           message:
             err.message ||
-            "XLM chỉ dùng cho dự trữ tài khoản (0,5 XLM/trustline) và phí Soroban. Hãy nạp thêm XLM.",
+            "XLM chỉ dùng cho dự trữ tài khoản (0,5 XLM/trustline) và phí mạng Stellar. Hãy nạp thêm XLM.",
           recovery: "none",
         };
       case "QUOTE_EXPIRED":
@@ -444,11 +442,11 @@ export function getDealNextStepMessage(
     case "Funded":
       return isSeller
         ? `${asset} đã khóa an toàn. Người bán cần khai báo mã vận đơn giao đi trong hạn gửi hàng.`
-        : `${asset} đã khóa trên hợp đồng Soroban. Chờ người bán khai vận đơn và bàn giao.`;
+        : `${asset} đã khóa trong hợp đồng ký quỹ. Chờ người bán khai vận đơn và bàn giao.`;
     case "CancelPending":
       return isSeller
         ? `Người mua yêu cầu hủy & hoàn 100% ${asset}. Hãy xác nhận chưa gửi hàng để hệ thống hoàn tiền ngay hoặc phản hồi vận đơn đã bàn giao.`
-        : `Đã gửi yêu cầu hủy. Khi người bán (hoặc vận chuyển) xác nhận chưa bàn giao, hợp đồng Soroban sẽ hoàn 100% ${asset} về ví của bạn.`;
+        : `Đã gửi yêu cầu hủy. Khi người bán (hoặc vận chuyển) xác nhận chưa bàn giao, hệ thống sẽ hoàn 100% ${asset} về ví của bạn.`;
     case "Shipped":
       return "Đơn hàng đang vận chuyển. Mốc Đã giao hàng sẽ tự động mở cửa sổ hậu kiểm.";
     case "Inspecting":
@@ -559,7 +557,7 @@ export function needsUserAction(
     return {
       urgent: true,
       label: "Cần kiểm tra hàng hoàn và xác nhận",
-      href: VPAY_ROUTES.APP_INSPECTION(id),
+      href: VPAY_ROUTES.APP_DISPUTE_RETURN_INSPECT(id),
       ctaLabel: "Kiểm tra hàng hoàn",
     };
   }

@@ -10,7 +10,7 @@ export default async function Page({
   return (
     <AppShell
       pageTitle="Chi tiết giao dịch ký quỹ"
-      pageSubtitle="Theo dõi trạng thái Soroban, vận chuyển, chứng cứ SHA-256 và biên nhận Stellar."
+      pageSubtitle="Theo dõi trạng thái giao dịch, vận chuyển, bằng chứng SHA-256 và biên nhận."
     >
       <TransactionDetailView key={id} txId={id} />
     </AppShell>
