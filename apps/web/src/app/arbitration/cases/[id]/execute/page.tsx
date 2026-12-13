@@ -10,7 +10,7 @@ export default async function Page({
   return (
     <ArbitrationShell
       pageTitle="Thực thi phán quyết Soroban"
-      pageSubtitle="Ký giao dịch decide trực tiếp bằng ví Varial trên Stellar Testnet"
+      pageSubtitle="Ký lệnh phân xử trực tiếp bằng ví Varial trên Stellar Testnet"
     >
       <ArbitrationExecuteView caseId={decodeURIComponent(id)} />
     </ArbitrationShell>
