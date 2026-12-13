@@ -37,7 +37,7 @@ export function StellarTxBadge({
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-low px-2.5 py-1 text-xs text-vpay-ink",
+        "inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-low px-2.5 py-0.5 text-xs text-vpay-ink",
         className
       )}
     >
@@ -50,7 +50,7 @@ export function StellarTxBadge({
       <button
         type="button"
         onClick={handleCopy}
-        className="rounded p-0.5 text-vpay-muted transition-colors hover:bg-surface-container hover:text-vpay-ink"
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-vpay-muted transition-colors motion-reduce:transition-none hover:bg-surface-container hover:text-vpay-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title="Sao chép mã giao dịch Stellar"
         aria-label="Sao chép mã giao dịch Stellar"
       >
@@ -65,7 +65,7 @@ export function StellarTxBadge({
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="rounded p-0.5 text-vpay-muted transition-colors hover:bg-surface-container hover:text-vpay-emerald"
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-vpay-muted transition-colors motion-reduce:transition-none hover:bg-surface-container hover:text-vpay-emerald focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title="Xem trên Stellar Explorer"
         aria-label="Xem trên Stellar Explorer"
       >

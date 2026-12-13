@@ -13,6 +13,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { phaseLabel } from "@/lib/terminology";
 import type {
   DisputeStatus,
   EscrowPhase,
@@ -38,77 +39,77 @@ interface StatusMeta {
 const STATUS_MAP: Record<string, StatusMeta> = {
   // Canonical 15 live Soroban/Backend EscrowPhases
   AwaitingBuyer: {
-    label: "Chờ người mua",
+    label: phaseLabel("AwaitingBuyer"),
     variant: "info",
     icon: Clock,
   },
   Reserved: {
-    label: "Đã giữ chỗ",
+    label: phaseLabel("Reserved"),
     variant: "warning",
     icon: Clock,
   },
   Processing: {
-    label: "Đang đối soát ký quỹ",
+    label: phaseLabel("Processing"),
     variant: "info",
     icon: RefreshCw,
   },
   CancelPending: {
-    label: "Chờ xác minh hủy",
+    label: phaseLabel("CancelPending"),
     variant: "warning",
     icon: Clock,
   },
   Funded: {
-    label: "Đã ký quỹ",
+    label: phaseLabel("Funded"),
     variant: "emerald",
     icon: Lock,
   },
   Shipped: {
-    label: "Đang giao hàng",
+    label: phaseLabel("Shipped"),
     variant: "info",
     icon: Truck,
   },
   Inspecting: {
-    label: "Đang hậu kiểm",
+    label: phaseLabel("Inspecting"),
     variant: "accent",
     icon: Clock,
   },
   Disputed: {
-    label: "Đang phân xử",
+    label: phaseLabel("Disputed"),
     variant: "destructive",
     icon: AlertTriangle,
   },
   ReturnRequired: {
-    label: "Chờ trả hàng",
+    label: phaseLabel("ReturnRequired"),
     variant: "warning",
     icon: RotateCcw,
   },
   ReturnInspect: {
-    label: "Kiểm tra hàng hoàn",
+    label: phaseLabel("ReturnInspect"),
     variant: "accent",
     icon: Clock,
   },
   ReturnDisputed: {
-    label: "Phân xử hàng hoàn",
+    label: phaseLabel("ReturnDisputed"),
     variant: "destructive",
     icon: Scale,
   },
   Released: {
-    label: "Đã giải ngân",
+    label: phaseLabel("Released"),
     variant: "emerald",
     icon: CheckCircle2,
   },
   Refunded: {
-    label: "Đã hoàn tiền",
+    label: phaseLabel("Refunded"),
     variant: "secondary",
     icon: RotateCcw,
   },
   Split: {
-    label: "Đã phân chia",
+    label: phaseLabel("Split"),
     variant: "info",
     icon: Scale,
   },
   Cancelled: {
-    label: "Đã hủy",
+    label: phaseLabel("Cancelled"),
     variant: "outline",
     icon: XCircle,
   },
@@ -251,7 +252,7 @@ const STATUS_MAP: Record<string, StatusMeta> = {
     icon: Clock,
   },
   UNDER_ARBITRATION: {
-    label: "Hội đồng Trọng tài xử lý",
+    label: "Trọng tài viên đang xử lý",
     variant: "warning",
     icon: Scale,
   },

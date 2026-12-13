@@ -20,6 +20,7 @@ export interface ToastInput {
   description?: string;
   tone?: ToastTone;
   href?: string;
+  onAction?: () => void;
   actionLabel?: string;
   durationMs?: number;
 }
@@ -73,7 +74,13 @@ const TONE_STYLES: Record<
   },
 };
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
+export function ToastProvider({
+  children,
+  bottomOffset,
+}: {
+  children: React.ReactNode;
+  bottomOffset?: string;
+}) {
   const [toasts, setToasts] = useState<ToastRecord[]>([]);
 
   const dismissToast = useCallback((id: string) => {
@@ -110,7 +117,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-live="polite"
         aria-label="Thông báo mới"
-        className="pointer-events-none fixed bottom-20 right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5 sm:bottom-5 sm:right-5"
+        style={
+          bottomOffset
+            ? ({ "--vpay-toast-bottom": bottomOffset } as React.CSSProperties)
+            : undefined
+        }
+        className="pointer-events-none fixed bottom-[var(--vpay-toast-bottom,1.25rem)] right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5 sm:bottom-5 sm:right-5"
       >
         {toasts.map((toast) => {
           const style = TONE_STYLES[toast.tone];
@@ -139,25 +151,38 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                     {toast.description}
                   </p>
                 )}
-                {toast.href && (
+                {toast.href ? (
                   <div className="pt-0.5">
                     <Link
                       href={safeInternalHref(toast.href)}
                       onClick={() => dismissToast(toast.id)}
-                      className="text-xs font-semibold text-vpay-emerald hover:underline"
+                      className="text-xs font-semibold text-vpay-emerald hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
                     >
                       {toast.actionLabel || "Xem chi tiết →"}
                     </Link>
                   </div>
-                )}
+                ) : toast.onAction ? (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toast.onAction?.();
+                        dismissToast(toast.id);
+                      }}
+                      className="text-xs font-semibold text-vpay-emerald hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                    >
+                      {toast.actionLabel || "Hoàn tác"}
+                    </button>
+                  </div>
+                ) : null}
               </div>
               <button
                 type="button"
                 onClick={() => dismissToast(toast.id)}
-                className="rounded-md p-1 text-vpay-muted hover:bg-surface-low hover:text-vpay-ink"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-vpay-muted transition-colors motion-reduce:transition-none hover:bg-surface-low hover:text-vpay-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Đóng thông báo"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           );

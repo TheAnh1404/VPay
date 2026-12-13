@@ -10,6 +10,7 @@ export default function NotFound() {
       <main className="mx-auto flex w-full max-w-3xl flex-1 items-center px-4 py-12 sm:px-6">
         <StateDisplay
           variant="not_found"
+          headingAs="h1"
           title="Không tìm thấy trang"
           description="Kiểm tra lại đường dẫn hoặc dán mã mời / liên kết người bán gửi để mở giao dịch ký quỹ."
           actionLabel="Nhập lời mời"

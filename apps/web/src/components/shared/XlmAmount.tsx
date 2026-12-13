@@ -11,6 +11,7 @@ interface XlmAmountProps {
   vndLabelMode?: "locked" | "indicative";
   showNetwork?: boolean;
   size?: "sm" | "md" | "lg" | "xl";
+  tone?: "default" | "onDark";
   className?: string;
 }
 
@@ -23,6 +24,7 @@ export function XlmAmount({
   vndLabelMode,
   showNetwork = false,
   size = "md",
+  tone = "default",
   className,
 }: XlmAmountProps) {
   return (
@@ -35,6 +37,7 @@ export function XlmAmount({
       vndLabelMode={vndLabelMode}
       showNetwork={showNetwork}
       size={size}
+      tone={tone}
       className={className}
     />
   );

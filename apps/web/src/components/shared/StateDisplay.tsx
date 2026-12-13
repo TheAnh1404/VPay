@@ -33,6 +33,8 @@ export interface StateDisplayProps {
   secondaryActionHref?: string;
   onSecondaryAction?: () => void;
   compact?: boolean;
+  headingAs?: "h1" | "h2" | "h3";
+  children?: React.ReactNode;
   className?: string;
 }
 
@@ -165,11 +167,14 @@ export function StateDisplay({
   secondaryActionHref,
   onSecondaryAction,
   compact = false,
+  headingAs = "h3",
+  children,
   className,
 }: StateDisplayProps) {
   const normalized = normalizeVariant(variant);
   const preset = PRESET_MAP[normalized];
   const Icon = preset.icon;
+  const HeadingTag = headingAs;
 
   if (normalized === "loading") {
     return (
@@ -183,7 +188,7 @@ export function StateDisplay({
       >
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-surface-low text-vpay-emerald">
-            <Loader2 className="h-5 w-5 animate-spin" />
+            <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" />
           </div>
           <div>
             <p className="text-sm font-semibold text-vpay-ink">
@@ -208,8 +213,22 @@ export function StateDisplay({
     );
   }
 
-  const resolvedActionLabel = actionLabel ?? preset.defaultActionLabel;
-  const resolvedActionHref = actionHref ?? preset.defaultActionHref;
+  const isContextualEmpty =
+    normalized === "empty" &&
+    (title !== undefined || description !== undefined) &&
+    actionLabel === undefined &&
+    actionHref === undefined &&
+    onAction === undefined;
+
+  const resolvedActionLabel =
+    actionLabel === ""
+      ? undefined
+      : actionLabel ?? (isContextualEmpty ? undefined : preset.defaultActionLabel);
+  const resolvedActionHref =
+    actionHref ?? (isContextualEmpty ? undefined : preset.defaultActionHref);
+
+  const canRenderPrimaryAction =
+    Boolean(resolvedActionLabel) && (Boolean(onAction) || Boolean(resolvedActionHref));
 
   return (
     <div
@@ -221,7 +240,7 @@ export function StateDisplay({
     >
       <div
         className={cn(
-          "flex h-14 w-14 items-center justify-center rounded-2xl border",
+          "flex h-14 w-14 items-center justify-center rounded-xl border",
           preset.iconWrapperClass
         )}
       >
@@ -235,17 +254,19 @@ export function StateDisplay({
         {codeLabel ?? preset.codeLabel}
       </Badge>
 
-      <h3 className="mt-3 max-w-md text-lg font-bold tracking-tight text-vpay-ink">
+      <HeadingTag className="mt-3 max-w-md text-lg font-bold tracking-tight text-vpay-ink">
         {title ?? preset.title}
-      </h3>
+      </HeadingTag>
 
       <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-vpay-muted">
         {description ?? preset.description}
       </p>
 
-      {(resolvedActionLabel || secondaryActionLabel) && (
+      {children ? <div className="mt-4 w-full max-w-md text-left">{children}</div> : null}
+
+      {(canRenderPrimaryAction || secondaryActionLabel) && (
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          {resolvedActionLabel &&
+          {canRenderPrimaryAction &&
             (onAction ? (
               <Button type="button" variant="default" onClick={onAction}>
                 {normalized === "error" || normalized === "offline" || normalized === "setup" ? (

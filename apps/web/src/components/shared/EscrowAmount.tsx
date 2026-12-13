@@ -26,6 +26,7 @@ export interface EscrowAmountProps {
   showNetwork?: boolean;
   networkLabel?: string;
   size?: "sm" | "md" | "lg" | "xl";
+  tone?: "default" | "onDark";
   className?: string;
 }
 
@@ -48,6 +49,7 @@ export function EscrowAmount({
   showNetwork = false,
   networkLabel = "Stellar Testnet",
   size = "md",
+  tone = "default",
   className,
 }: EscrowAmountProps) {
   const assetCode = (asset || "USDC").toUpperCase();
@@ -68,19 +70,25 @@ export function EscrowAmount({
     if (est !== "0") resolvedVnd = formatVndInteger(est);
   }
 
+  const primaryColor = tone === "onDark" ? "text-white" : "text-vpay-ink";
+  const assetColor =
+    tone === "onDark" ? "text-vpay-emerald-soft" : "text-vpay-emerald-deep";
+  const mutedColor = tone === "onDark" ? "text-white/75" : "text-vpay-muted";
+
   return (
     <div className={cn("inline-flex flex-col", className)}>
       {resolvedVnd ? (
         <>
           <span
             className={cn(
-              "font-mono-tabular tracking-tight text-vpay-ink",
+              "font-mono-tabular tracking-tight",
+              primaryColor,
               SIZE_CLASSES[size]
             )}
           >
             {vndLabelMode === "locked" ? resolvedVnd : `≈ ${resolvedVnd}`}
           </span>
-          <span className="font-mono-tabular text-xs font-semibold text-vpay-emerald-deep">
+          <span className={cn("font-mono-tabular text-xs font-semibold", assetColor)}>
             {assetDisplay}
             {vndLabelMode === "locked" ? " (khóa tỷ giá)" : ""}
           </span>
@@ -88,7 +96,8 @@ export function EscrowAmount({
       ) : (
         <span
           className={cn(
-            "font-mono-tabular tracking-tight text-vpay-ink",
+            "font-mono-tabular tracking-tight",
+            primaryColor,
             SIZE_CLASSES[size]
           )}
         >
@@ -97,14 +106,14 @@ export function EscrowAmount({
       )}
 
       {networkFeeStroops && (
-        <span className="font-mono-tabular text-[11px] font-medium text-vpay-muted">
+        <span className={cn("font-mono-tabular text-[11px] font-medium", mutedColor)}>
           Phí mạng: ~
           {formatAssetFromBaseUnits(networkFeeStroops, "XLM", { showUnit: true })}
         </span>
       )}
 
       {showNetwork && (
-        <span className="font-mono-tabular text-[11px] font-medium text-vpay-muted">
+        <span className={cn("font-mono-tabular text-[11px] font-medium", mutedColor)}>
           {networkLabel} • {assetCode}
         </span>
       )}

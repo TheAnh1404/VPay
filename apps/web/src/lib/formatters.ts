@@ -199,14 +199,23 @@ export function formatVndInteger(
 }
 
 /**
- * Parse an integer VND input string into canonical integer decimal string.
+ * Parse an integer VND input string (supports `2500000`, `2.500.000`, `2,500,000`,
+ * or space-grouped thousands) into canonical integer decimal string.
  */
 export function parseVndInteger(text: string): string {
-  const compact = text.trim().replace(/\s+/g, "");
-  if (!/^\d+$/.test(compact)) {
-    throw new Error("Nhập số tiền VND nguyên (chỉ gồm chữ số, không có dấu thập phân).");
+  const cleaned = text.trim().replace(/[₫đ]\s*$/i, "").replace(/\s+/g, "");
+  const validPlain = /^\d+$/.test(cleaned);
+  const validGrouped =
+    /^\d{1,3}(?:\.\d{3})+$/.test(cleaned) ||
+    /^\d{1,3}(?:,\d{3})+$/.test(cleaned);
+
+  if (!validPlain && !validGrouped) {
+    throw new Error(
+      "Nhập số tiền VND nguyên (ví dụ: 2.500.000 hoặc 2500000, không có số lẻ)."
+    );
   }
-  const n = BigInt(compact);
+  const digits = cleaned.replace(/[.,]/g, "");
+  const n = BigInt(digits);
   if (n <= 0n) {
     throw new Error("Số tiền VND phải lớn hơn 0.");
   }
