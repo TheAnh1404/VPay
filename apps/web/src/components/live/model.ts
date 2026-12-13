@@ -1,4 +1,3 @@
-import { ESCROW_PHASE_LABELS } from "@/lib/terminology";
 import type {
   EscrowPhase,
   LiveActivity,
@@ -42,8 +41,24 @@ export const ALL_ESCROW_PHASES: readonly EscrowPhase[] = [
   "Cancelled",
 ] as const;
 
+// Synced with ESCROW_PHASE_LABELS in @/lib/terminology (kept inline because
+// apps/api/tests/varial.test.mjs imports this file directly under Node.js ESM).
 export const phases: Record<string, string> = {
-  ...ESCROW_PHASE_LABELS,
+  AwaitingBuyer: "Chờ người mua",
+  Reserved: "Đã giữ chỗ",
+  Processing: "Đang đối soát ký quỹ",
+  CancelPending: "Chờ xác minh hủy",
+  Funded: "Đã ký quỹ",
+  Shipped: "Đang giao hàng",
+  Inspecting: "Đang hậu kiểm",
+  Disputed: "Đang khiếu nại",
+  ReturnRequired: "Chờ trả hàng",
+  ReturnInspect: "Kiểm tra hàng hoàn",
+  ReturnDisputed: "Khiếu nại hàng hoàn",
+  Released: "Đã giải ngân",
+  Refunded: "Đã hoàn tiền",
+  Split: "Đã chia tiền",
+  Cancelled: "Đã hủy",
 };
 
 export const statuses: Record<string, string> = {
