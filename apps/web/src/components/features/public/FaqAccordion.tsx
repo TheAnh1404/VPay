@@ -13,28 +13,28 @@ export interface FaqItem {
 const FAQ_ITEMS: FaqItem[] = [
   {
     id: "faq-1",
-    question: "Tiền ký quỹ USDC được giữ ở đâu? Có ai tự ý rút được không?",
+    question: "Khoản bảo chứng được giữ ở đâu? Có ai tự ý mở khóa được không?",
     answer:
-      "USDC (cũng như XLM trên các hợp đồng cũ) được chuyển thẳng vào hợp đồng thông minh Soroban Escrow trên Stellar Testnet khi bạn ký lệnh nạp ký quỹ bằng ví Varial. Các giao dịch niêm yết theo VND sẽ khóa tỷ giá quy đổi sang USDC có thời hạn minh bạch trước khi ký. Không cá nhân hay máy chủ nào có thể rút tiền sai quy tắc trạng thái của hợp đồng.",
+      "Khoản bảo chứng được niêm phong trực tiếp trong hợp đồng bảo vệ trung lập ngay khi người mua xác nhận. Không một cá nhân hay bên trung gian nào có thể tự ý mở khóa sai với điều khoản hai bên đã thống nhất.",
   },
   {
     id: "faq-2",
-    question: "Tôi đăng nhập và ký giao dịch VPay bằng cách nào?",
+    question: "Tôi tham gia giao dịch từ người bán bằng cách nào?",
     answer:
-      "VPay hỗ trợ cả đăng nhập bằng tài khoản Email/mật khẩu (liên kết linh hoạt nhiều ví Varial theo từng giao dịch) lẫn đăng nhập trực tiếp bằng ví Varial (Freighter) theo chuẩn SEP-53 trên mạng Stellar Testnet. Khi thực hiện thao tác on-chain như nạp ký quỹ, bật trustline USDC hay giải ngân, bạn ký trực tiếp trên ví Varial đã chọn.",
+      "Người bán sẽ gửi cho bạn một mã mời 64 ký tự hoặc đường dẫn /join/.... Bạn chỉ cần dán vào ô nhập mã ngay đầu trang, đăng nhập bằng Email hoặc ví Varial để xem toàn bộ điều khoản, cam kết sản phẩm và xác nhận tham gia.",
   },
   {
     id: "faq-3",
     question:
-      "Nếu người mua nhận hàng xong nhưng không bấm xác nhận giải ngân thì sao?",
+      "Nếu người mua nhận hàng xong nhưng quên bấm xác nhận hoàn tất thì sao?",
     answer:
-      "Sau khi đơn vị vận chuyển xác nhận giao hàng thành công (Delivered), đồng hồ hậu kiểm mặc định 72 giờ sẽ bắt đầu chạy. Nếu hết thời hạn hậu kiểm mà không có khiếu nại on-chain, hệ thống cho phép giải ngân (release) toàn bộ số USDC (hoặc XLM đối với hợp đồng cũ) cho người bán.",
+      "Sau khi đơn vị vận chuyển xác nhận giao hàng thành công, cửa sổ hậu kiểm mặc định 72 giờ sẽ tự động đếm ngược. Nếu hết thời hạn hậu kiểm mà không có khiếu nại nào được mở, giao dịch tự động đủ điều kiện hoàn tất cho người bán.",
   },
   {
     id: "faq-4",
-    question: "VPay thu phí nền tảng bao nhiêu và khiếu nại xử lý thế nào?",
+    question: "Khi phát sinh vấn đề hoặc hàng không đúng cam kết thì xử lý thế nào?",
     answer:
-      "Phí nền tảng VPay hiện tại là 0% (0 USDC / 0 XLM); người ký chỉ cần một lượng nhỏ XLM khả dụng trong ví nguồn để trả phí mạng Stellar (~0,00001 XLM/lệnh) và dự trữ tối thiểu 0,5 XLM khi bật trustline USDC. Khi có tranh chấp, hai bên nộp bằng chứng được băm SHA-256 để trọng tài phân xử (hoàn tiền, giải ngân, chia tỷ lệ hoặc yêu cầu trả hàng).",
+      "Trong thời hạn hậu kiểm, người mua có thể mở khiếu nại ngay trên giao dịch để đóng băng trạng thái bảo chứng. Hai bên gửi ảnh/video bằng chứng toàn vẹn để thương lượng trực tiếp, hoặc nhờ Hội đồng Cộng đồng (9 thành viên) và Trọng tài viên phân xử công bằng.",
   },
 ];
 
@@ -49,6 +49,7 @@ export function FaqAccordion({ items = FAQ_ITEMS }: { items?: FaqItem[] }) {
     <div className="space-y-3">
       {items.map((item) => {
         const isOpen = openId === item.id;
+        const panelId = `${item.id}-answer`;
         return (
           <div
             key={item.id}
@@ -57,19 +58,23 @@ export function FaqAccordion({ items = FAQ_ITEMS }: { items?: FaqItem[] }) {
             <button
               type="button"
               aria-expanded={isOpen}
-              aria-controls={`${item.id}-answer`}
+              aria-controls={panelId}
               onClick={() => toggleItem(item.id)}
-              className="flex w-full items-center justify-between gap-4 p-4 text-left text-sm font-semibold text-vpay-ink sm:p-5 sm:text-base"
+              className="flex min-h-12 w-full items-center justify-between gap-4 p-4 text-left text-sm font-semibold text-vpay-ink transition-colors hover:bg-surface-low/50 sm:p-5 sm:text-base"
             >
               <span>{item.question}</span>
               <ChevronDown
                 className={cn(
-                  "h-5 w-5 shrink-0 text-vpay-muted transition-transform duration-200",
+                  "h-5 w-5 shrink-0 text-vpay-muted transition-transform duration-200 motion-reduce:transition-none",
                   isOpen && "rotate-180 text-vpay-ink"
                 )}
               />
             </button>
-            <div id={`${item.id}-answer`} hidden={!isOpen} className="border-t border-border/60 px-4 pb-4 pt-3 text-sm leading-relaxed text-vpay-muted sm:px-5 sm:pb-5">
+            <div
+              id={panelId}
+              hidden={!isOpen}
+              className="border-t border-border/60 px-4 pb-4 pt-3 text-sm leading-relaxed text-vpay-muted sm:px-5 sm:pb-5"
+            >
               {item.answer}
             </div>
           </div>
