@@ -612,15 +612,58 @@ async function createRpcRuntime(sdk, passphrase, coordinator, adminAddr) {
   }
 
   async function buildAndSimulate(contract, source, action, args, txTimeout = 120) {
-    const acct = await withRpcServer((s) => s.getAccount(source));
-    const raw = new sdk.TransactionBuilder(acct, {
-      fee: sdk.BASE_FEE,
-      networkPassphrase: passphrase,
-    })
-      .addOperation(contract.call(action, ...args))
-      .setTimeout(txTimeout)
-      .build();
-    const sim = await withRpcServer((s) => s.simulateTransaction(raw));
+    const buildRaw = async () => {
+      const acct = await withRpcServer((s) => s.getAccount(source));
+      return new sdk.TransactionBuilder(acct, {
+        fee: sdk.BASE_FEE,
+        networkPassphrase: passphrase,
+      })
+        .addOperation(contract.call(action, ...args))
+        .setTimeout(txTimeout)
+        .build();
+    };
+
+    let raw = await buildRaw();
+    let sim = await withRpcServer((s) => s.simulateTransaction(raw));
+
+    if (sdk.rpc.Api.isSimulationSuccess(sim) && sim.restorePreamble) {
+      try {
+        const coordAcct = await withRpcServer((s) =>
+          s.getAccount(coordinator.publicKey()),
+        );
+        const restoreFee = String(
+          BigInt(sdk.BASE_FEE) + BigInt(sim.restorePreamble.minResourceFee || "0"),
+        );
+        const restoreTx = new sdk.TransactionBuilder(coordAcct, {
+          fee: restoreFee,
+          networkPassphrase: passphrase,
+        })
+          .setSorobanData(sim.restorePreamble.transactionData.build())
+          .addOperation(sdk.Operation.restoreFootprint({}))
+          .setTimeout(60)
+          .build();
+        restoreTx.sign(coordinator);
+        const restoreSend = await rpc("sendTransaction", {
+          transaction: restoreTx.toXDR(),
+        });
+        if (restoreSend?.status !== "ERROR") {
+          const rHash = restoreTx.hash().toString("hex");
+          for (let attempt = 0; attempt < 15; attempt++) {
+            const st = await rpc("getTransaction", { hash: rHash }).catch(() => ({
+              status: "NOT_FOUND",
+            }));
+            if (st?.status === "SUCCESS") break;
+            if (st?.status === "FAILED") break;
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+          raw = await buildRaw();
+          sim = await withRpcServer((s) => s.simulateTransaction(raw));
+        }
+      } catch {
+        // Fall through to RESTORE_REQUIRED check below if automatic restore fails.
+      }
+    }
+
     if (sdk.rpc.Api.isSimulationSuccess(sim) && sim.restorePreamble) {
       throw new ApiError(
         409,
@@ -639,7 +682,9 @@ async function createRpcRuntime(sdk, passphrase, coordinator, adminAddr) {
     insist(
       sdk.rpc.Api.isSimulationSuccess(sim) && sim.result,
       409,
-      "Mô phỏng thất bại hoặc cần phục hồi ledger",
+      simErrorDetail
+        ? `Mô phỏng thất bại (${simErrorDetail})`
+        : "Mô phỏng thất bại hoặc cần phục hồi ledger",
       "SIMULATION_FAILED",
       simErrorDetail ? { simulationError: simErrorDetail } : null,
     );

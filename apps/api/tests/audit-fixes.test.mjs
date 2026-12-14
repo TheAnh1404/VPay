@@ -35,6 +35,7 @@ import {
   revealAndTallyCase,
   revealVoteOrTally,
   setJurorReady,
+  submitVoteStake,
 } from "../lib/jury.mjs";
 import { logisticsMode, nextCarrier } from "../lib/logistics.mjs";
 import { sendTestNotificationEmail } from "../lib/mail.mjs";
@@ -805,6 +806,204 @@ suite("Audit Fixes Regression", () => {
       else process.env.VPAY_QUOTE_SECRET = prevQuote;
       if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  test("prepareVoteStake and submitVoteStake fail closed BEFORE Stellar send without VPAY_JURY_SEAL_SECRET", async () => {
+    const prevSeal = process.env.VPAY_JURY_SEAL_SECRET;
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevJuryId = process.env.SOROBAN_JURY_CONTRACT_ID;
+    const mock = createMockJuryContract();
+    let sendCalls = 0;
+    const wrappedMock = {
+      ...mock,
+      async send(signedXdr) {
+        sendCalls += 1;
+        return mock.send(signedXdr);
+      },
+    };
+    setJuryContractProvider(async () => wrappedMock);
+    process.env.SOROBAN_JURY_CONTRACT_ID = wrappedMock.contractId;
+
+    const { resetHorizonFetcher, setHorizonFetcher } = await import("../lib/stellar.mjs");
+    setHorizonFetcher(async (address) => ({
+      address,
+      exists: true,
+      asOfLedger: 1200,
+      nativeBalanceStroops: "100000000",
+      minReserveStroops: "15000000",
+      nativeSellingLiabilitiesStroops: "0",
+      spendableXlmStroops: "85000000",
+      wrongIssuerUsdcCount: 0,
+      usdcTrustline: {
+        exists: false,
+        authorized: false,
+        authorizedToMaintainLiabilities: false,
+        clawbackEnabled: false,
+        balanceMinor: "0",
+        limitMinor: "0",
+        buyingLiabilitiesMinor: "0",
+        sellingLiabilitiesMinor: "0",
+        spendableMinor: "0",
+        receivingRoomMinor: "0",
+      },
+    }));
+
+    try {
+      const dealId = await seedDisputedDeal(sellerAcct, buyerAcct);
+      const created = await createJuryCase(
+        buyerAcct,
+        { dealId, reason: "Fail before send", summary: "Summary" },
+        { voteTtlSeconds: 3600 },
+      );
+      const juror = jurors[1];
+      const salt = "22".repeat(32);
+      const commitmentHash = computeVoteCommitmentHash(created.caseId, "BUYER", salt);
+
+      // 1. Missing seal secret blocks prepareVoteStake immediately
+      delete process.env.VPAY_JURY_SEAL_SECRET;
+      process.env.NODE_ENV = "production";
+      await assert.rejects(
+        () => prepareVoteStake(juror, created.caseId, { walletAddress: juror.address, commitmentHash }, async () => wrappedMock),
+        (err) => err instanceof ApiError && err.status === 503 && err.errorCode === "JURY_SEAL_SECRET_MISSING",
+      );
+
+      // 2. Restore secret to prepare, then drop secret before submitVoteStake
+      process.env.VPAY_JURY_SEAL_SECRET = prevSeal;
+      const prep = await prepareVoteStake(
+        juror,
+        created.caseId,
+        { walletAddress: juror.address, commitmentHash },
+        async () => wrappedMock,
+      );
+
+      delete process.env.VPAY_JURY_SEAL_SECRET;
+      await assert.rejects(
+        () =>
+          submitVoteStake(
+            juror,
+            created.caseId,
+            {
+              hash: prep.hash,
+              signedXdr: prep.xdr,
+              walletAddress: juror.address,
+              choice: "BUYER",
+              salt,
+              commitmentHash,
+            },
+            async () => wrappedMock,
+          ),
+        (err) => err instanceof ApiError && err.status === 503 && err.errorCode === "JURY_SEAL_SECRET_MISSING",
+      );
+      assert.equal(sendCalls, 0);
+      const row = await one("SELECT status FROM jury_intents WHERE hash=?", prep.hash);
+      assert.equal(row?.status, "Prepared");
+    } finally {
+      resetHorizonFetcher();
+      resetJuryContractProvider();
+      if (prevJuryId === undefined) delete process.env.SOROBAN_JURY_CONTRACT_ID;
+      else process.env.SOROBAN_JURY_CONTRACT_ID = prevJuryId;
+      if (prevSeal === undefined) delete process.env.VPAY_JURY_SEAL_SECRET;
+      else process.env.VPAY_JURY_SEAL_SECRET = prevSeal;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  test("prepareVoteStake resolves FAILED and orphaned SUCCESS Submitted intents cleanly", async () => {
+    const prevJuryId = process.env.SOROBAN_JURY_CONTRACT_ID;
+    const mock = createMockJuryContract();
+    const statusByHash = new Map();
+    let prepSeq = 0;
+    const customMock = {
+      ...mock,
+      async prepare(caseIdHex, actor, action, args) {
+        const res = await mock.prepare(caseIdHex, actor, action, args);
+        prepSeq += 1;
+        return { ...res, hash: `${String(prepSeq).padStart(2, "0")}${res.hash.slice(2)}` };
+      },
+      async status(hash) {
+        return statusByHash.get(hash) ?? { status: "NOT_FOUND" };
+      },
+    };
+    setJuryContractProvider(async () => customMock);
+    process.env.SOROBAN_JURY_CONTRACT_ID = customMock.contractId;
+
+    const { resetHorizonFetcher, setHorizonFetcher } = await import("../lib/stellar.mjs");
+    setHorizonFetcher(async (address) => ({
+      address,
+      exists: true,
+      asOfLedger: 1200,
+      nativeBalanceStroops: "100000000",
+      minReserveStroops: "15000000",
+      nativeSellingLiabilitiesStroops: "0",
+      spendableXlmStroops: "85000000",
+      wrongIssuerUsdcCount: 0,
+      usdcTrustline: {
+        exists: false,
+        authorized: false,
+        authorizedToMaintainLiabilities: false,
+        clawbackEnabled: false,
+        balanceMinor: "0",
+        limitMinor: "0",
+        buyingLiabilitiesMinor: "0",
+        sellingLiabilitiesMinor: "0",
+        spendableMinor: "0",
+        receivingRoomMinor: "0",
+      },
+    }));
+
+    try {
+      const dealId = await seedDisputedDeal(sellerAcct, buyerAcct);
+      const created = await createJuryCase(
+        buyerAcct,
+        { dealId, reason: "Submitted recovery", summary: "Summary" },
+        { voteTtlSeconds: 3600 },
+      );
+      const juror = jurors[2];
+      const salt = "33".repeat(32);
+      const commitmentHash = computeVoteCommitmentHash(created.caseId, "SELLER", salt);
+
+      const prep1 = await prepareVoteStake(
+        juror,
+        created.caseId,
+        { walletAddress: juror.address, commitmentHash },
+        async () => customMock,
+      );
+      await run("UPDATE jury_intents SET status='Submitted' WHERE hash=?", prep1.hash);
+
+      // 1. If tx FAILED on-chain, prepareVoteStake marks it Failed and issues a fresh Prepared intent
+      statusByHash.set(prep1.hash, { status: "FAILED" });
+      const prep2 = await prepareVoteStake(
+        juror,
+        created.caseId,
+        { walletAddress: juror.address, commitmentHash },
+        async () => customMock,
+      );
+      assert.notEqual(prep2.hash, prep1.hash);
+      const oldRow1 = await one("SELECT status FROM jury_intents WHERE hash=?", prep1.hash);
+      assert.equal(oldRow1?.status, "Failed");
+
+      // 2. If tx SUCCEEDED on-chain without sealedEnvelope, marks Failed & raises ORPHANED_ONCHAIN_VOTE
+      await run("UPDATE jury_intents SET status='Submitted' WHERE hash=?", prep2.hash);
+      statusByHash.set(prep2.hash, { status: "SUCCESS", ledger: 1201 });
+      await assert.rejects(
+        () =>
+          prepareVoteStake(
+            juror,
+            created.caseId,
+            { walletAddress: juror.address, commitmentHash },
+            async () => customMock,
+          ),
+        (err) => err instanceof ApiError && err.status === 409 && err.errorCode === "ORPHANED_ONCHAIN_VOTE",
+      );
+      const oldRow2 = await one("SELECT status FROM jury_intents WHERE hash=?", prep2.hash);
+      assert.equal(oldRow2?.status, "Failed");
+    } finally {
+      resetHorizonFetcher();
+      resetJuryContractProvider();
+      if (prevJuryId === undefined) delete process.env.SOROBAN_JURY_CONTRACT_ID;
+      else process.env.SOROBAN_JURY_CONTRACT_ID = prevJuryId;
     }
   });
 

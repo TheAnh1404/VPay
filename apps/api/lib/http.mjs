@@ -821,6 +821,9 @@ export async function handle(req, rawPath = []) {
         ...(error instanceof ApiError && error.errorCode
           ? { errorCode: error.errorCode }
           : {}),
+        ...(error instanceof ApiError && error.details
+          ? { details: error.details }
+          : {}),
       },
       error instanceof ApiError ? error.status : 503,
     );

@@ -1405,6 +1405,150 @@ export const preflightVote = preflightVoteStake;
 /**
  * Prepare a coordinator-co-signed Soroban cast_vote transaction (zero stake) for the voter's wallet.
  */
+async function persistConfirmedVoteCommit({
+  caseId,
+  accountId,
+  walletAddress,
+  txHash,
+  commitmentHash,
+  sealedEnvelope,
+  user,
+}) {
+  return atomic(async () => {
+    const time = now();
+    const juryCase = await one(
+      "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
+      caseId,
+    );
+    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
+    const d = await deal(juryCase.deal_id);
+    insist(
+      !(await isDealParty(user, d, juryCase)),
+      403,
+      "Người mua và người bán không thể bỏ phiếu cho giao dịch của mình",
+    );
+    insist(
+      ["Voting_Hidden", "Tallying", "Timeout_Reassign"].includes(juryCase.status),
+      409,
+      "Phiên bỏ phiếu không còn mở để ghi nhận phiếu",
+    );
+
+    await run("UPDATE jury_intents SET status='Confirmed' WHERE hash=?", txHash);
+
+    const existingCommit = await one(
+      "SELECT * FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
+      caseId,
+      accountId,
+    );
+    if (!existingCommit) {
+      await run(
+        `INSERT INTO jury_votes_commit(
+           case_id, juror_account_id, commitment_hash, sealed_envelope,
+           revealed_choice, committed_at, revealed_at,
+           wallet_address, stake_minor, stake_tx_hash
+         ) VALUES(?,?,?,?,NULL,?,NULL,?,?,?)`,
+        caseId,
+        accountId,
+        commitmentHash,
+        sealedEnvelope,
+        time,
+        walletAddress,
+        "0",
+        txHash,
+      );
+    }
+
+    await ensureProfileRow(accountId);
+
+    return {
+      committedAt: Number(existingCommit?.committed_at ?? time),
+      caseStatus: juryCase.status,
+    };
+  });
+}
+
+async function resolvePendingVoteIntent(pendingIntent, cleanCaseId, user, provider) {
+  let txStatus = null;
+  try {
+    const juryChain = await provider();
+    txStatus = await juryChain.status(pendingIntent.hash);
+  } catch {
+    txStatus = null;
+  }
+
+  const statusValue = txStatus?.status ?? "NOT_FOUND";
+  if (statusValue === "FAILED") {
+    await run(
+      "UPDATE jury_intents SET status='Failed' WHERE hash=? AND status='Submitted'",
+      pendingIntent.hash,
+    );
+    return;
+  }
+
+  if (statusValue === "NOT_FOUND") {
+    if (Number(pendingIntent.expires) <= now()) {
+      await run(
+        "UPDATE jury_intents SET status='Expired' WHERE hash=? AND status='Submitted'",
+        pendingIntent.hash,
+      );
+      return;
+    }
+    insist(
+      false,
+      409,
+      "Đang có giao dịch ký phiếu chờ xác nhận trên Stellar",
+      "PENDING_TX_IN_FLIGHT",
+    );
+  }
+
+  if (statusValue === "SUCCESS") {
+    const existingCommit = await one(
+      "SELECT 1 FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
+      cleanCaseId,
+      user.accountId,
+    );
+    if (existingCommit) {
+      await run(
+        "UPDATE jury_intents SET status='Confirmed' WHERE hash=? AND status='Submitted'",
+        pendingIntent.hash,
+      );
+      insist(false, 409, "Bạn đã ký bỏ phiếu cho khiếu nại này rồi");
+    }
+
+    const pendingPayload = JSON.parse(pendingIntent.payload || "{}");
+    if (pendingPayload.sealedEnvelope && pendingPayload.commitmentHash) {
+      await persistConfirmedVoteCommit({
+        caseId: cleanCaseId,
+        accountId: user.accountId,
+        walletAddress: pendingIntent.actor,
+        txHash: pendingIntent.hash,
+        commitmentHash: pendingPayload.commitmentHash,
+        sealedEnvelope: pendingPayload.sealedEnvelope,
+        user,
+      });
+      insist(false, 409, "Bạn đã ký bỏ phiếu cho khiếu nại này rồi");
+    }
+
+    await run(
+      "UPDATE jury_intents SET status='Failed' WHERE hash=? AND status='Submitted'",
+      pendingIntent.hash,
+    );
+    insist(
+      false,
+      409,
+      "Giao dịch ký phiếu trước đó đã xác nhận trên Stellar nhưng chưa lưu được niêm phong (lệnh treo đã được xóa). Nếu ví này đã ghi phiếu on-chain, vui lòng bỏ phiếu bằng ví khác hoặc tạo khiếu nại mới.",
+      "ORPHANED_ONCHAIN_VOTE",
+    );
+  }
+
+  insist(
+    false,
+    409,
+    "Đang có giao dịch ký phiếu chờ xác nhận trên Stellar",
+    "PENDING_TX_IN_FLIGHT",
+  );
+}
+
 export async function prepareVoteStake(
   user,
   caseId,
@@ -1412,6 +1556,7 @@ export async function prepareVoteStake(
   provider = juryContract,
 ) {
   requireAccountUser(user);
+  sealKey();
   const cleanCaseId = string(caseId, 64);
   const linkedWallets = user.wallets ?? (user.address ? [user.address] : []);
   const rawWallet =
@@ -1503,12 +1648,7 @@ export async function prepareVoteStake(
       return null;
     }
     if (prev.status === "Submitted") {
-      insist(
-        false,
-        409,
-        "Đang có giao dịch ký phiếu chờ xác nhận trên Stellar",
-        "PENDING_TX_IN_FLIGHT",
-      );
+      return { _pendingSubmitted: prev };
     }
     if (prev.payload === payloadStr && prev.actor === walletAddress) {
       return prev;
@@ -1520,7 +1660,9 @@ export async function prepareVoteStake(
     return null;
   });
 
-  if (reusedPrev) {
+  if (reusedPrev?._pendingSubmitted) {
+    await resolvePendingVoteIntent(reusedPrev._pendingSubmitted, cleanCaseId, user, provider);
+  } else if (reusedPrev) {
     return {
       hash: reusedPrev.hash,
       xdr: reusedPrev.xdr,
@@ -1604,6 +1746,10 @@ export async function prepareVoteStake(
       "UPDATE jury_intents SET status='Expired' WHERE case_id=? AND account_id=? AND action IN ('cast_vote','stake_vote') AND status='Prepared'",
       cleanCaseId,
       user.accountId,
+    );
+    await run(
+      "DELETE FROM jury_intents WHERE hash=? AND status IN ('Expired','Failed')",
+      tx.hash,
     );
     await run(
       `INSERT INTO jury_intents(hash, case_id, account_id, actor, action, xdr, signed, status, expires, created, payload)
@@ -1737,6 +1883,7 @@ export async function submitVoteStake(
     "Lệnh ký phiếu không ở trạng thái chờ gửi",
   );
 
+  const sealedEnvelope = encryptSealedEnvelope({ choice, salt });
   const juryChain = await provider();
   if (intent.status === "Prepared") {
     insist(
@@ -1746,9 +1893,11 @@ export async function submitVoteStake(
       "INTENT_EXPIRED",
     );
     juryChain.verify(signedXdr, intent);
+    const submittedPayload = JSON.stringify({ ...payload, sealedEnvelope });
     await run(
-      "UPDATE jury_intents SET signed=?, status='Submitted' WHERE hash=? AND status='Prepared'",
+      "UPDATE jury_intents SET signed=?, status='Submitted', payload=? WHERE hash=? AND status='Prepared'",
       signedXdr,
+      submittedPayload,
       hash,
     );
     const sendRes = await juryChain.send(signedXdr);
@@ -1777,60 +1926,14 @@ export async function submitVoteStake(
     throw err;
   }
 
-  const sealedEnvelope = encryptSealedEnvelope({ choice, salt });
-  const commitOutcome = await atomic(async () => {
-    const time = now();
-    const juryCase = await one(
-      "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
-      cleanCaseId,
-    );
-    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
-    const d = await deal(juryCase.deal_id);
-    insist(
-      !(await isDealParty(user, d, juryCase)),
-      403,
-      "Người mua và người bán không thể bỏ phiếu cho giao dịch của mình",
-    );
-    insist(
-      ["Voting_Hidden", "Tallying", "Timeout_Reassign"].includes(juryCase.status),
-      409,
-      "Phiên bỏ phiếu không còn mở để ghi nhận phiếu",
-    );
-
-    await run(
-      "UPDATE jury_intents SET status='Confirmed' WHERE hash=?",
-      hash,
-    );
-
-    const existingCommit = await one(
-      "SELECT * FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-    if (!existingCommit) {
-      await run(
-        `INSERT INTO jury_votes_commit(
-           case_id, juror_account_id, commitment_hash, sealed_envelope,
-           revealed_choice, committed_at, revealed_at,
-           wallet_address, stake_minor, stake_tx_hash
-         ) VALUES(?,?,?,?,NULL,?,NULL,?,?,?)`,
-        cleanCaseId,
-        user.accountId,
-        computedCommitment,
-        sealedEnvelope,
-        time,
-        intent.actor,
-        "0",
-        hash,
-      );
-    }
-
-    await ensureProfileRow(user.accountId);
-
-    return {
-      committedAt: Number(existingCommit?.committed_at ?? time),
-      caseStatus: juryCase.status,
-    };
+  const commitOutcome = await persistConfirmedVoteCommit({
+    caseId: cleanCaseId,
+    accountId: user.accountId,
+    walletAddress: intent.actor,
+    txHash: hash,
+    commitmentHash: computedCommitment,
+    sealedEnvelope,
+    user,
   });
 
   return {
