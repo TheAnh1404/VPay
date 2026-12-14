@@ -11,7 +11,7 @@ import type {
   JurySide,
 } from "@/types/vpay";
 
-export const DEFAULT_JURY_STAKE_MINOR = "20000000"; // 2.00 USDC (7 decimals)
+export const DEFAULT_JURY_STAKE_MINOR = "0"; // Zero stake required (no USDC staked)
 
 export function formatUsdcMinor(
   minor: string | number | bigint | null | undefined
@@ -32,7 +32,7 @@ export interface JuryStatusMeta {
   label: string;
   description: string;
   badgeVariant: "info" | "warning" | "emerald" | "accent" | "secondary" | "destructive";
-  stepIndex: number; // 0..4 for the 5-stage tracker
+  stepIndex: number; // 0..3 for the 4-stage tracker
 }
 
 export function getJuryStatusMeta(status: JuryCaseStatus): JuryStatusMeta {
@@ -45,36 +45,22 @@ export function getJuryStatusMeta(status: JuryCaseStatus): JuryStatusMeta {
         stepIndex: 0,
       };
     case "Juror_Selection":
-      return {
-        label: "Đang chọn 9 thẩm phán",
-        description:
-          "Hệ thống đang chọn ngẫu nhiên 9 thẩm phán đủ điều kiện và không xung đột lợi ích.",
-        badgeVariant: "warning",
-        stepIndex: 1,
-      };
     case "Timeout_Reassign":
-      return {
-        label: "Đang chọn bổ sung thẩm phán",
-        description:
-          "Một số vị trí hết hạn phản hồi, hệ thống đang rút thăm ngẫu nhiên người thay thế.",
-        badgeVariant: "warning",
-        stepIndex: 1,
-      };
     case "Voting_Hidden":
       return {
-        label: "Đang xét xử kín",
+        label: "Đang bỏ phiếu ẩn danh (3 ngày)",
         description:
-          "9 thẩm phán đang xem xét chứng cứ ẩn danh và bỏ phiếu niêm phong bí mật.",
+          "Trọng tài cộng đồng không giới hạn số lượng đang xem xét chứng cứ và ký hợp đồng bỏ phiếu kín trong 3 ngày. Số lượng phiếu được ẩn hoàn toàn.",
         badgeVariant: "accent",
-        stepIndex: 2,
+        stepIndex: 1,
       };
     case "Tallying":
       return {
         label: "Đang mở niêm phong & tổng hợp",
         description:
-          "Hệ thống đang đối chiếu cam kết phiếu bầu kín và tổng hợp kết quả.",
+          "Đã hết hạn 3 ngày bỏ phiếu. Hệ thống đang đối chiếu cam kết trên hợp đồng Soroban và tổng hợp kết quả.",
         badgeVariant: "info",
-        stepIndex: 3,
+        stepIndex: 2,
       };
     case "Resolved":
       return {
@@ -82,7 +68,7 @@ export function getJuryStatusMeta(status: JuryCaseStatus): JuryStatusMeta {
         description:
           "Hội đồng đã chốt phán quyết cuối cùng và kích hoạt bước xử lý ký quỹ.",
         badgeVariant: "emerald",
-        stepIndex: 4,
+        stepIndex: 3,
       };
   }
 }
@@ -93,17 +79,17 @@ export function getAssignmentStatusMeta(status: JuryAssignmentStatus): {
 } {
   switch (status) {
     case "INVITED":
-      return { label: "Lời mời mới", variant: "warning" };
+      return { label: "Đang mở bỏ phiếu", variant: "warning" };
     case "ACCEPTED":
       return { label: "Chờ bỏ phiếu kín", variant: "info" };
     case "COMMITTED":
-      return { label: "Đã niêm phong phiếu", variant: "emerald" };
+      return { label: "Đã ký xác nhận phiếu", variant: "emerald" };
     case "SETTLED":
       return { label: "Đã tất toán", variant: "emerald" };
     case "DECLINED":
       return { label: "Đã từ chối", variant: "outline" };
     case "EXPIRED":
-      return { label: "Hết hạn nhận án", variant: "secondary" };
+      return { label: "Hết hạn", variant: "secondary" };
     case "TIMED_OUT":
       return { label: "Quá hạn bỏ phiếu", variant: "destructive" };
   }
@@ -115,16 +101,16 @@ export function getClaimStatusMeta(status?: JuryClaimStatus | null): {
 } {
   switch (status) {
     case "LOCKED":
-      return { label: "Đang khóa on-chain", variant: "info" };
+      return { label: "Đã ghi nhận", variant: "info" };
     case "CLAIMABLE":
-      return { label: "Sẵn sàng nhận về ví", variant: "warning" };
+      return { label: "Không cược tiền", variant: "secondary" };
     case "CLAIMED":
-      return { label: "Đã nhận về ví", variant: "emerald" };
+      return { label: "Đã xác nhận", variant: "emerald" };
     case "SLASHED":
-      return { label: "Bị khấu trừ", variant: "destructive" };
+      return { label: "Không đồng thuận", variant: "secondary" };
     case "NONE":
     default:
-      return { label: "Chưa cược", variant: "secondary" };
+      return { label: "Không cược (0 USDC)", variant: "secondary" };
   }
 }
 

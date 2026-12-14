@@ -212,7 +212,7 @@ export function EscalateToJuryModal({
     setSubmitError(null);
 
     if (!selectedDealId) {
-      setSubmitError("Vui lòng chọn giao dịch cần đưa ra Hội đồng 9 người.");
+      setSubmitError("Vui lòng chọn giao dịch cần đưa ra Hội đồng Trọng tài.");
       return;
     }
     if (reason.trim().length < 5) {
@@ -221,7 +221,7 @@ export function EscalateToJuryModal({
     }
     if (summary.trim().length < 15) {
       setSubmitError(
-        "Vui lòng mô tả chi tiết diễn biến tranh chấp (tối thiểu 15 ký tự) để 9 thẩm phán xem xét."
+        "Vui lòng mô tả chi tiết diễn biến tranh chấp (tối thiểu 15 ký tự) để cộng đồng trọng tài xem xét."
       );
       return;
     }
@@ -240,7 +240,7 @@ export function EscalateToJuryModal({
       if (onCreated) {
         onCreated(created.caseId);
       } else {
-        router.push(VPAY_ROUTES.APP_JURY_CASE(created.caseId));
+        router.push(VPAY_ROUTES.APP_DISPUTE_DETAIL(selectedDealId));
       }
     } catch (err) {
       setSubmitError(
@@ -267,21 +267,21 @@ export function EscalateToJuryModal({
           <div className="flex flex-wrap items-center gap-2 pr-6">
             <Badge variant="emerald">
               <Scale className="h-3.5 w-3.5" />
-              Hội đồng 9 Thẩm phán Cộng đồng
+              Hội đồng Trọng tài Cộng đồng (Không giới hạn)
             </Badge>
             <Badge variant="secondary">
               <EyeOff className="h-3.5 w-3.5" />
-              Tự động che PII
+              Tự động che PII • Vote 3 ngày
             </Badge>
           </div>
           <DialogTitle className="mt-2">
             Gửi {TERMS.DISPUTE.toLowerCase()} lên {TERMS.JURY}
           </DialogTitle>
           <DialogDescription>
-            Hệ thống sẽ rút thăm ngẫu nhiên 9 thẩm phán độc lập, đã xác minh danh
-            tính và không liên quan đến giao dịch. Thông tin cá nhân của bạn được
-            che mờ tự động trước khi hiển thị. Sau khi {TERMS.JURY} bỏ phiếu xong,{" "}
-            {TERMS.ARBITRATOR} vẫn ký xác nhận phán quyết cuối cùng trên Stellar.
+            Khiếu nại sẽ được mở công khai (đã ẩn danh thông tin cá nhân) để mọi
+            thành viên cộng đồng — trừ người bán và người mua — xem và ký hợp
+            đồng bỏ phiếu trong <strong>3 ngày</strong> (không cược tiền, ẩn số
+            lượng phiếu trong suốt thời gian vote).
           </DialogDescription>
         </DialogHeader>
 
@@ -398,7 +398,7 @@ export function EscalateToJuryModal({
                 </div>
                 <p className="text-xs text-vpay-muted">
                   Ảnh/video được gắn lớp làm mờ vùng nhạy cảm (khuôn mặt, SĐT, địa
-                  chỉ) và đóng dấu bảo mật khi trình 9 thẩm phán.
+                  chỉ) và đóng dấu bảo mật khi trình trọng tài cộng đồng.
                 </p>
               </div>
               <input
@@ -492,7 +492,7 @@ export function EscalateToJuryModal({
               ) : (
                 <CheckCircle2 className="h-4 w-4" />
               )}
-              Gửi lên Hội đồng 9 người
+              Gửi lên Hội đồng bỏ phiếu (3 ngày)
             </Button>
           </DialogFooter>
         </form>

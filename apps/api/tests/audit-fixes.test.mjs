@@ -716,7 +716,7 @@ suite("Audit Fixes Regression", () => {
   // Track 2: Jury Fixes (api-jury)
   // =========================================================================
 
-  test("wallet-only canAdmin accesses getJuryCaseStatus & readJuryEvidence; unrelated wallet gets 403", async () => {
+  test("wallet-only canAdmin accesses getJuryCaseStatus & readJuryEvidence; buyer/seller and unrelated wallet-only get 403", async () => {
     const dealId = await seedDisputedDeal(sellerAcct, buyerAcct);
     const evId = randomUUID();
     const pdfBytes = Buffer.from("%PDF-1.4 audit-test");
@@ -740,17 +740,27 @@ suite("Audit Fixes Regression", () => {
         summary: "Không lên nguồn",
         evidenceIds: [evId],
       },
-      { inviteTtlSeconds: 900, voteTtlSeconds: 3600 },
+      { voteTtlSeconds: 3600 },
     );
 
-    // adminWallet is wallet-only (no accountId)
+    // adminWallet is wallet-only (no accountId) -> allowed
     const status = await getJuryCaseStatus(adminWallet, created.caseId);
     assert.equal(status.caseId, created.caseId);
+    assert.equal(status.committedCount, null);
 
     const fileRes = await readJuryEvidence(adminWallet, created.caseId, evId);
     assert.equal(fileRes.status, 200);
     assert.match(fileRes.headers.get("Content-Disposition") || "", /receipt\.pdf/);
     assert.equal(await fileRes.text(), "%PDF-1.4 audit-test");
+
+    // Any non-party email account can see status & evidence; buyer/seller and wallet-only stranger get 403
+    const outsiderStatus = await getJuryCaseStatus(outsiderAcct, created.caseId);
+    assert.equal(outsiderStatus.caseId, created.caseId);
+    assert.equal((await readJuryEvidence(outsiderAcct, created.caseId, evId)).status, 200);
+
+    await assert.rejects(() => getJuryCaseStatus(buyerAcct, created.caseId), (e) => e.status === 403);
+    await assert.rejects(() => getJuryCaseStatus(sellerAcct, created.caseId), (e) => e.status === 403);
+    await assert.rejects(() => readJuryEvidence(buyerAcct, created.caseId, evId), (e) => e.status === 403);
 
     const strangerWallet = await walletIdentity();
     await assert.rejects(() => getJuryCaseStatus(strangerWallet, created.caseId), (e) => e.status === 403);
@@ -767,15 +777,8 @@ suite("Audit Fixes Regression", () => {
       const created = await createJuryCase(
         buyerAcct,
         { dealId, reason: "Seal key strict check", summary: "Summary" },
-        { inviteTtlSeconds: 900, voteTtlSeconds: 3600 },
+        { voteTtlSeconds: 3600 },
       );
-      const assign = await one(
-        "SELECT juror_account_id FROM jury_assignments WHERE case_id=? ORDER BY slot_index ASC LIMIT 1",
-        created.caseId,
-      );
-      const juror = jurors.find((j) => j.accountId === assign.juror_account_id);
-      await acceptInvitation(juror, created.caseId);
-      await run("UPDATE jury_cases SET status='Voting_Hidden' WHERE id=?", created.caseId);
 
       delete process.env.VPAY_JURY_SEAL_SECRET;
       process.env.VPAY_WORKER_SECRET = "worker-secret-32-chars-minimum-1234";
@@ -786,7 +789,7 @@ suite("Audit Fixes Regression", () => {
       const commitmentHash = computeVoteCommitmentHash(created.caseId, "BUYER", salt);
       await assert.rejects(
         () =>
-          commitVote(juror, created.caseId, {
+          commitVote(outsiderAcct, created.caseId, {
             commitmentHash,
             choice: "BUYER",
             salt,
@@ -805,62 +808,45 @@ suite("Audit Fixes Regression", () => {
     }
   });
 
-  test("estimatedBaseRewardMinor reflects extra_fee_pool (0 when unfunded, 5000000 when funded)", async () => {
-    const prevPool = process.env.VPAY_JURY_EXTRA_FEE_POOL_MINOR;
-    try {
-      delete process.env.VPAY_JURY_EXTRA_FEE_POOL_MINOR;
-      const unfundedProfile = await getJurorProfile(jurors[0]);
-      assert.equal(unfundedProfile.extraFeePoolMinor, "0");
-      assert.equal(unfundedProfile.estimatedBaseRewardMinor, "0");
+  test("zero-stake profile and courtroom expose 0 USDC stake and default 3-day voting deadline", async () => {
+    const profile = await getJurorProfile(jurors[0]);
+    assert.equal(profile.fixedStakeMinor, "0");
+    assert.equal(profile.extraFeePoolMinor, "0");
+    assert.equal(profile.estimatedBaseRewardMinor, "0");
 
-      process.env.VPAY_JURY_EXTRA_FEE_POOL_MINOR = "45000000";
-      const fundedProfile = await getJurorProfile(jurors[0]);
-      assert.equal(fundedProfile.extraFeePoolMinor, "45000000");
-      assert.equal(fundedProfile.estimatedBaseRewardMinor, "5000000");
+    const dealId = await seedDisputedDeal(sellerAcct, buyerAcct);
+    const created = await createJuryCase(
+      buyerAcct,
+      { dealId, reason: "Zero stake & 3 day default check", summary: "Checking courtroom defaults" },
+    );
+    assert.equal(created.status, "Voting_Hidden");
+    assert.equal(created.committedCount, null);
+    assert.ok(created.votingDeadline - created.createdAt >= 259190);
+    assert.ok(created.votingDeadline - created.createdAt <= 259210);
 
-      const dealId = await seedDisputedDeal(sellerAcct, buyerAcct);
-      const created = await createJuryCase(
-        buyerAcct,
-        { dealId, reason: "Pool check", summary: "Checking courtroom reward estimate" },
-        { inviteTtlSeconds: 900, voteTtlSeconds: 3600 },
-      );
-      const assign = await one(
-        "SELECT juror_account_id FROM jury_assignments WHERE case_id=? ORDER BY slot_index ASC LIMIT 1",
-        created.caseId,
-      );
-      const assignedJuror = jurors.find((j) => j.accountId === assign.juror_account_id);
-      const invites = await listJurorInvitations(assignedJuror);
-      const inv = invites.items.find((i) => i.caseId === created.caseId);
-      assert.equal(inv.extraFeePoolMinor, "45000000");
-      assert.equal(inv.estimatedFeeRewardMinor, "5000000");
-
-      await acceptInvitation(assignedJuror, created.caseId);
-      const courtroom = await getCourtroom(assignedJuror, created.caseId);
-      assert.equal(courtroom.extraFeePoolMinor, "45000000");
-      assert.equal(courtroom.estimatedBaseRewardMinor, "5000000");
-    } finally {
-      if (prevPool === undefined) delete process.env.VPAY_JURY_EXTRA_FEE_POOL_MINOR;
-      else process.env.VPAY_JURY_EXTRA_FEE_POOL_MINOR = prevPool;
-    }
+    const courtroom = await getCourtroom(outsiderAcct, created.caseId);
+    assert.equal(courtroom.fixedStakeMinor, "0");
+    assert.equal(courtroom.stakeMinor, "0");
+    assert.equal(courtroom.estimatedBaseRewardMinor, "0");
   });
 
-  test("revealVoteOrTally without choice/salt restricts caller to party, active juror, or admin/staff", async () => {
+  test("revealVoteOrTally without choice/salt restricts unauthenticated/wallet-only non-staff and enforces deadline", async () => {
     const dealId = await seedDisputedDeal(sellerAcct, buyerAcct);
     const created = await createJuryCase(
       buyerAcct,
       { dealId, reason: "Auth check", summary: "Summary" },
-      { inviteTtlSeconds: 900, voteTtlSeconds: 3600 },
+      { voteTtlSeconds: 3600 },
     );
 
-    // Outsider account cannot trigger tally
+    const strangerWallet = await walletIdentity();
     await assert.rejects(
-      () => revealVoteOrTally(outsiderAcct, created.caseId, {}),
+      () => revealVoteOrTally(strangerWallet, created.caseId, {}),
       (err) => err.status === 403,
     );
 
-    // Party passes auth check (reaches deadline check -> 409)
+    // Non-party account reaches deadline check -> 409 before 3-day window ends
     await assert.rejects(
-      () => revealVoteOrTally(buyerAcct, created.caseId, {}),
+      () => revealVoteOrTally(outsiderAcct, created.caseId, {}),
       (err) => err.status === 409,
     );
 
@@ -871,7 +857,7 @@ suite("Audit Fixes Regression", () => {
     );
   });
 
-  test("concurrent prepareVoteStake and prepareClaimReward deduplicate Prepared intents atomically", async () => {
+  test("concurrent prepareVoteStake deduplicates Prepared cast_vote intents atomically", async () => {
     const prevJuryId = process.env.SOROBAN_JURY_CONTRACT_ID;
     const mock = createMockJuryContract();
     setJuryContractProvider(async () => mock);
@@ -881,16 +867,9 @@ suite("Audit Fixes Regression", () => {
       const created = await createJuryCase(
         buyerAcct,
         { dealId, reason: "Intent dedup", summary: "Summary" },
-        { inviteTtlSeconds: 900, voteTtlSeconds: 3600 },
+        { voteTtlSeconds: 3600 },
       );
-      const assigns = await all(
-        "SELECT * FROM jury_assignments WHERE case_id=? ORDER BY slot_index ASC",
-        created.caseId,
-      );
-      const targetAssign = assigns[0];
-      const juror = jurors.find((j) => j.accountId === targetAssign.juror_account_id);
-      await acceptInvitation(juror, created.caseId);
-      await run("UPDATE jury_cases SET status='Voting_Hidden' WHERE id=?", created.caseId);
+      const juror = jurors[0];
 
       const { resetHorizonFetcher, setHorizonFetcher } = await import("../lib/stellar.mjs");
       setHorizonFetcher(async (address) => ({
@@ -903,67 +882,35 @@ suite("Audit Fixes Regression", () => {
         spendableXlmStroops: "85000000",
         wrongIssuerUsdcCount: 0,
         usdcTrustline: {
-          exists: true,
-          authorized: true,
+          exists: false,
+          authorized: false,
           authorizedToMaintainLiabilities: false,
           clawbackEnabled: false,
-          balanceMinor: "500000000",
-          limitMinor: "9223372036854775807",
+          balanceMinor: "0",
+          limitMinor: "0",
           buyingLiabilitiesMinor: "0",
           sellingLiabilitiesMinor: "0",
-          spendableMinor: "500000000",
-          receivingRoomMinor: "900000000000",
+          spendableMinor: "0",
+          receivingRoomMinor: "0",
         },
       }));
 
       try {
         const salt = "aa".repeat(32);
         const commitmentHash = computeVoteCommitmentHash(created.caseId, "BUYER", salt);
-        const stakePreps = await Promise.all([
+        const votePreps = await Promise.all([
           prepareVoteStake(juror, created.caseId, { walletAddress: juror.address, commitmentHash }, async () => mock),
           prepareVoteStake(juror, created.caseId, { walletAddress: juror.address, commitmentHash }, async () => mock),
           prepareVoteStake(juror, created.caseId, { walletAddress: juror.address, commitmentHash }, async () => mock),
         ]);
-        assert.equal(new Set(stakePreps.map((p) => p.hash)).size, 1);
-        const stakeRows = await all(
-          "SELECT * FROM jury_intents WHERE case_id=? AND account_id=? AND action='stake_vote' AND status='Prepared'",
+        assert.equal(new Set(votePreps.map((p) => p.hash)).size, 1);
+        assert.equal(votePreps[0].stakeMinor, "0");
+        const voteRows = await all(
+          "SELECT * FROM jury_intents WHERE case_id=? AND account_id=? AND action='cast_vote' AND status='Prepared'",
           created.caseId,
           juror.accountId,
         );
-        assert.equal(stakeRows.length, 1);
-
-        // Now mark this juror SETTLED + CLAIMABLE and test concurrent prepareClaimReward
-        const caseIdHex = caseIdToHashHex(created.caseId);
-        mock.claims.set(`${caseIdHex}:${juror.address}`, 25_000_000n);
-        await run("UPDATE jury_cases SET status='Resolved' WHERE id=?", created.caseId);
-        await run(
-          "UPDATE jury_assignments SET status='SETTLED', stake_status='CLAIMABLE' WHERE id=?",
-          targetAssign.id,
-        );
-        await run(
-          `INSERT INTO jury_votes_commit(case_id, juror_account_id, wallet_address, commitment_hash, stake_tx_hash, stake_minor, committed_at)
-           VALUES(?,?,?,?,?,?,?)`,
-          created.caseId,
-          juror.accountId,
-          juror.address,
-          commitmentHash,
-          "a".repeat(64),
-          "20000000",
-          now(),
-        );
-
-        const claimPreps = await Promise.all([
-          prepareClaimReward(juror, created.caseId, { walletAddress: juror.address }, async () => mock),
-          prepareClaimReward(juror, created.caseId, { walletAddress: juror.address }, async () => mock),
-          prepareClaimReward(juror, created.caseId, { walletAddress: juror.address }, async () => mock),
-        ]);
-        assert.equal(new Set(claimPreps.map((p) => p.hash)).size, 1);
-        const claimRows = await all(
-          "SELECT * FROM jury_intents WHERE case_id=? AND account_id=? AND action='claim' AND status='Prepared'",
-          created.caseId,
-          juror.accountId,
-        );
-        assert.equal(claimRows.length, 1);
+        assert.equal(voteRows.length, 1);
       } finally {
         resetHorizonFetcher();
       }
@@ -979,19 +926,11 @@ suite("Audit Fixes Regression", () => {
     const created = await createJuryCase(
       buyerAcct,
       { dealId, reason: "Non-blocking tally", summary: "Summary" },
-      { inviteTtlSeconds: 900, voteTtlSeconds: 3600 },
+      { voteTtlSeconds: 3600 },
     );
 
-    const assigns = await all(
-      "SELECT * FROM jury_assignments WHERE case_id=? ORDER BY slot_index ASC",
-      created.caseId,
-    );
-    const assignedJurors = assigns.map((a) => jurors.find((x) => x.accountId === a.juror_account_id));
     for (let i = 0; i < 9; i++) {
-      await acceptInvitation(assignedJurors[i], created.caseId);
-    }
-    for (let i = 0; i < 9; i++) {
-      const j = assignedJurors[i];
+      const j = jurors[i];
       const choice = i < 6 ? "BUYER" : "SELLER";
       const salt = String(i + 1).repeat(64).slice(0, 64);
       const commitmentHash = computeVoteCommitmentHash(created.caseId, choice, salt);
@@ -1000,20 +939,12 @@ suite("Audit Fixes Regression", () => {
         choice,
         salt,
       });
-    }
-    // Reset case to Voting_Hidden and attach stake_tx_hash to all 9 commits so revealAndTallyCase enters Phase (b) RPC.
-    await run(
-      "UPDATE jury_cases SET status='Voting_Hidden', winner_side=NULL, buyer_votes=NULL, seller_votes=NULL, settlement_status='PENDING', settlement_payload=NULL, resolved_at=NULL WHERE id=?",
-      created.caseId,
-    );
-    await run("UPDATE jury_assignments SET status='COMMITTED', stake_status='LOCKED', reward_minor='0' WHERE case_id=?", created.caseId);
-    for (let i = 0; i < 9; i++) {
       await run(
         "UPDATE jury_votes_commit SET stake_tx_hash=?, wallet_address=?, revealed_choice=NULL, revealed_at=NULL WHERE case_id=? AND juror_account_id=?",
         digest(`onchain-${i}`),
-        assignedJurors[i].address,
+        j.address,
         created.caseId,
-        assignedJurors[i].accountId,
+        j.accountId,
       );
     }
 

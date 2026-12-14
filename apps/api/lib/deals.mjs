@@ -1110,6 +1110,7 @@ export async function details(user, id) {
     shipments,
     evidence,
     returnDelivery,
+    juryRow,
   ] = await Promise.all([
     all(
       "SELECT hash,action,status,created FROM intents WHERE deal=? ORDER BY created",
@@ -1139,8 +1140,16 @@ export async function details(user, id) {
       id,
     ),
     participant ? one("SELECT return_delivery FROM deals WHERE id=?", id) : null,
+    one(
+      `SELECT id, status, voting_deadline, winner_side, buyer_votes, seller_votes,
+              settlement_action, settlement_status, settlement_payload, resolved_at
+       FROM jury_cases WHERE deal_id=? AND deal_revision=?`,
+      id,
+      Number(d.revision),
+    ),
   ]);
   const indicativeFx = await buildIndicativeFx(d, false);
+  const juryResolved = juryRow?.status === "Resolved";
   return {
     ...d,
     financial: financial(d),
@@ -1153,6 +1162,20 @@ export async function details(user, id) {
     shipments,
     evidence,
     returnDelivery: returnDelivery?.return_delivery ? JSON.parse(returnDelivery.return_delivery) : null,
+    juryCase: juryRow
+      ? {
+          caseId: juryRow.id,
+          status: juryRow.status,
+          votingDeadline: Number(juryRow.voting_deadline),
+          winnerSide: juryResolved ? juryRow.winner_side : null,
+          buyerVotes: juryResolved ? Number(juryRow.buyer_votes) : null,
+          sellerVotes: juryResolved ? Number(juryRow.seller_votes) : null,
+          settlementAction: juryResolved ? juryRow.settlement_action : null,
+          settlementStatus: juryResolved ? juryRow.settlement_status : null,
+          settlementPayload: juryResolved ? juryRow.settlement_payload : null,
+          resolvedAt: juryResolved && juryRow.resolved_at != null ? Number(juryRow.resolved_at) : null,
+        }
+      : null,
   };
 }
 

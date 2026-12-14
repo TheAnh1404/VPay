@@ -3,8 +3,6 @@ use soroban_sdk::testutils::storage::Persistent as _;
 use soroban_sdk::testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke};
 use soroban_sdk::{IntoVal, Val, Vec};
 
-const TWO_USDC: i128 = 20_000_000;
-
 struct Fixture {
     e: Env,
     contract: Address,
@@ -12,7 +10,7 @@ struct Fixture {
     admin: Address,
     coordinator: Address,
     payer: Address,
-    jurors: [Address; 9],
+    jurors: [Address; 12],
     case_id: BytesN<32>,
 }
 
@@ -46,11 +44,8 @@ impl Fixture {
         let sac_client = token::StellarAssetClient::new(&e, &asset);
         sac_client.mint(&payer, &1_000_000_000);
 
-        let jurors = core::array::from_fn(|_| {
-            let addr = Address::generate(&e);
-            sac_client.mint(&addr, &100_000_000);
-            addr
-        });
+        // Arbitrators do not need any USDC balance (0 stake required).
+        let jurors = core::array::from_fn(|_| Address::generate(&e));
         let case_id = BytesN::from_array(&e, &[7u8; 32]);
 
         Self {
@@ -158,7 +153,7 @@ fn version_and_admin_controls() {
     f.c().set_coordinator(&next_coord);
     assert_eq!(f.c().settings().coordinator, next_coord);
 
-    // Pausing blocks new stake_vote calls.
+    // Pausing blocks new cast_vote calls.
     f.mock_auth(&f.admin, "set_paused", (true,).into_val(&f.e));
     f.c().set_paused(&true);
     assert!(f.c().is_paused());
@@ -168,14 +163,14 @@ fn version_and_admin_controls() {
     let c0 = f.commitment(&f.case_id, SIDE_BUYER, &s0);
     assert!(f
         .c()
-        .try_stake_vote(&f.case_id, &f.jurors[0], &TWO_USDC, &c0)
+        .try_cast_vote(&f.case_id, &f.jurors[0], &c0)
         .is_err());
 
     f.c().set_paused(&false);
-    f.c().stake_vote(&f.case_id, &f.jurors[0], &TWO_USDC, &c0);
-    assert_eq!(f.balance(&f.contract), TWO_USDC);
+    f.c().cast_vote(&f.case_id, &f.jurors[0], &c0);
+    assert_eq!(f.balance(&f.contract), 0);
 
-    // Pausing must not block reveal_and_settle or claim on existing stakes.
+    // Pausing must not block reveal_and_settle on existing votes.
     f.c().set_paused(&true);
     let mut reveals = Vec::new(&f.e);
     reveals.push_back(RevealInput {
@@ -184,12 +179,12 @@ fn version_and_admin_controls() {
         salt: s0,
     });
     f.c().reveal_and_settle(&f.case_id, &reveals);
-    assert_eq!(f.c().claim(&f.case_id, &f.jurors[0]), TWO_USDC);
+    assert!(f.c().get_case(&f.case_id).settled);
     assert_eq!(f.balance(&f.contract), 0);
 }
 
 #[test]
-fn stake_vote_requires_auth_and_prevents_double_vote() {
+fn cast_vote_requires_auth_prevents_double_vote_and_hides_count() {
     let f = Fixture::new();
     let salt = f.salt(11);
     let commit = f.commitment(&f.case_id, SIDE_BUYER, &salt);
@@ -198,61 +193,58 @@ fn stake_vote_requires_auth_and_prevents_double_vote() {
     f.e.set_auths(&[]);
     assert!(f
         .c()
-        .try_stake_vote(&f.case_id, &f.jurors[0], &TWO_USDC, &commit)
+        .try_cast_vote(&f.case_id, &f.jurors[0], &commit)
         .is_err());
     assert_eq!(f.balance(&f.contract), 0);
 
-    // Invalid amounts or forbidden juror addresses rejected.
+    // Forbidden juror addresses rejected.
     f.e.mock_all_auths();
     assert!(f
         .c()
-        .try_stake_vote(&f.case_id, &f.jurors[0], &0, &commit)
+        .try_cast_vote(&f.case_id, &f.coordinator, &commit)
         .is_err());
     assert!(f
         .c()
-        .try_stake_vote(&f.case_id, &f.jurors[0], &(-1), &commit)
+        .try_cast_vote(&f.case_id, &f.contract, &commit)
         .is_err());
     assert!(f
         .c()
-        .try_stake_vote(&f.case_id, &f.coordinator, &TWO_USDC, &commit)
-        .is_err());
-    assert!(f
-        .c()
-        .try_stake_vote(&f.case_id, &f.contract, &TWO_USDC, &commit)
+        .try_cast_vote(&f.case_id, &f.admin, &commit)
         .is_err());
 
-    // Valid stake_vote transfers 2 USDC and records VoteEntry + CaseState.
-    f.c().stake_vote(&f.case_id, &f.jurors[0], &TWO_USDC, &commit);
-    assert_eq!(f.balance(&f.jurors[0]), 100_000_000 - TWO_USDC);
-    assert_eq!(f.balance(&f.contract), TWO_USDC);
+    // Valid cast_vote requires zero balance/transfer and hides count in CaseState.
+    f.c().cast_vote(&f.case_id, &f.jurors[0], &commit);
+    assert_eq!(f.balance(&f.jurors[0]), 0);
+    assert_eq!(f.balance(&f.contract), 0);
 
     let vote = f.c().get_vote(&f.case_id, &f.jurors[0]);
-    assert_eq!(vote.amount, TWO_USDC);
+    assert_eq!(vote.amount, 0);
     assert_eq!(vote.commitment, commit);
 
     let case = f.c().get_case(&f.case_id);
     assert!(!case.settled);
-    assert_eq!(case.total_staked, TWO_USDC);
-    assert_eq!(case.jurors.len(), 1);
+    assert_eq!(case.total_staked, 0);
+    assert_eq!(case.winner_count, 0);
+    assert_eq!(case.jurors.len(), 0);
 
     // Duplicate vote on same case by same juror is rejected.
     assert!(f
         .c()
-        .try_stake_vote(&f.case_id, &f.jurors[0], &TWO_USDC, &commit)
+        .try_cast_vote(&f.case_id, &f.jurors[0], &commit)
         .is_err());
-    assert_eq!(f.balance(&f.contract), TWO_USDC);
 }
 
 #[test]
-fn reveal_and_settle_6_3_split_and_claim_prevents_double_claim() {
+fn cast_vote_supports_unlimited_arbitrators_and_settles_without_stake() {
     let f = Fixture::new();
     let mut reveals = Vec::new(&f.e);
 
+    // 12 arbitrators (> old 9 limit) vote with 0 USDC staked: 8 BUYER, 4 SELLER.
     for (idx, juror) in f.jurors.iter().enumerate() {
-        let side = if idx < 6 { SIDE_BUYER } else { SIDE_SELLER };
+        let side = if idx < 8 { SIDE_BUYER } else { SIDE_SELLER };
         let salt = f.salt((idx + 10) as u8);
         let commit = f.commitment(&f.case_id, side, &salt);
-        f.c().stake_vote(&f.case_id, juror, &TWO_USDC, &commit);
+        f.c().cast_vote(&f.case_id, juror, &commit);
         reveals.push_back(RevealInput {
             juror: juror.clone(),
             side,
@@ -260,7 +252,12 @@ fn reveal_and_settle_6_3_split_and_claim_prevents_double_claim() {
         });
     }
 
-    assert_eq!(f.balance(&f.contract), 9 * TWO_USDC);
+    assert_eq!(f.balance(&f.contract), 0);
+    // While voting is open, CaseState exposes zero count info.
+    let mid_case = f.c().get_case(&f.case_id);
+    assert!(!mid_case.settled);
+    assert_eq!(mid_case.jurors.len(), 0);
+    assert_eq!(mid_case.winner_count, 0);
 
     // Non-coordinator cannot call reveal_and_settle.
     f.mock_auth(
@@ -270,7 +267,7 @@ fn reveal_and_settle_6_3_split_and_claim_prevents_double_claim() {
     );
     assert!(f.c().try_reveal_and_settle(&f.case_id, &reveals).is_err());
 
-    // Coordinator settles 6-3 split.
+    // Coordinator settles 8-4 split.
     f.mock_auth(
         &f.coordinator,
         "reveal_and_settle",
@@ -281,82 +278,25 @@ fn reveal_and_settle_6_3_split_and_claim_prevents_double_claim() {
     let case = f.c().get_case(&f.case_id);
     assert!(case.settled);
     assert_eq!(case.winner_side, SIDE_BUYER);
-    assert_eq!(case.winner_count, 6);
-    assert_eq!(case.loser_staked, 3 * TWO_USDC);
-    assert_eq!(case.total_staked, 9 * TWO_USDC);
-
-    // Each of the 6 winners receives 2 USDC + (6 USDC / 6) = 3 USDC.
-    for idx in 0..6 {
-        assert_eq!(f.c().claimable(&f.case_id, &f.jurors[idx]), 30_000_000);
-    }
-    // Losers receive 0 and cannot claim.
-    f.e.mock_all_auths();
-    for idx in 6..9 {
-        assert_eq!(f.c().claimable(&f.case_id, &f.jurors[idx]), 0);
-        assert!(f.c().try_claim(&f.case_id, &f.jurors[idx]).is_err());
-    }
+    assert_eq!(case.winner_count, 8);
+    assert_eq!(case.loser_staked, 0);
+    assert_eq!(case.total_staked, 0);
 
     // Cannot vote or settle again after settlement.
+    f.e.mock_all_auths();
     let late_juror = Address::generate(&f.e);
-    token::StellarAssetClient::new(&f.e, &f.asset).mint(&late_juror, &TWO_USDC);
     let late_commit = f.commitment(&f.case_id, SIDE_BUYER, &f.salt(99));
     assert!(f
         .c()
-        .try_stake_vote(&f.case_id, &late_juror, &TWO_USDC, &late_commit)
+        .try_cast_vote(&f.case_id, &late_juror, &late_commit)
         .is_err());
     assert!(f.c().try_reveal_and_settle(&f.case_id, &reveals).is_err());
-
-    // Wrong caller cannot claim winner's reward.
-    f.mock_auth(
-        &f.jurors[1],
-        "claim",
-        (f.case_id.clone(), f.jurors[0].clone()).into_val(&f.e),
-    );
-    assert!(f.c().try_claim(&f.case_id, &f.jurors[0]).is_err());
-
-    // Winners claim and double-claim is rejected.
-    for idx in 0..6 {
-        let j = &f.jurors[idx];
-        f.mock_auth(j, "claim", (f.case_id.clone(), j.clone()).into_val(&f.e));
-        let paid = f.c().claim(&f.case_id, j);
-        assert_eq!(paid, 30_000_000);
-        assert_eq!(f.balance(j), 110_000_000);
-        assert_eq!(f.c().claimable(&f.case_id, j), 0);
-        assert!(f.c().try_claim(&f.case_id, j).is_err());
-    }
-
     assert_eq!(f.balance(&f.contract), 0);
 }
 
 #[test]
-fn reveal_and_settle_9_0_unanimous_and_extra_fee_pool_hook() {
-    // Case A: 9-0 unanimous with zero extra_fee_pool -> each winner gets exact 2 USDC back.
+fn reveal_and_settle_distributes_optional_extra_fee_pool_when_present() {
     let f = Fixture::new();
-    let mut reveals_a = Vec::new(&f.e);
-    for (idx, juror) in f.jurors.iter().enumerate() {
-        let salt = f.salt((idx + 20) as u8);
-        let commit = f.commitment(&f.case_id, SIDE_SELLER, &salt);
-        f.c().stake_vote(&f.case_id, juror, &TWO_USDC, &commit);
-        reveals_a.push_back(RevealInput {
-            juror: juror.clone(),
-            side: SIDE_SELLER,
-            salt,
-        });
-    }
-    f.c().reveal_and_settle(&f.case_id, &reveals_a);
-    let case_a = f.c().get_case(&f.case_id);
-    assert_eq!(case_a.winner_side, SIDE_SELLER);
-    assert_eq!(case_a.winner_count, 9);
-    assert_eq!(case_a.loser_staked, 0);
-
-    for juror in &f.jurors {
-        assert_eq!(f.c().claimable(&f.case_id, juror), TWO_USDC);
-        assert_eq!(f.c().claim(&f.case_id, juror), TWO_USDC);
-        assert_eq!(f.balance(juror), 100_000_000);
-    }
-    assert_eq!(f.balance(&f.contract), 0);
-
-    // Case B: 9-0 unanimous with 1 USDC extra_fee_pool (10_000_000 stroops -> 1_111_111 each, +1 to idx 0).
     let case_b = BytesN::from_array(&f.e, &[8u8; 32]);
     assert!(f
         .c()
@@ -366,10 +306,11 @@ fn reveal_and_settle_9_0_unanimous_and_extra_fee_pool_hook() {
     assert_eq!(f.c().get_case(&case_b).extra_fee_pool, 10_000_000);
 
     let mut reveals_b = Vec::new(&f.e);
-    for (idx, juror) in f.jurors.iter().enumerate() {
+    for idx in 0..9 {
+        let juror = &f.jurors[idx];
         let salt = f.salt((idx + 40) as u8);
         let commit = f.commitment(&case_b, SIDE_BUYER, &salt);
-        f.c().stake_vote(&case_b, juror, &TWO_USDC, &commit);
+        f.c().cast_vote(&case_b, juror, &commit);
         reveals_b.push_back(RevealInput {
             juror: juror.clone(),
             side: SIDE_BUYER,
@@ -378,14 +319,14 @@ fn reveal_and_settle_9_0_unanimous_and_extra_fee_pool_hook() {
     }
 
     f.c().reveal_and_settle(&case_b, &reveals_b);
-    // Settled case rejects further fee pool deposits.
     assert!(f
         .c()
         .try_deposit_fee_pool(&case_b, &f.payer, &1_000_000)
         .is_err());
 
-    for (idx, juror) in f.jurors.iter().enumerate() {
-        let expected = TWO_USDC + 1_111_111 + if idx == 0 { 1 } else { 0 };
+    for idx in 0..9 {
+        let juror = &f.jurors[idx];
+        let expected = 1_111_111 + if idx == 0 { 1 } else { 0 };
         assert_eq!(f.c().claimable(&case_b, juror), expected);
         assert_eq!(f.c().claim(&case_b, juror), expected);
     }
@@ -397,16 +338,15 @@ fn reveal_rejects_bad_salt_wrong_side_duplicate_and_tie() {
     let f = Fixture::new();
     let mut salts = Vec::new(&f.e);
 
-    // 8 jurors stake: 4 BUYER, 4 SELLER (so we can also test tie).
+    // 8 arbitrators vote: 4 BUYER, 4 SELLER (tie).
     for idx in 0..8 {
         let side = if idx < 4 { SIDE_BUYER } else { SIDE_SELLER };
         let salt = f.salt((idx + 50) as u8);
         let commit = f.commitment(&f.case_id, side, &salt);
-        f.c().stake_vote(&f.case_id, &f.jurors[idx], &TWO_USDC, &commit);
+        f.c().cast_vote(&f.case_id, &f.jurors[idx], &commit);
         salts.push_back(salt);
     }
 
-    // Empty reveals rejected.
     let empty: Vec<RevealInput> = Vec::new(&f.e);
     assert!(f.c().try_reveal_and_settle(&f.case_id, &empty).is_err());
 
@@ -431,7 +371,7 @@ fn reveal_rejects_bad_salt_wrong_side_duplicate_and_tie() {
         .is_err());
     assert!(!f.c().get_case(&f.case_id).settled);
 
-    // Wrong side rejected (flipping juror 4 from SELLER to BUYER fails commitment check).
+    // Wrong side rejected.
     let mut wrong_side_reveals = Vec::new(&f.e);
     for idx in 0..8 {
         let side = if idx <= 4 { SIDE_BUYER } else { SIDE_SELLER };
@@ -505,61 +445,11 @@ fn reveal_rejects_bad_salt_wrong_side_duplicate_and_tie() {
 }
 
 #[test]
-fn non_revealer_is_slashed_and_frozen_claim_recovers() {
-    let f = Fixture::new();
-    let mut reveals = Vec::new(&f.e);
-
-    // 9 jurors stake: 0..4 BUYER, 4..7 SELLER, 7..9 fail to reveal (timed out).
-    for (idx, juror) in f.jurors.iter().enumerate() {
-        let side = if idx < 4 { SIDE_BUYER } else { SIDE_SELLER };
-        let salt = f.salt((idx + 70) as u8);
-        let commit = f.commitment(&f.case_id, side, &salt);
-        f.c().stake_vote(&f.case_id, juror, &TWO_USDC, &commit);
-        if idx < 7 {
-            reveals.push_back(RevealInput {
-                juror: juror.clone(),
-                side,
-                salt,
-            });
-        }
-    }
-
-    // Freeze juror 0 before settlement; claim allocation still succeeds.
-    let sac_admin = token::StellarAssetClient::new(&f.e, &f.asset);
-    sac_admin.set_authorized(&f.jurors[0], &false);
-
-    f.c().reveal_and_settle(&f.case_id, &reveals);
-    let case = f.c().get_case(&f.case_id);
-    assert_eq!(case.winner_side, SIDE_BUYER);
-    assert_eq!(case.winner_count, 4);
-    assert_eq!(case.loser_staked, 5 * TWO_USDC);
-
-    // 4 winners each get 2 USDC + (10 USDC / 4) = 4.5 USDC (45_000_000).
-    for idx in 0..4 {
-        assert_eq!(f.c().claimable(&f.case_id, &f.jurors[idx]), 45_000_000);
-    }
-    // Both losers and non-revealers get 0.
-    for idx in 4..9 {
-        assert_eq!(f.c().claimable(&f.case_id, &f.jurors[idx]), 0);
-    }
-
-    // Frozen winner fails to claim, but claim entry remains intact until reauthorized.
-    assert!(f.c().try_claim(&f.case_id, &f.jurors[0]).is_err());
-    assert_eq!(f.c().claimable(&f.case_id, &f.jurors[0]), 45_000_000);
-
-    sac_admin.set_authorized(&f.jurors[0], &true);
-    for idx in 0..4 {
-        assert_eq!(f.c().claim(&f.case_id, &f.jurors[idx]), 45_000_000);
-    }
-    assert_eq!(f.balance(&f.contract), 0);
-}
-
-#[test]
-fn maintain_extends_case_vote_and_claim_ttls() {
+fn maintain_extends_case_ttl() {
     let f = Fixture::with_min_ttl(Some(518_400));
     let salt = f.salt(88);
     let commit = f.commitment(&f.case_id, SIDE_BUYER, &salt);
-    f.c().stake_vote(&f.case_id, &f.jurors[0], &TWO_USDC, &commit);
+    f.c().cast_vote(&f.case_id, &f.jurors[0], &commit);
 
     let mut reveals = Vec::new(&f.e);
     reveals.push_back(RevealInput {
@@ -570,37 +460,19 @@ fn maintain_extends_case_vote_and_claim_ttls() {
     f.c().reveal_and_settle(&f.case_id, &reveals);
 
     f.e.ledger().with_mut(|l| l.sequence_number += 300_000);
-    let (case_before, vote_before, claim_before) = f.e.as_contract(&f.contract, || {
-        (
-            f.e.storage()
-                .persistent()
-                .get_ttl(&JuryKey::Case(f.case_id.clone())),
-            f.e.storage()
-                .persistent()
-                .get_ttl(&JuryKey::Vote(f.case_id.clone(), f.jurors[0].clone())),
-            f.e.storage()
-                .persistent()
-                .get_ttl(&JuryKey::Claim(f.case_id.clone(), f.jurors[0].clone())),
-        )
+    let case_before = f.e.as_contract(&f.contract, || {
+        f.e.storage()
+            .persistent()
+            .get_ttl(&JuryKey::Case(f.case_id.clone()))
     });
 
     f.c().maintain(&f.case_id);
 
-    let (case_after, vote_after, claim_after) = f.e.as_contract(&f.contract, || {
-        (
-            f.e.storage()
-                .persistent()
-                .get_ttl(&JuryKey::Case(f.case_id.clone())),
-            f.e.storage()
-                .persistent()
-                .get_ttl(&JuryKey::Vote(f.case_id.clone(), f.jurors[0].clone())),
-            f.e.storage()
-                .persistent()
-                .get_ttl(&JuryKey::Claim(f.case_id.clone(), f.jurors[0].clone())),
-        )
+    let case_after = f.e.as_contract(&f.contract, || {
+        f.e.storage()
+            .persistent()
+            .get_ttl(&JuryKey::Case(f.case_id.clone()))
     });
 
     assert!(case_after > case_before);
-    assert!(vote_after > vote_before);
-    assert!(claim_after > claim_before);
 }

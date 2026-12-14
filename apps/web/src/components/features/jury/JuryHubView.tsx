@@ -25,17 +25,11 @@ import type {
   JuryEngagementKind,
   JuryFeedPostDTO,
   JuryFeedTab,
-  JuryInvitationDTO,
 } from "@/types/vpay";
 import { JurorProfileCard } from "@/components/features/jury/JurorProfileCard";
-import { JuryInvitationBanner } from "@/components/features/jury/JuryInvitationBanner";
 import { JuryFeedCard } from "@/components/features/jury/JuryFeedCard";
 import { EscalateToJuryModal } from "@/components/features/jury/EscalateToJuryModal";
-import {
-  DEFAULT_JURY_STAKE_MINOR,
-  formatUsdcMinor,
-  getJuryErrorMessage,
-} from "@/components/features/jury/jury-helpers";
+import { getJuryErrorMessage } from "@/components/features/jury/jury-helpers";
 import { TERMS } from "@/lib/terminology";
 
 const FEED_TABS: Array<{
@@ -45,25 +39,25 @@ const FEED_TABS: Array<{
   emptyDescription: string;
 }> = [
   {
-    key: "assigned",
-    label: "Án được giao",
-    emptyTitle: "Chưa có vụ án nào được giao cho bạn",
+    key: "community",
+    label: "Khiếu nại đang mở",
+    emptyTitle: "Chưa có khiếu nại cộng đồng nào đang mở bỏ phiếu",
     emptyDescription:
-      "Hệ thống chỉ chọn ngẫu nhiên 9 thẩm phán khi bạn bật trạng thái Sẵn sàng. Bạn không thể tự chọn vụ án để đảm bảo công tâm.",
+      "Trừ người bán và người mua của giao dịch đó, mọi thành viên đều có thể xem các hồ sơ khiếu nại đã ẩn danh hóa và ký xác nhận hợp đồng để bỏ phiếu trong 3 ngày.",
   },
   {
-    key: "community",
-    label: "Cộng đồng minh bạch",
-    emptyTitle: "Chưa có bài khiếu nại cộng đồng phù hợp",
+    key: "voted",
+    label: "Phiếu của tôi",
+    emptyTitle: "Bạn chưa bỏ phiếu cho khiếu nại nào",
     emptyDescription:
-      "Các hồ sơ khiếu nại mới sau khi được ẩn danh hóa thông tin cá nhân sẽ xuất hiện tại đây để cộng đồng theo dõi minh bạch.",
+      "Chọn một khiếu nại đang mở tại tab Khiếu nại đang mở để xem chứng cứ ẩn danh và ký hợp đồng xác nhận phiếu bầu của bạn.",
   },
   {
     key: "resolved",
     label: "Đã có phán quyết",
     emptyTitle: "Chưa có hồ sơ đã hoàn tất phán quyết",
     emptyDescription:
-      "Các vụ án đã đủ 9 phiếu và chốt phán quyết sẽ được lưu tại đây làm án lệ tham khảo cho người mua và người bán.",
+      "Các hồ sơ sau khi hết thời hạn bỏ phiếu 3 ngày và hoàn tất kiểm phiếu trên hợp đồng sẽ được lưu tại đây.",
   },
 ];
 
@@ -107,8 +101,6 @@ export function JuryHubView() {
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState<string | null>(null);
 
-  const [invitations, setInvitations] = useState<JuryInvitationDTO[]>([]);
-
   const [posts, setPosts] = useState<JuryFeedPostDTO[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState<string | null>(null);
@@ -135,15 +127,11 @@ export function JuryHubView() {
   const loadSidebarData = useCallback(async () => {
     setProfileError(null);
     try {
-      const [prof, invites] = await Promise.all([
-        escrowService.jury.getProfile(),
-        escrowService.jury.getInvitations().catch(() => [] as JuryInvitationDTO[]),
-      ]);
+      const prof = await escrowService.jury.getProfile();
       setProfile(prof);
-      setInvitations(invites);
     } catch (err) {
       setProfileError(
-        getJuryErrorMessage(err, "Không thể tải hồ sơ Thẩm phán của bạn.")
+        getJuryErrorMessage(err, "Không thể tải hồ sơ Trọng tài của bạn.")
       );
     } finally {
       setProfileLoading(false);
@@ -236,7 +224,7 @@ export function JuryHubView() {
   };
 
   const currentTabMeta = useMemo(
-    () => FEED_TABS.find((t) => t.key === activeTab) ?? FEED_TABS[1],
+    () => FEED_TABS.find((t) => t.key === activeTab) ?? FEED_TABS[0],
     [activeTab]
   );
 
@@ -248,20 +236,21 @@ export function JuryHubView() {
           <div className="flex flex-wrap items-center gap-2">
             <Badge className="bg-vpay-charcoal text-vpay-lime">
               <Users className="h-3.5 w-3.5" />
-              Hội đồng 9 Thẩm phán Phi tập trung
+              Trọng tài Cộng đồng Không Giới Hạn
             </Badge>
             <Badge variant="emerald">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Bỏ phiếu kín • Ẩn danh PII
+              Ký hợp đồng bỏ phiếu • 0 USDC cược • Ẩn số lượng vote (3 ngày)
             </Badge>
           </div>
           <h2 className="text-xl font-bold tracking-tight text-vpay-ink sm:text-2xl">
-            Bảng tin {TERMS.DISPUTE} &amp; Xét xử Cộng đồng
+            Bảng tin {TERMS.DISPUTE} &amp; Bỏ phiếu Hợp đồng
           </h2>
           <p className="max-w-2xl text-sm text-vpay-muted">
-            Theo dõi các vụ việc khiếu nại đã ẩn danh hóa thông tin cá nhân, hoặc
-            tham gia Hội đồng 9 người ngẫu nhiên để bảo vệ giao dịch minh bạch và
-            nhận thù lao công tâm.
+            Trừ người bán và người mua của giao dịch đó, mọi thành viên đều có thể
+            xem khiếu nại đã ẩn danh hóa và ký xác nhận hợp đồng Soroban để bỏ
+            phiếu trong 3 ngày mà không cần cược tiền. Số lượng phiếu được ẩn
+            hoàn toàn trong lúc bỏ phiếu.
           </p>
         </div>
 
@@ -281,15 +270,9 @@ export function JuryHubView() {
         </div>
       </div>
 
-      {/* Pinned Invitations for Selected Juror */}
-      <JuryInvitationBanner
-        invitations={invitations}
-        onChanged={handleRefreshAll}
-      />
-
-      {/* Main 2-Column Social Feed + Jury Center Layout */}
+      {/* Main 2-Column Social Feed + Arbitrator Center Layout */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left/Main Column: Social Feed */}
+        {/* Left/Main Column: Open Dispute Feed */}
         <div className="space-y-4 lg:col-span-8">
           <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface-lowest p-3.5 shadow-card sm:flex-row sm:items-center sm:justify-between">
             <SegmentedTabs
@@ -298,12 +281,8 @@ export function JuryHubView() {
               ariaLabel={`Danh mục bảng tin ${TERMS.JURY}`}
               size="sm"
               items={[
-                {
-                  value: "assigned",
-                  label: "Dành cho bạn",
-                  count: invitations.length > 0 ? invitations.length : undefined,
-                },
-                { value: "community", label: "Cộng đồng minh bạch" },
+                { value: "community", label: "Khiếu nại đang mở" },
+                { value: "voted", label: "Phiếu của tôi" },
                 { value: "resolved", label: "Đã có phán quyết" },
               ]}
             />
@@ -326,18 +305,16 @@ export function JuryHubView() {
             </div>
           </div>
 
-          {/* Anti-collusion banner on Assigned tab */}
-          {activeTab === "assigned" && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-vpay-emerald/25 bg-vpay-emerald/5 px-4 py-3 text-xs text-vpay-emerald-deep">
-              <Scale className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
-              <div>
-                <span className="font-semibold">Cơ chế chống thông đồng:</span>{" "}
-                Thành viên không thể tự chọn vụ án từ bảng tin để bỏ phiếu nhận
-                thù lao. Chỉ những hồ sơ bạn được hệ thống rút thăm ngẫu nhiên mới
-                hiển thị tại mục này.
-              </div>
+          <div className="flex items-start gap-2.5 rounded-xl border border-vpay-emerald/25 bg-vpay-emerald/5 px-4 py-3 text-xs text-vpay-emerald-deep">
+            <Scale className="mt-0.5 h-4 w-4 shrink-0 text-vpay-emerald" />
+            <div>
+              <span className="font-semibold">Cơ chế bỏ phiếu công tâm:</span>{" "}
+              Người mua và người bán không thể thấy khiếu nại của chính mình tại
+              đây. Số lượng trọng tài không giới hạn, mặc định mở bỏ phiếu{" "}
+              <strong>3 ngày</strong>, không cược tiền và luôn{" "}
+              <strong>ẩn số lượng phiếu</strong> trong suốt thời gian vote.
             </div>
-          )}
+          </div>
 
           {/* 4 UI States for Feed */}
           {feedLoading ? (
@@ -365,15 +342,15 @@ export function JuryHubView() {
               actionLabel={
                 debouncedQuery
                   ? "Xóa từ khóa tìm kiếm"
-                  : activeTab === "assigned"
-                    ? "Xem Cộng đồng minh bạch"
+                  : activeTab === "voted"
+                    ? "Xem Khiếu nại đang mở"
                     : "Gửi khiếu nại lên Hội đồng"
               }
               actionHref={undefined}
               onAction={() => {
                 if (debouncedQuery) {
                   setSearchInput("");
-                } else if (activeTab === "assigned") {
+                } else if (activeTab === "voted") {
                   setActiveTab("community");
                 } else {
                   setEscalateOpen(true);
@@ -398,7 +375,7 @@ export function JuryHubView() {
           )}
         </div>
 
-        {/* Right Column: Juror Center */}
+        {/* Right Column: Arbitrator Center */}
         <aside className="space-y-4 lg:col-span-4">
           <JurorProfileCard
             profile={profile}
@@ -415,27 +392,21 @@ export function JuryHubView() {
             <CardContent className="space-y-2 pt-4 text-xs text-vpay-muted">
               <div className="flex items-center gap-1.5 font-semibold text-vpay-ink">
                 <Sparkles className="h-3.5 w-3.5 text-vpay-emerald" />
-                Quy tắc chia thưởng &amp; Bảo vệ công tâm
+                Quy tắc bỏ phiếu ký xác nhận hợp đồng
               </div>
               <p>
-                • Mỗi vụ án chọn ngẫu nhiên <strong>9 thẩm phán</strong> không có
-                liên hệ với hai bên mua/bán. Sau khi {TERMS.JURY} bỏ phiếu xong,{" "}
-                {TERMS.ARBITRATOR} vẫn ký xác nhận phán quyết cuối cùng trên Stellar.
+                • <strong>Không giới hạn trọng tài:</strong> Trừ người bán và người
+                mua của giao dịch, bất kỳ thành viên nào đều có thể xem khiếu nại
+                và tham gia bỏ phiếu.
               </p>
               <p>
-                • Phần thưởng thêm cho nhóm bỏ phiếu theo đa số được chia từ
-                quỹ khấu trừ (nếu có phiếu sai/quá hạn) và quỹ phí bổ sung của hồ sơ.
+                • <strong>Không cược tiền (0 USDC):</strong> Chỉ cần ký xác nhận
+                giao dịch trên hợp đồng Soroban bằng ví Stellar liên kết.
               </p>
               <p>
-                • Nếu đồng thuận tuyệt đối <strong>9-0</strong> và không có quỹ
-                phí bổ sung, thưởng thêm là <strong>0 USDC</strong> — các thành viên vẫn
-                nhận lại đầy đủ{" "}
-                <strong>
-                  {formatUsdcMinor(
-                    profile?.fixedStakeMinor || DEFAULT_JURY_STAKE_MINOR
-                  )}
-                </strong>{" "}
-                tiền cược gốc.
+                • <strong>Mặc định 3 ngày &amp; ẩn số lượng vote:</strong> Trong suốt
+                3 ngày bỏ phiếu, số lượng vote của mỗi bên và tổng số vote đều bị
+                ẩn tuyệt đối cho đến khi chốt kết quả.
               </p>
             </CardContent>
           </Card>

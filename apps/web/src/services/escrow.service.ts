@@ -961,7 +961,7 @@ export const escrowService = {
         }
       );
       if (!prep.xdr) {
-        throw new Error("Không nhận được giao dịch Soroban để ký cược 2.00 USDC.");
+        throw new Error("Không nhận được giao dịch Soroban để ký xác nhận bỏ phiếu.");
       }
       const signedXdr = await stellarService.signTransaction(
         prep.xdr,
@@ -981,7 +981,7 @@ export const escrowService = {
       if (res.status === "Failed") {
         throw new ApiFailure(
           409,
-          "Giao dịch cược 2.00 USDC bị mạng Stellar từ chối.",
+          "Giao dịch ký xác nhận bỏ phiếu bị mạng Stellar từ chối.",
           res.errorCode || "SIMULATION_FAILED",
           res as unknown as Record<string, unknown>
         );

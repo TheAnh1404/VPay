@@ -251,17 +251,16 @@ impl VPayJuryContract {
         }
     }
 
-    /// Stakes `amount` of the configured 7-decimal token from `juror` into the contract vault
-    /// along with a hidden 32-byte vote commitment.
-    pub fn stake_vote(
+    /// Records an unlimited-arbitrator, zero-stake vote commitment by signing the contract.
+    /// Does not transfer tokens and does not store a voter list or count in `CaseState`
+    /// so vote counts remain hidden during the voting window.
+    pub fn cast_vote(
         e: Env,
         case_id: BytesN<32>,
         juror: Address,
-        amount: i128,
         commitment: BytesN<32>,
     ) {
         check(&e, !paused(&e), Error::Conflict);
-        check(&e, amount > 0, Error::Invalid);
         let c = config(&e);
         let vault = e.current_contract_address();
         check(
@@ -274,7 +273,7 @@ impl VPayJuryContract {
         juror.require_auth();
 
         let case_key = JuryKey::Case(case_id.clone());
-        let mut state: CaseState =
+        let state: CaseState =
             e.storage()
                 .persistent()
                 .get(&case_key)
@@ -292,28 +291,20 @@ impl VPayJuryContract {
         let vote_key = JuryKey::Vote(case_id.clone(), juror.clone());
         check(&e, !e.storage().persistent().has(&vote_key), Error::Conflict);
 
-        state.total_staked = state
-            .total_staked
-            .checked_add(amount)
-            .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow));
-
-        token::Client::new(&e, &c.token).transfer(&juror, &vault, &amount);
-
         let entry = VoteEntry {
-            amount,
+            amount: 0,
             commitment: commitment.clone(),
         };
         e.storage().persistent().set(&vote_key, &entry);
         extend_persistent(&e, &vote_key);
 
-        state.jurors.push_back(juror.clone());
         save_case(&e, &case_id, &state);
 
         e.events()
-            .publish((symbol_short!("staked"), case_id, juror), (amount, commitment));
+            .publish((symbol_short!("voted"), case_id, juror), commitment);
     }
 
-    /// Placeholder hook for future loser-party fee deposits into `case.extra_fee_pool`.
+    /// Placeholder hook for future fee deposits into `case.extra_fee_pool`.
     pub fn deposit_fee_pool(e: Env, case_id: BytesN<32>, payer: Address, amount: i128) {
         check(&e, amount > 0, Error::Invalid);
         let c = config(&e);
@@ -352,7 +343,7 @@ impl VPayJuryContract {
     }
 
     /// Verifies revealed votes against stored SHA-256 commitments, rejects ties,
-    /// slashes losers and non-revealing voters, and allocates claimable payouts to winners.
+    /// and settles the case on-chain without requiring staked funds.
     pub fn reveal_and_settle(e: Env, case_id: BytesN<32>, reveals: Vec<RevealInput>) {
         let c = config(&e);
         c.coordinator.require_auth();
@@ -400,48 +391,69 @@ impl VPayJuryContract {
             SIDE_SELLER
         };
 
-        let mut winner_addrs: Vec<Address> = Vec::new(&e);
-        let mut winner_stakes: Vec<i128> = Vec::new(&e);
-        let mut loser_staked: i128 = 0;
-
-        for juror in state.jurors.iter() {
-            let vote = load_vote(&e, &case_id, &juror);
-            if revealed_sides.get(juror.clone()) == Some(winner_side) {
-                winner_addrs.push_back(juror);
-                winner_stakes.push_back(vote.amount);
-            } else {
-                loser_staked = loser_staked
-                    .checked_add(vote.amount)
-                    .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow));
-            }
-        }
-
-        let winner_count = winner_addrs.len();
+        let winner_count = if winner_side == SIDE_BUYER {
+            buyer_votes
+        } else {
+            seller_votes
+        };
         check(&e, winner_count > 0, Error::Invalid);
 
-        let reward_pool = loser_staked
-            .checked_add(state.extra_fee_pool)
-            .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow));
-        let wc = winner_count as i128;
-        let per_winner = reward_pool / wc;
-        let rem = reward_pool % wc;
+        let mut loser_staked: i128 = 0;
+        let mut reward_pool: i128 = state.extra_fee_pool;
 
-        for idx in 0..winner_count {
-            let winner = winner_addrs.get(idx).unwrap();
-            let stake = winner_stakes.get(idx).unwrap();
-            let bonus = if (idx as i128) < rem {
-                per_winner
-                    .checked_add(1)
-                    .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow))
+        if state.total_staked > 0 || state.extra_fee_pool > 0 {
+            let mut winner_addrs: Vec<Address> = Vec::new(&e);
+            let mut winner_stakes: Vec<i128> = Vec::new(&e);
+
+            if !state.jurors.is_empty() {
+                for juror in state.jurors.iter() {
+                    let vote = load_vote(&e, &case_id, &juror);
+                    if revealed_sides.get(juror.clone()) == Some(winner_side) {
+                        winner_addrs.push_back(juror);
+                        winner_stakes.push_back(vote.amount);
+                    } else {
+                        loser_staked = loser_staked
+                            .checked_add(vote.amount)
+                            .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow));
+                    }
+                }
             } else {
-                per_winner
-            };
-            let payout = stake
-                .checked_add(bonus)
+                for reveal in reveals.iter() {
+                    if reveal.side == winner_side {
+                        winner_addrs.push_back(reveal.juror);
+                        winner_stakes.push_back(0);
+                    }
+                }
+            }
+
+            let actual_winners = winner_addrs.len();
+            check(&e, actual_winners > 0, Error::Invalid);
+            reward_pool = loser_staked
+                .checked_add(state.extra_fee_pool)
                 .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow));
-            let claim_key = JuryKey::Claim(case_id.clone(), winner);
-            e.storage().persistent().set(&claim_key, &payout);
-            extend_persistent(&e, &claim_key);
+            let wc = actual_winners as i128;
+            let per_winner = reward_pool / wc;
+            let rem = reward_pool % wc;
+
+            for idx in 0..actual_winners {
+                let winner = winner_addrs.get(idx).unwrap();
+                let stake = winner_stakes.get(idx).unwrap();
+                let bonus = if (idx as i128) < rem {
+                    per_winner
+                        .checked_add(1)
+                        .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow))
+                } else {
+                    per_winner
+                };
+                let payout = stake
+                    .checked_add(bonus)
+                    .unwrap_or_else(|| panic_with_error!(&e, Error::Overflow));
+                if payout > 0 {
+                    let claim_key = JuryKey::Claim(case_id.clone(), winner);
+                    e.storage().persistent().set(&claim_key, &payout);
+                    extend_persistent(&e, &claim_key);
+                }
+            }
         }
 
         state.settled = true;

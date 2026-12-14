@@ -1036,6 +1036,9 @@ export async function juryContract(requestedContractId = null) {
     );
     const args = [bytes(caseIdHex)];
     switch (action) {
+      case "cast_vote":
+        args.push(addr(data.juror), bytes(data.commitment));
+        break;
       case "stake_vote":
         args.push(
           addr(data.juror),
@@ -1094,6 +1097,7 @@ export async function juryContract(requestedContractId = null) {
         120,
       );
       if (
+        action === "cast_vote" ||
         action === "stake_vote" ||
         (action === "deposit_fee_pool" && source !== coordinator.publicKey())
       ) {
@@ -1103,8 +1107,8 @@ export async function juryContract(requestedContractId = null) {
           action,
           args,
           30,
-          action === "stake_vote"
-            ? "Quyền xác thực cược phiếu không khớp"
+          action === "cast_vote" || action === "stake_vote"
+            ? "Quyền xác thực phiếu bầu không khớp"
             : "Quyền xác thực nạp quỹ trọng tài không khớp",
         );
       }

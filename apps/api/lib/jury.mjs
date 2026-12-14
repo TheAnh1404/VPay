@@ -3,7 +3,6 @@ import {
   createDecipheriv,
   createHash,
   randomBytes,
-  randomInt,
   randomUUID,
 } from "node:crypto";
 import {
@@ -25,11 +24,10 @@ import {
 } from "./notifications.mjs";
 import { fetchHorizonAccount, juryContract, usdcIssuer } from "./stellar.mjs";
 
-export const DEFAULT_FIXED_STAKE_MINOR = "20000000"; // 2 USDC (7 decimals)
-export const DEFAULT_ARBITRATION_FEE_MINOR = "45000000"; // 4.5 USDC -> 0.5/juror on 9-0
+export const DEFAULT_FIXED_STAKE_MINOR = "0"; // Zero stake required
+export const DEFAULT_ARBITRATION_FEE_MINOR = "0";
+export const DEFAULT_VOTE_TTL_SECONDS = 259200; // Default 3 days (72h)
 export const JURY_ESTIMATED_FEE_STROOPS = "1000000";
-const CHANGE_TRUST_RESERVE_STROOPS = 5_000_000n;
-const CHANGE_TRUST_FEE_STROOPS = 1_000n;
 export const JURY_WATERMARK = "CHỨNG CỨ MẬT - VPAY JURY";
 
 export function caseIdToHashHex(caseId) {
@@ -62,41 +60,17 @@ const ACTIVE_JURY_STATUSES = [
 ];
 
 function configFixedStakeMinor() {
-  return process.env.VPAY_JURY_FIXED_STAKE_MINOR?.trim() || DEFAULT_FIXED_STAKE_MINOR;
+  return "0";
 }
 
 function configArbitrationFeeMinor() {
-  return process.env.VPAY_JURY_ARBITRATION_FEE_MINOR?.trim() || DEFAULT_ARBITRATION_FEE_MINOR;
-}
-
-function configInviteTtl(override) {
-  if (Number.isSafeInteger(override) && override > 0) return override;
-  const val = Number(process.env.VPAY_JURY_INVITE_TTL || 900);
-  return Number.isFinite(val) && val > 0 ? Math.floor(val) : 900;
+  return "0";
 }
 
 function configVoteTtl(override) {
   if (Number.isSafeInteger(override) && override > 0) return override;
-  const val = Number(process.env.VPAY_JURY_VOTE_TTL || 86400);
-  return Number.isFinite(val) && val > 0 ? Math.floor(val) : 86400;
-}
-
-function configExtraFeePoolMinor() {
-  return process.env.VPAY_JURY_EXTRA_FEE_POOL_MINOR?.trim() || "0";
-}
-
-function isPositiveMinorStr(val) {
-  return typeof val === "string" && /^(0|[1-9][0-9]{0,29})$/.test(val);
-}
-
-function estimatedPoolRewardPerJuror(requiredJurors = 9n) {
-  const rawPool = configExtraFeePoolMinor();
-  const pool = isPositiveMinorStr(rawPool) ? BigInt(rawPool) : 0n;
-  const count = BigInt(Math.max(1, Number(requiredJurors || 9)));
-  return {
-    extraFeePoolMinor: pool.toString(),
-    perJurorMinor: (pool / count).toString(),
-  };
+  const val = Number(process.env.VPAY_JURY_VOTE_TTL || DEFAULT_VOTE_TTL_SECONDS);
+  return Number.isFinite(val) && val > 0 ? Math.floor(val) : DEFAULT_VOTE_TTL_SECONDS;
 }
 
 let warnedSealKeyFallback = false;
@@ -156,9 +130,37 @@ function requireAccountUser(user) {
   insist(
     user?.accountId,
     403,
-    "Vui lòng đăng nhập bằng tài khoản email để tham gia Hội đồng Thẩm phán",
+    "Vui lòng đăng nhập bằng tài khoản email để tham gia Hội đồng Trọng tài",
   );
   insist(!user.disabled, 403, "Tài khoản đang bị hạn chế");
+}
+
+/**
+ * Checks whether the authenticated user is the buyer, seller, or case initiator of the deal.
+ */
+async function isDealParty(user, d, juryCase = null) {
+  if (!user) return false;
+  if (ownsWallet(user, d.buyer) || ownsWallet(user, d.seller)) return true;
+  if (
+    juryCase?.initiator_account_id &&
+    user.accountId &&
+    juryCase.initiator_account_id === user.accountId
+  ) {
+    return true;
+  }
+  if (user.accountId) {
+    const partyAddrs = [d.buyer, d.seller].filter(Boolean);
+    if (partyAddrs.length > 0) {
+      const ph = partyAddrs.map(() => "?").join(",");
+      const match = await one(
+        `SELECT 1 FROM account_wallets WHERE account_id=? AND address IN (${ph})`,
+        user.accountId,
+        ...partyAddrs,
+      );
+      if (match) return true;
+    }
+  }
+  return false;
 }
 
 function escapeRegExp(str) {
@@ -346,14 +348,6 @@ async function evaluateEligibility(user) {
   );
 
   const eligibilityReasons = [];
-  if (kycStatus !== "VERIFIED") {
-    eligibilityReasons.push("Chưa hoàn tất xác minh danh tính (KYC)");
-  }
-  if (completedDealsCount < 1) {
-    eligibilityReasons.push(
-      "Cần tối thiểu 01 giao dịch hoàn tất thành công trên VPay (chống tài khoản ảo)",
-    );
-  }
   if (tradingRestricted) {
     eligibilityReasons.push("Tài khoản hoặc ví liên kết đang bị hạn chế");
   }
@@ -368,8 +362,6 @@ async function evaluateEligibility(user) {
 }
 
 function formatProfile(accountId, profile, eligibility) {
-  const fixedStakeMinor = configFixedStakeMinor();
-  const { extraFeePoolMinor, perJurorMinor } = estimatedPoolRewardPerJuror(9n);
   return {
     accountId,
     jurorAccountId: accountId,
@@ -379,22 +371,22 @@ function formatProfile(accountId, profile, eligibility) {
     completedDealsCount: eligibility.completedDealsCount,
     tradingRestricted: eligibility.tradingRestricted,
     isReady: Boolean(profile.is_ready),
-    availableStakeMinor: profile.available_stake_minor,
-    lockedStakeMinor: profile.locked_stake_minor,
-    totalEarnedMinor: profile.total_earned_minor,
-    totalSlashedMinor: profile.total_slashed_minor,
+    availableStakeMinor: "0",
+    lockedStakeMinor: "0",
+    totalEarnedMinor: "0",
+    totalSlashedMinor: "0",
     reputationScore: Number(profile.reputation_score),
     casesVoted: Number(profile.cases_voted),
     casesMajority: Number(profile.cases_majority),
     casesMissed: Number(profile.cases_missed),
-    fixedStakeMinor,
-    extraFeePoolMinor,
-    estimatedBaseRewardMinor: perJurorMinor,
+    fixedStakeMinor: "0",
+    extraFeePoolMinor: "0",
+    estimatedBaseRewardMinor: "0",
   };
 }
 
 /**
- * Return juror profile, KYC + transaction history eligibility, and stake balances.
+ * Return arbitrator profile and linked-wallet/restriction status (no stake required).
  */
 export async function getJurorProfile(user) {
   requireAccountUser(user);
@@ -404,7 +396,7 @@ export async function getJurorProfile(user) {
 }
 
 /**
- * Toggle juror Ready-to-Judge state after verifying eligibility.
+ * Toggle ready state (kept for API compatibility; open voting does not require opting in).
  */
 export async function setJurorReady(user, body) {
   requireAccountUser(user);
@@ -416,7 +408,7 @@ export async function setJurorReady(user, body) {
       insist(
         eligibility.eligible,
         403,
-        eligibility.eligibilityReasons[0] || "Tài khoản chưa đủ điều kiện làm thẩm phán",
+        eligibility.eligibilityReasons[0] || "Tài khoản đang bị hạn chế",
       );
     }
     await run(
@@ -433,299 +425,30 @@ export async function setJurorReady(user, body) {
   });
 }
 
-/**
- * Idempotently deposit stake minor units into juror available stake balance.
- */
-export async function depositStake(user, body) {
+export async function depositStake(user, _body) {
   requireAccountUser(user);
-  const amt = amount(body?.amountMinor, 1n);
-  const requestId = string(body?.requestId, 100, 4);
-
-  return atomic(async () => {
-    const profile = await ensureProfileRow(user.accountId);
-    const prev = await one(
-      "SELECT kind, amount_minor FROM juror_stake_ledger WHERE account_id=? AND request_id=?",
-      user.accountId,
-      requestId,
-    );
-    if (prev) {
-      insist(
-        prev.kind === "DEPOSIT" && prev.amount_minor === amt,
-        409,
-        "Mã yêu cầu đã dùng cho nội dung khác",
-      );
-      const eligibility = await evaluateEligibility(user);
-      return formatProfile(user.accountId, profile, eligibility);
-    }
-
-    const nextAvail = (BigInt(profile.available_stake_minor) + BigInt(amt)).toString();
-    const time = now();
-    await run(
-      `INSERT INTO juror_stake_ledger(id, account_id, case_id, kind, amount_minor, request_id, created_at)
-       VALUES(?,?,NULL,'DEPOSIT',?,?,?)`,
-      randomUUID(),
-      user.accountId,
-      amt,
-      requestId,
-      time,
-    );
-    await run(
-      "UPDATE juror_profiles SET available_stake_minor=?, updated_at=? WHERE account_id=?",
-      nextAvail,
-      time,
-      user.accountId,
-    );
-    const updated = await one(
-      "SELECT * FROM juror_profiles WHERE account_id=?",
-      user.accountId,
-    );
-    const eligibility = await evaluateEligibility(user);
-    return formatProfile(user.accountId, updated, eligibility);
-  });
+  throw new ApiError(
+    410,
+    "Cơ chế trọng tài hiện tại không yêu cầu cược tiền (0 USDC).",
+    "STAKE_NOT_REQUIRED",
+  );
 }
 
-/**
- * Idempotently withdraw unlocked stake minor units from juror available balance.
- */
-export async function withdrawStake(user, body) {
+export async function withdrawStake(user, _body) {
   requireAccountUser(user);
-  const amt = amount(body?.amountMinor, 1n);
-  const requestId = string(body?.requestId, 100, 4);
-
-  return atomic(async () => {
-    const profile = await ensureProfileRow(user.accountId);
-    const prev = await one(
-      "SELECT kind, amount_minor FROM juror_stake_ledger WHERE account_id=? AND request_id=?",
-      user.accountId,
-      requestId,
-    );
-    if (prev) {
-      insist(
-        prev.kind === "WITHDRAW" && prev.amount_minor === amt,
-        409,
-        "Mã yêu cầu đã dùng cho nội dung khác",
-      );
-      const eligibility = await evaluateEligibility(user);
-      return formatProfile(user.accountId, profile, eligibility);
-    }
-
-    insist(
-      BigInt(profile.available_stake_minor) >= BigInt(amt),
-      409,
-      "Số dư ký quỹ khả dụng không đủ để rút (phần đang khóa cho phiên xét xử không thể rút)",
-    );
-
-    const nextAvail = (BigInt(profile.available_stake_minor) - BigInt(amt)).toString();
-    const time = now();
-    await run(
-      `INSERT INTO juror_stake_ledger(id, account_id, case_id, kind, amount_minor, request_id, created_at)
-       VALUES(?,?,NULL,'WITHDRAW',?,?,?)`,
-      randomUUID(),
-      user.accountId,
-      amt,
-      requestId,
-      time,
-    );
-    await run(
-      "UPDATE juror_profiles SET available_stake_minor=?, updated_at=? WHERE account_id=?",
-      nextAvail,
-      time,
-      user.accountId,
-    );
-    const updated = await one(
-      "SELECT * FROM juror_profiles WHERE account_id=?",
-      user.accountId,
-    );
-    const eligibility = await evaluateEligibility(user);
-    return formatProfile(user.accountId, updated, eligibility);
-  });
-}
-
-function shuffleCsprng(items) {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = randomInt(0, i + 1);
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-async function notifyJurorInvitation(accountId, caseId, post, juryCase) {
-  const item = await insertNotificationAndEmit({
-    recipientKey: recipientKeyForAccount(accountId),
-    accountId,
-    walletAddress: null,
-    deal: null,
-    eventId: null,
-    category: "DISPUTE",
-    kind: "JuryInvitation",
-    priority: "HIGH",
-    title: "Lời mời xét xử Hội đồng 9 thẩm phán",
-    message: `Bạn được chọn ngẫu nhiên cho vụ việc "${post.redacted_title}". Vui lòng chấp nhận hoặc từ chối trước hạn.`,
-    href: `/app/jury`,
-    metadata: {
-      caseId,
-      inviteExpiresAt: juryCase.invite_deadline,
-      fixedStakeMinor: juryCase.fixed_stake_minor,
-    },
-    createdAt: now(),
-  });
-  return item;
+  throw new ApiError(
+    410,
+    "Cơ chế trọng tài hiện tại không sử dụng ký quỹ cược tiền.",
+    "STAKE_NOT_REQUIRED",
+  );
 }
 
 /**
- * CSPRNG selection of ready eligible jurors excluding deal parties and prior invitees.
+ * Kept for backwards compatibility; open unlimited arbitration requires no juror draw.
  */
-export async function selectJurorsForCase(caseId, opts = {}) {
-  return atomic(async () => {
-    const juryCase = await one(
-      "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
-      caseId,
-    );
-    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
-    if (juryCase.status === "Resolved" || juryCase.status === "Tallying") {
-      return { selectedCount: 0, status: juryCase.status };
-    }
-
-    const d = await deal(juryCase.deal_id);
-    const post = await one("SELECT * FROM jury_feed_posts WHERE case_id=?", caseId);
-
-    const activeAssignments = await all(
-      `SELECT slot_index, status FROM jury_assignments
-       WHERE case_id=? AND status IN ('INVITED','ACCEPTED','COMMITTED')`,
-      caseId,
-    );
-    const usedSlots = new Set(activeAssignments.map((a) => Number(a.slot_index)));
-    const missingSlots = [];
-    for (let s = 1; s <= Number(juryCase.required_jurors); s++) {
-      if (!usedSlots.has(s)) missingSlots.push(s);
-    }
-
-    if (missingSlots.length === 0) {
-      const seatedCount = activeAssignments.filter(
-        (a) => a.status === "ACCEPTED" || a.status === "COMMITTED",
-      ).length;
-      if (seatedCount >= Number(juryCase.required_jurors)) {
-        const voteDeadline = now() + configVoteTtl(opts.voteTtlSeconds);
-        await run(
-          "UPDATE jury_cases SET status='Voting_Hidden', voting_deadline=? WHERE id=?",
-          voteDeadline,
-          caseId,
-        );
-        return { selectedCount: 0, status: "Voting_Hidden" };
-      }
-      return { selectedCount: 0, status: juryCase.status };
-    }
-
-    const conflictAddrs = [d.buyer, d.seller, d.assigned].filter(Boolean);
-    const conflictClause =
-      conflictAddrs.length > 0
-        ? `AND NOT EXISTS (
-             SELECT 1 FROM account_wallets aw WHERE aw.account_id=jp.account_id
-             AND aw.address IN (${conflictAddrs.map(() => "?").join(",")})
-           )
-           AND (a.address IS NULL OR a.address NOT IN (${conflictAddrs.map(() => "?").join(",")}))`
-        : "";
-
-    const rawCandidates = await all(
-      `SELECT jp.account_id, jp.available_stake_minor
-       FROM juror_profiles jp
-       JOIN accounts a ON a.id=jp.account_id
-       WHERE jp.is_ready=1
-         AND a.trading_restricted=0
-         AND (
-           SELECT i.status FROM identity_checks i
-           WHERE i.account_id=jp.account_id
-           ORDER BY i.attempt DESC LIMIT 1
-         ) = 'VERIFIED'
-         AND NOT EXISTS (
-           SELECT 1 FROM account_wallets aw JOIN users u ON u.address=aw.address
-           WHERE aw.account_id=jp.account_id AND u.disabled=1
-         )
-         AND EXISTS (
-           SELECT 1 FROM deals dl
-           WHERE dl.revision > 0
-             AND dl.phase IN ('Released','Refunded','Split')
-             AND (
-               dl.seller IN (SELECT w.address FROM account_wallets w WHERE w.account_id=jp.account_id)
-               OR dl.buyer IN (SELECT w.address FROM account_wallets w WHERE w.account_id=jp.account_id)
-             )
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM jury_assignments ja
-           WHERE ja.case_id=? AND ja.juror_account_id=jp.account_id
-         )
-         ${conflictClause}`,
-      caseId,
-      ...conflictAddrs,
-      ...conflictAddrs,
-    );
-
-    const eligiblePool = rawCandidates.filter(
-      (c) => c.account_id !== juryCase.initiator_account_id,
-    );
-
-    const shuffled = shuffleCsprng(eligiblePool);
-    const chosen = shuffled.slice(0, missingSlots.length);
-    const time = now();
-    const inviteTtl = configInviteTtl(opts.inviteTtlSeconds);
-    const inviteExpiresAt = time + inviteTtl;
-
-    for (let i = 0; i < chosen.length; i++) {
-      const slot = missingSlots[i];
-      const juror = chosen[i];
-      await run(
-        `INSERT INTO jury_assignments(
-           id, case_id, juror_account_id, slot_index, round, status,
-           stake_locked_minor, stake_status, reward_minor, reputation_delta,
-           invited_at, invite_expires_at
-         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-        randomUUID(),
-        caseId,
-        juror.account_id,
-        slot,
-        Number(juryCase.selection_round),
-        "INVITED",
-        "0",
-        "NONE",
-        "0",
-        0,
-        time,
-        inviteExpiresAt,
-      );
-      if (post) {
-        await notifyJurorInvitation(juror.account_id, caseId, post, {
-          ...juryCase,
-          invite_deadline: inviteExpiresAt,
-        }).catch(() => {});
-      }
-    }
-
-    const totalActiveAfter = activeAssignments.length + chosen.length;
-    let nextStatus = juryCase.status;
-    if (
-      juryCase.status === "Open" ||
-      (juryCase.status === "Timeout_Reassign" && totalActiveAfter > activeAssignments.length)
-    ) {
-      nextStatus = "Juror_Selection";
-    } else if (juryCase.status === "Timeout_Reassign" && chosen.length > 0) {
-      nextStatus = "Juror_Selection";
-    }
-
-    await run(
-      "UPDATE jury_cases SET status=?, invite_deadline=? WHERE id=?",
-      nextStatus,
-      inviteExpiresAt,
-      caseId,
-    );
-
-    return {
-      selectedCount: chosen.length,
-      totalActiveSlots: totalActiveAfter,
-      status: nextStatus,
-      inviteDeadline: inviteExpiresAt,
-    };
-  });
+export async function selectJurorsForCase(caseId) {
+  const juryCase = await one("SELECT status FROM jury_cases WHERE id=?", caseId);
+  return { selectedCount: 0, status: juryCase?.status ?? "Voting_Hidden" };
 }
 
 async function partyDisplayNames(d) {
@@ -746,8 +469,14 @@ async function partyDisplayNames(d) {
   return names;
 }
 
-function formatCaseStatus(juryCase, post, counts) {
+/**
+ * Format case status. Vote counts are strictly hidden until status === 'Resolved'.
+ */
+function formatCaseStatus(juryCase, post) {
   const resolved = juryCase.status === "Resolved";
+  const totalVotes = resolved
+    ? Number(juryCase.buyer_votes ?? 0) + Number(juryCase.seller_votes ?? 0)
+    : null;
   return {
     caseId: juryCase.id,
     dealId: juryCase.deal_id,
@@ -755,10 +484,10 @@ function formatCaseStatus(juryCase, post, counts) {
     category: post?.category ?? "Tranh chấp giao dịch",
     redactedTitle: post?.redacted_title ?? "",
     redactedSummary: post?.redacted_summary ?? "",
-    requiredJurors: Number(juryCase.required_jurors),
-    selectedCount: Number(counts.selectedCount ?? 0),
-    acceptedCount: Number(counts.acceptedCount ?? 0),
-    committedCount: Number(counts.committedCount ?? 0),
+    requiredJurors: null,
+    selectedCount: null,
+    acceptedCount: null,
+    committedCount: resolved ? totalVotes : null,
     selectionRound: Number(juryCase.selection_round),
     reassignCount: Number(juryCase.reassign_count),
     inviteDeadline: Number(juryCase.invite_deadline),
@@ -774,7 +503,8 @@ function formatCaseStatus(juryCase, post, counts) {
 }
 
 /**
- * Escalate a disputed (or sandbox off-chain) deal to the 9-juror decentralized jury.
+ * Escalate a disputed deal to open unlimited-arbitrator voting (3-day default window, zero stake).
+ * Immediately enters 'Voting_Hidden' so everyone except buyer and seller can inspect and vote.
  */
 export async function createJuryCase(user, body, opts = {}) {
   requireAccountUser(user);
@@ -811,7 +541,7 @@ export async function createJuryCase(user, body, opts = {}) {
     insist(
       isBuyer || isSeller,
       403,
-      "Chỉ người mua hoặc người bán của giao dịch mới có thể yêu cầu Hội đồng Thẩm phán",
+      "Chỉ người mua hoặc người bán của giao dịch mới có thể gửi khiếu nại lên Hội đồng Trọng tài",
     );
 
     if (!["Disputed", "ReturnDisputed"].includes(d.phase)) {
@@ -826,7 +556,7 @@ export async function createJuryCase(user, body, opts = {}) {
         insist(
           false,
           409,
-          "Giao dịch cần ở trạng thái tranh chấp để chuyển Hội đồng Thẩm phán",
+          "Giao dịch cần ở trạng thái tranh chấp để chuyển Hội đồng Trọng tài",
         );
       }
     }
@@ -839,15 +569,14 @@ export async function createJuryCase(user, body, opts = {}) {
     insist(
       !existing,
       409,
-      "Giao dịch ở phiên bản hiện tại đã được chuyển lên Hội đồng Thẩm phán",
+      "Giao dịch ở phiên bản hiện tại đã được chuyển lên Hội đồng Trọng tài",
     );
 
     const time = now();
     const caseId = randomUUID();
-    const inviteTtl = configInviteTtl(opts.inviteTtlSeconds);
     const voteTtl = configVoteTtl(opts.voteTtlSeconds);
-    const fixedStakeMinor = opts.fixedStakeMinor || configFixedStakeMinor();
-    const arbitrationFeeMinor = opts.arbitrationFeeMinor || configArbitrationFeeMinor();
+    const fixedStakeMinor = configFixedStakeMinor();
+    const arbitrationFeeMinor = configArbitrationFeeMinor();
 
     await run(
       `INSERT INTO jury_cases(
@@ -855,7 +584,7 @@ export async function createJuryCase(user, body, opts = {}) {
          status, required_jurors, fixed_stake_minor, arbitration_fee_minor,
          slashed_pool_minor, selection_round, reassign_count,
          invite_deadline, voting_deadline, settlement_status, created_at
-       ) VALUES(?,?,?,?,?,'Open',9,?,?,'0',1,0,?,?,'PENDING',?)`,
+       ) VALUES(?,?,?,?,?,'Voting_Hidden',0,?,?,'0',1,0,?,?,'PENDING',?)`,
       caseId,
       d.id,
       Number(d.revision),
@@ -863,7 +592,7 @@ export async function createJuryCase(user, body, opts = {}) {
       isBuyer ? "BUYER" : "SELLER",
       fixedStakeMinor,
       arbitrationFeeMinor,
-      time + inviteTtl,
+      time,
       time + voteTtl,
       time,
     );
@@ -923,7 +652,6 @@ export async function createJuryCase(user, body, opts = {}) {
       );
     }
 
-    await selectJurorsForCase(caseId, opts);
     await log(
       d.id,
       user.address || user.accountId,
@@ -934,17 +662,7 @@ export async function createJuryCase(user, body, opts = {}) {
 
     const createdCase = await one("SELECT * FROM jury_cases WHERE id=?", caseId);
     const post = await one("SELECT * FROM jury_feed_posts WHERE id=?", postId);
-    const counts = await one(
-      `SELECT
-         COALESCE(SUM(CASE WHEN status IN ('INVITED','ACCEPTED','COMMITTED','SETTLED') THEN 1 ELSE 0 END),0) AS selected_count
-       FROM jury_assignments WHERE case_id=?`,
-      caseId,
-    );
-    const result = formatCaseStatus(createdCase, post, {
-      selectedCount: counts?.selected_count ?? 0,
-      acceptedCount: 0,
-      committedCount: 0,
-    });
+    const result = formatCaseStatus(createdCase, post);
 
     if (reqId) {
       await run(
@@ -960,7 +678,8 @@ export async function createJuryCase(user, body, opts = {}) {
 }
 
 /**
- * General progress tracker for deal parties or assigned jurors (never leaks vote direction or juror IDs).
+ * Case status endpoint: accessible to admin/staff or anyone EXCEPT the deal's buyer and seller.
+ * Strictly hides vote counts while voting is in progress.
  */
 export async function getJuryCaseStatus(user, caseId) {
   const isAdmin = Boolean(user && canAdmin(user));
@@ -970,214 +689,55 @@ export async function getJuryCaseStatus(user, caseId) {
     requireAccountUser(user);
   }
   const juryCase = await one("SELECT * FROM jury_cases WHERE id=?", string(caseId, 64));
-  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
   const d = await deal(juryCase.deal_id);
-  const isParty = isAdmin || ownsWallet(user, d.buyer) || ownsWallet(user, d.seller);
-  const assignment =
-    !isParty && user?.accountId
-      ? await one(
-          "SELECT status, access_revoked_at FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-          juryCase.id,
-          user.accountId,
-        )
-      : null;
-  const isActiveJuror = Boolean(
-    assignment &&
-      ["INVITED", "ACCEPTED", "COMMITTED", "SETTLED"].includes(assignment.status) &&
-      assignment.access_revoked_at == null,
-  );
-  insist(isParty || isActiveJuror, 403, "Không có quyền xem tiến độ phiên xét xử này");
 
-  const [post, counts] = await Promise.all([
-    one("SELECT * FROM jury_feed_posts WHERE case_id=?", juryCase.id),
-    one(
-      `SELECT
-         COALESCE(SUM(CASE WHEN status IN ('INVITED','ACCEPTED','COMMITTED','SETTLED') THEN 1 ELSE 0 END),0) AS selected_count,
-         COALESCE(SUM(CASE WHEN status IN ('ACCEPTED','COMMITTED','SETTLED') THEN 1 ELSE 0 END),0) AS accepted_count,
-         COALESCE(SUM(CASE WHEN status IN ('COMMITTED','SETTLED') THEN 1 ELSE 0 END),0) AS committed_count
-       FROM jury_assignments WHERE case_id=?`,
-      juryCase.id,
-    ),
-  ]);
+  if (!isAdmin && (await isDealParty(user, d, juryCase))) {
+    insist(
+      false,
+      403,
+      "Người mua và người bán của giao dịch không được phép xem khiếu nại trên Hội đồng Trọng tài",
+    );
+  }
 
-  return formatCaseStatus(juryCase, post, {
-    selectedCount: counts?.selected_count ?? 0,
-    acceptedCount: counts?.accepted_count ?? 0,
-    committedCount: counts?.committed_count ?? 0,
-  });
+  const post = await one("SELECT * FROM jury_feed_posts WHERE case_id=?", juryCase.id);
+  return formatCaseStatus(juryCase, post);
 }
 
 /**
- * List active non-expired juror invitations for the authenticated user.
+ * Legacy invitations endpoint: empty under unlimited open arbitration.
  */
 export async function listJurorInvitations(user) {
   requireAccountUser(user);
-  const time = now();
-  const rows = await all(
-    `SELECT
-       a.id AS assignment_id, a.case_id, a.round, a.invited_at, a.invite_expires_at,
-       c.deal_id, c.fixed_stake_minor, c.arbitration_fee_minor, c.voting_deadline,
-       p.category, p.redacted_title, p.redacted_summary, p.amount_band, p.buyer_alias, p.seller_alias
-     FROM jury_assignments a
-     JOIN jury_cases c ON c.id=a.case_id
-     JOIN jury_feed_posts p ON p.case_id=c.id
-     WHERE a.juror_account_id=?
-       AND a.status='INVITED'
-       AND a.invite_expires_at>?
-       AND a.access_revoked_at IS NULL
-       AND c.status IN ('Juror_Selection','Timeout_Reassign')
-     ORDER BY a.invite_expires_at ASC`,
-    user.accountId,
-    time,
+  return { items: [] };
+}
+
+export async function acceptInvitation(user, _caseId) {
+  requireAccountUser(user);
+  throw new ApiError(
+    410,
+    "Cơ chế mới cho phép mọi trọng tài (trừ người mua và người bán) bỏ phiếu trực tiếp mà không cần nhận lời mời.",
+    "INVITATIONS_DISABLED",
   );
-
-  const { extraFeePoolMinor, perJurorMinor } = estimatedPoolRewardPerJuror(9n);
-  return {
-    items: rows.map((r) => ({
-      assignmentId: r.assignment_id,
-      caseId: r.case_id,
-      dealId: r.deal_id,
-      category: r.category,
-      redactedTitle: r.redacted_title,
-      redactedSummary: r.redacted_summary,
-      amountBand: r.amount_band,
-      buyerAlias: r.buyer_alias,
-      sellerAlias: r.seller_alias,
-      fixedStakeMinor: r.fixed_stake_minor,
-      extraFeePoolMinor,
-      estimatedFeeRewardMinor: perJurorMinor,
-      invitedAt: Number(r.invited_at),
-      inviteExpiresAt: Number(r.invite_expires_at),
-      votingDeadline: Number(r.voting_deadline),
-      round: Number(r.round),
-    })),
-  };
 }
 
-/**
- * Accept a random jury invitation and lock fixed stake from available balance.
- */
-export async function acceptInvitation(user, caseId, opts = {}) {
+export async function declineInvitation(user, _caseId) {
   requireAccountUser(user);
-  const cleanCaseId = string(caseId, 64);
-
-  return atomic(async () => {
-    const juryCase = await one(
-      "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
-      cleanCaseId,
-    );
-    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
-    insist(
-      ["Juror_Selection", "Timeout_Reassign"].includes(juryCase.status),
-      409,
-      "Hồ sơ không còn ở giai đoạn tiếp nhận thẩm phán",
-    );
-
-    const assignment = await one(
-      "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-    insist(assignment, 403, "Bạn không được phân công vào hồ sơ này");
-    insist(
-      assignment.status === "INVITED",
-      409,
-      "Lời mời này đã được phản hồi hoặc không còn hiệu lực",
-    );
-
-    const time = now();
-    insist(
-      Number(assignment.invite_expires_at) > time,
-      409,
-      "Lời mời xét xử đã hết hạn",
-    );
-
-    await ensureProfileRow(user.accountId);
-    await run(
-      `UPDATE jury_assignments
-       SET status='ACCEPTED', stake_locked_minor='0', stake_status='NONE', responded_at=?, access_revoked_at=NULL
-       WHERE id=?`,
-      time,
-      assignment.id,
-    );
-
-    const seatedRow = await one(
-      "SELECT COUNT(*) AS n FROM jury_assignments WHERE case_id=? AND status IN ('ACCEPTED','COMMITTED')",
-      cleanCaseId,
-    );
-    const seatedCount = Number(seatedRow?.n ?? 0);
-    let nextCaseStatus = juryCase.status;
-    if (seatedCount >= Number(juryCase.required_jurors)) {
-      const votingDeadline = time + configVoteTtl(opts.voteTtlSeconds);
-      await run(
-        "UPDATE jury_cases SET status='Voting_Hidden', voting_deadline=? WHERE id=?",
-        votingDeadline,
-        cleanCaseId,
-      );
-      nextCaseStatus = "Voting_Hidden";
-    }
-
-    return {
-      ok: true,
-      caseId: cleanCaseId,
-      status: nextCaseStatus,
-      assignmentStatus: "ACCEPTED",
-      stakeLockedMinor: "0",
-      fixedStakeMinor: juryCase.fixed_stake_minor,
-      seatedCount,
-      requiredJurors: Number(juryCase.required_jurors),
-    };
-  });
+  throw new ApiError(
+    410,
+    "Cơ chế mới không sử dụng lời mời phân công cố định.",
+    "INVITATIONS_DISABLED",
+  );
 }
 
 /**
- * Decline a jury invitation, revoke evidence access, and immediately draw a replacement juror.
- */
-export async function declineInvitation(user, caseId, opts = {}) {
-  requireAccountUser(user);
-  const cleanCaseId = string(caseId, 64);
-
-  return atomic(async () => {
-    const juryCase = await one(
-      "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
-      cleanCaseId,
-    );
-    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
-
-    const assignment = await one(
-      "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-    insist(assignment, 403, "Bạn không được phân công vào hồ sơ này");
-    insist(assignment.status === "INVITED", 409, "Lời mời không còn ở trạng thái chờ");
-
-    const time = now();
-    await run(
-      "UPDATE jury_assignments SET status='DECLINED', responded_at=?, access_revoked_at=? WHERE id=?",
-      time,
-      time,
-      assignment.id,
-    );
-
-    const replacement = await selectJurorsForCase(cleanCaseId, opts);
-    return {
-      ok: true,
-      caseId: cleanCaseId,
-      assignmentStatus: "DECLINED",
-      replacementSelected: replacement.selectedCount,
-    };
-  });
-}
-
-/**
- * Social dispute feed separated by assigned, active community, and resolved case studies.
- * Never leaks live vote counts, juror identities, or unredacted PII.
+ * Public dispute feed visible to everyone EXCEPT the deal's buyer and seller.
+ * Never leaks live vote counts or voter identities while voting is active.
  */
 export async function getJuryFeed(user, query) {
   requireAccountUser(user);
   const tabRaw = (query.get("tab") || "community").trim();
-  const tab = ["assigned", "community", "resolved"].includes(tabRaw)
+  const tab = ["assigned", "voted", "community", "resolved"].includes(tabRaw)
     ? tabRaw
     : "community";
   const q = (query.get("q") || "").trim().toLowerCase();
@@ -1189,36 +749,48 @@ export async function getJuryFeed(user, query) {
     : "";
   const searchArgs = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
 
+  // Exclude deals where the authenticated user is the buyer, seller, or initiator
+  const partyExcludeSql = `
+    AND (c.initiator_account_id IS NULL OR c.initiator_account_id != ?)
+    AND NOT EXISTS (
+      SELECT 1 FROM account_wallets aw
+      WHERE aw.account_id = ? AND (aw.address = d.buyer OR aw.address = d.seller)
+    )
+  `;
+  const partyArgs = [user.accountId, user.accountId];
+
   let rows = [];
   let total = 0;
 
-  if (tab === "assigned") {
+  if (tab === "assigned" || tab === "voted") {
     const countRow = await one(
       `SELECT COUNT(*) AS n
        FROM jury_feed_posts p
        JOIN jury_cases c ON c.id=p.case_id
-       JOIN jury_assignments a ON a.case_id=c.id
-       WHERE a.juror_account_id=?
-         AND a.status IN ('INVITED','ACCEPTED','COMMITTED')
-         AND a.access_revoked_at IS NULL
+       JOIN deals d ON d.id=c.deal_id
+       JOIN jury_votes_commit v ON v.case_id=c.id AND v.juror_account_id=?
+       WHERE 1=1
+         ${partyExcludeSql}
          ${searchSql}`,
       user.accountId,
+      ...partyArgs,
       ...searchArgs,
     );
     total = Number(countRow?.n ?? 0);
     rows = await all(
-      `SELECT p.*, c.status AS case_status, c.fixed_stake_minor, c.arbitration_fee_minor,
-              c.voting_deadline, c.resolved_at,
-              a.status AS my_assignment_status, a.invite_expires_at
+      `SELECT p.*, c.status AS case_status, c.voting_deadline, c.resolved_at,
+              c.winner_side, c.buyer_votes, c.seller_votes,
+              v.committed_at, v.stake_tx_hash, v.revealed_choice
        FROM jury_feed_posts p
        JOIN jury_cases c ON c.id=p.case_id
-       JOIN jury_assignments a ON a.case_id=c.id
-       WHERE a.juror_account_id=?
-         AND a.status IN ('INVITED','ACCEPTED','COMMITTED')
-         AND a.access_revoked_at IS NULL
+       JOIN deals d ON d.id=c.deal_id
+       JOIN jury_votes_commit v ON v.case_id=c.id AND v.juror_account_id=?
+       WHERE 1=1
+         ${partyExcludeSql}
          ${searchSql}
-       ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?`,
+       ORDER BY v.committed_at DESC, p.created_at DESC LIMIT ? OFFSET ?`,
       user.accountId,
+      ...partyArgs,
       ...searchArgs,
       limit,
       offset,
@@ -1228,16 +800,28 @@ export async function getJuryFeed(user, query) {
       `SELECT COUNT(*) AS n
        FROM jury_feed_posts p
        JOIN jury_cases c ON c.id=p.case_id
-       WHERE c.status='Resolved' ${searchSql}`,
+       JOIN deals d ON d.id=c.deal_id
+       WHERE c.status='Resolved'
+         ${partyExcludeSql}
+         ${searchSql}`,
+      ...partyArgs,
       ...searchArgs,
     );
     total = Number(countRow?.n ?? 0);
     rows = await all(
-      `SELECT p.*, c.status AS case_status, c.winner_side, c.buyer_votes, c.seller_votes, c.resolved_at
+      `SELECT p.*, c.status AS case_status, c.winner_side, c.buyer_votes, c.seller_votes,
+              c.resolved_at, c.voting_deadline,
+              v.committed_at, v.stake_tx_hash, v.revealed_choice
        FROM jury_feed_posts p
        JOIN jury_cases c ON c.id=p.case_id
-       WHERE c.status='Resolved' ${searchSql}
+       JOIN deals d ON d.id=c.deal_id
+       LEFT JOIN jury_votes_commit v ON v.case_id=c.id AND v.juror_account_id=?
+       WHERE c.status='Resolved'
+         ${partyExcludeSql}
+         ${searchSql}
        ORDER BY c.resolved_at DESC, p.created_at DESC LIMIT ? OFFSET ?`,
+      user.accountId,
+      ...partyArgs,
       ...searchArgs,
       limit,
       offset,
@@ -1248,18 +832,29 @@ export async function getJuryFeed(user, query) {
       `SELECT COUNT(*) AS n
        FROM jury_feed_posts p
        JOIN jury_cases c ON c.id=p.case_id
-       WHERE c.status IN (${placeholders}) ${searchSql}`,
+       JOIN deals d ON d.id=c.deal_id
+       WHERE c.status IN (${placeholders})
+         ${partyExcludeSql}
+         ${searchSql}`,
       ...ACTIVE_JURY_STATUSES,
+      ...partyArgs,
       ...searchArgs,
     );
     total = Number(countRow?.n ?? 0);
     rows = await all(
-      `SELECT p.*, c.status AS case_status
+      `SELECT p.*, c.status AS case_status, c.voting_deadline,
+              v.committed_at, v.stake_tx_hash
        FROM jury_feed_posts p
        JOIN jury_cases c ON c.id=p.case_id
-       WHERE c.status IN (${placeholders}) ${searchSql}
+       JOIN deals d ON d.id=c.deal_id
+       LEFT JOIN jury_votes_commit v ON v.case_id=c.id AND v.juror_account_id=?
+       WHERE c.status IN (${placeholders})
+         ${partyExcludeSql}
+         ${searchSql}
        ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?`,
+      user.accountId,
       ...ACTIVE_JURY_STATUSES,
+      ...partyArgs,
       ...searchArgs,
       limit,
       offset,
@@ -1294,6 +889,7 @@ export async function getJuryFeed(user, query) {
 
   const items = rows.map((r) => {
     const isResolved = r.case_status === "Resolved";
+    const hasVoted = Boolean(r.committed_at);
     let parsedMeta = {};
     try {
       parsedMeta = JSON.parse(r.redaction_meta || "{}");
@@ -1316,24 +912,19 @@ export async function getJuryFeed(user, query) {
         watermark: parsedMeta.watermark || JURY_WATERMARK,
       },
       createdAt: Number(r.created_at),
+      votingDeadline: r.voting_deadline != null ? Number(r.voting_deadline) : null,
       resolvedAt: isResolved && r.resolved_at != null ? Number(r.resolved_at) : null,
       bookmarkCount: Number(r.bookmark_count ?? 0),
       helpfulCount: Number(r.helpful_count ?? 0),
       followCount: followCountsByPost.get(r.id) ?? 0,
       myEngagements: myEngagementsByPost.get(r.id) ?? [],
+      hasVoted,
+      myAssignmentStatus: hasVoted ? (isResolved ? "SETTLED" : "COMMITTED") : undefined,
+      fixedStakeMinor: "0",
+      estimatedFeeRewardMinor: "0",
     };
 
-    if (tab === "assigned") {
-      const { extraFeePoolMinor, perJurorMinor } = estimatedPoolRewardPerJuror(9n);
-      base.myAssignmentStatus = r.my_assignment_status;
-      base.inviteExpiresAt = Number(r.invite_expires_at);
-      base.votingDeadline = Number(r.voting_deadline);
-      base.fixedStakeMinor = r.fixed_stake_minor;
-      base.extraFeePoolMinor = extraFeePoolMinor;
-      base.estimatedFeeRewardMinor = perJurorMinor;
-    }
-
-    if (tab === "resolved" && isResolved) {
+    if (isResolved) {
       base.winnerSide = r.winner_side;
       base.buyerVotes = Number(r.buyer_votes);
       base.sellerVotes = Number(r.seller_votes);
@@ -1423,31 +1014,24 @@ export async function engageFeedPost(user, postId, body) {
 }
 
 /**
- * Blind Courtroom payload strictly restricted to active seated jurors without revoked access.
- * Never reveals live vote tallies or other jurors' identities before Resolved.
+ * Arbitration courtroom payload accessible to ANY authenticated user EXCEPT the deal's buyer and seller.
+ * Strictly hides vote counts and other voters' identities until Resolved.
  */
 export async function getCourtroom(user, caseId) {
   requireAccountUser(user);
   const cleanCaseId = string(caseId, 64);
 
-  const assignment = await one(
-    "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-    cleanCaseId,
-    user.accountId,
-  );
-  insist(
-    assignment &&
-      ["ACCEPTED", "COMMITTED", "SETTLED"].includes(assignment.status) &&
-      assignment.access_revoked_at == null,
-    403,
-    "Bạn không có quyền truy cập phòng xét xử kín (chưa nhận lời hoặc đã bị thu hồi quyền)",
-  );
-
   const juryCase = await one("SELECT * FROM jury_cases WHERE id=?", cleanCaseId);
-  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
 
-  const [d, post, myCommitRow, evRows] = await Promise.all([
-    deal(juryCase.deal_id),
+  const d = await deal(juryCase.deal_id);
+  insist(
+    !(await isDealParty(user, d, juryCase)),
+    403,
+    "Người mua và người bán của giao dịch không được phép xem khiếu nại hoặc tham gia bỏ phiếu trong phòng trọng tài",
+  );
+
+  const [post, myCommitRow, evRows] = await Promise.all([
     one("SELECT * FROM jury_feed_posts WHERE case_id=?", cleanCaseId),
     one(
       `SELECT committed_at, commitment_hash, revealed_choice,
@@ -1506,19 +1090,12 @@ export async function getCourtroom(user, caseId) {
   });
 
   const isResolved = juryCase.status === "Resolved";
-  const stakeMinor =
-    myCommitRow?.stake_minor && myCommitRow.stake_minor !== "0"
-      ? myCommitRow.stake_minor
-      : assignment.stake_locked_minor || "0";
-  const claimStatus = assignment.stake_status || "NONE";
-  const claimableMinor =
-    claimStatus === "CLAIMABLE"
-      ? (BigInt(stakeMinor) + BigInt(assignment.reward_minor || "0")).toString()
-      : "0";
+  const myAssignmentStatus = myCommitRow
+    ? isResolved
+      ? "SETTLED"
+      : "COMMITTED"
+    : "ACCEPTED";
 
-  const { extraFeePoolMinor, perJurorMinor } = estimatedPoolRewardPerJuror(
-    juryCase.required_jurors,
-  );
   return {
     accountId: user.accountId,
     jurorAccountId: user.accountId,
@@ -1541,22 +1118,22 @@ export async function getCourtroom(user, caseId) {
     evidence,
     watermarkText: JURY_WATERMARK,
     votingDeadline: Number(juryCase.voting_deadline),
-    myAssignmentStatus: assignment.status,
-    myStakeLockedMinor: assignment.stake_locked_minor,
-    fixedStakeMinor: juryCase.fixed_stake_minor,
-    stakeMinor,
+    myAssignmentStatus,
+    myStakeLockedMinor: "0",
+    fixedStakeMinor: "0",
+    stakeMinor: "0",
     stakeTxHash: myCommitRow?.stake_tx_hash ?? null,
-    claimStatus,
-    claimableMinor,
-    claimTxHash: myCommitRow?.claim_tx_hash ?? null,
+    claimStatus: "NONE",
+    claimableMinor: "0",
+    claimTxHash: null,
     voteWalletAddress: myCommitRow?.wallet_address ?? null,
-    extraFeePoolMinor,
-    estimatedBaseRewardMinor: perJurorMinor,
+    extraFeePoolMinor: "0",
+    estimatedBaseRewardMinor: "0",
     myCommit: myCommitRow
       ? {
           committedAt: Number(myCommitRow.committed_at),
           commitmentHash: myCommitRow.commitment_hash,
-          stakeMinor,
+          stakeMinor: "0",
           stakeTxHash: myCommitRow.stake_tx_hash ?? null,
           walletAddress: myCommitRow.wallet_address ?? null,
         }
@@ -1567,14 +1144,11 @@ export async function getCourtroom(user, caseId) {
           buyerVotes: Number(juryCase.buyer_votes),
           sellerVotes: Number(juryCase.seller_votes),
           myChoice: myCommitRow?.revealed_choice ?? null,
-          myRewardMinor: assignment.reward_minor,
-          mySlashedMinor:
-            assignment.stake_status === "SLASHED"
-              ? stakeMinor
-              : "0",
-          claimStatus,
-          claimableMinor,
-          claimTxHash: myCommitRow?.claim_tx_hash ?? null,
+          myRewardMinor: "0",
+          mySlashedMinor: "0",
+          claimStatus: "NONE",
+          claimableMinor: "0",
+          claimTxHash: null,
           settlementAction: juryCase.settlement_action,
           resolvedAt: Number(juryCase.resolved_at),
         }
@@ -1583,7 +1157,7 @@ export async function getCourtroom(user, caseId) {
 }
 
 /**
- * Stream raw evidence bytes strictly to active assigned jurors (unrevoked) or deal parties.
+ * Stream raw evidence bytes to admin/staff or any non-party user (buyer and seller are excluded).
  */
 export async function readJuryEvidence(user, caseId, evidenceId) {
   const isAdmin = Boolean(user && canAdmin(user));
@@ -1596,22 +1170,14 @@ export async function readJuryEvidence(user, caseId, evidenceId) {
   const cleanEvId = string(evidenceId, 64);
 
   const juryCase = await one("SELECT * FROM jury_cases WHERE id=?", cleanCaseId);
-  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
   const d = await deal(juryCase.deal_id);
-  const isParty = isAdmin || ownsWallet(user, d.buyer) || ownsWallet(user, d.seller);
 
-  if (!isParty) {
-    const assignment = await one(
-      "SELECT status, access_revoked_at FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
+  if (!isAdmin && (await isDealParty(user, d, juryCase))) {
     insist(
-      assignment &&
-        ["ACCEPTED", "COMMITTED", "SETTLED"].includes(assignment.status) &&
-        assignment.access_revoked_at == null,
+      false,
       403,
-      "Quyền xem bằng chứng đã bị thu hồi hoặc không hợp lệ",
+      "Người mua và người bán không thể xem bằng chứng qua cổng Hội đồng Trọng tài",
     );
   }
 
@@ -1715,7 +1281,8 @@ async function confirmSorobanTx(chain, txHash, maxAttempts = 10, delayMs = null)
 }
 
 /**
- * Preflight check for on-chain 2 USDC vote staking from a juror's linked Stellar wallet.
+ * Preflight check for zero-stake contract-signed voting from a linked Stellar wallet.
+ * Only checks wallet activation, XLM fee gas, non-party status, and open 3-day window.
  */
 export async function preflightVoteStake(
   user,
@@ -1727,19 +1294,25 @@ export async function preflightVoteStake(
   const cleanCaseId = string(caseId, 64);
 
   const juryCase = await one("SELECT * FROM jury_cases WHERE id=?", cleanCaseId);
-  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
 
-  const assignment = await one(
-    "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-    cleanCaseId,
+  const d = await deal(juryCase.deal_id);
+  insist(
+    !(await isDealParty(user, d, juryCase)),
+    403,
+    "Người mua và người bán của giao dịch không được phép bỏ phiếu cho khiếu nại này",
+  );
+
+  const acctRow = await one(
+    "SELECT trading_restricted FROM accounts WHERE id=?",
     user.accountId,
   );
-  insist(
-    assignment &&
-      ["ACCEPTED", "COMMITTED", "SETTLED"].includes(assignment.status) &&
-      assignment.access_revoked_at == null,
-    403,
-    "Bạn không có quyền bỏ phiếu hoặc đã bị thu hồi quyền truy cập hồ sơ này",
+  insist(!acctRow?.trading_restricted, 403, "Tài khoản đang bị hạn chế");
+
+  const existingVote = await one(
+    "SELECT 1 FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
+    cleanCaseId,
+    user.accountId,
   );
 
   const requestedAddr =
@@ -1757,18 +1330,15 @@ export async function preflightVoteStake(
     );
   }
 
-  const fixedStakeMinor = juryCase.fixed_stake_minor || configFixedStakeMinor();
-  const fixedStake = BigInt(fixedStakeMinor);
   const issuer = usdcIssuer();
-
   let errorCode = null;
-  let message = "Ví Stellar và số dư 2.00 USDC đã sẵn sàng cược phán quyết";
+  let message = "Ví Stellar đã sẵn sàng ký xác nhận hợp đồng bỏ phiếu (không cần cược tiền)";
   let acct = null;
   let juryChain = null;
 
   if (!targetWallet || !ownsWallet(user, targetWallet)) {
     errorCode = "WALLET_LINK_REQUIRED";
-    message = "Tài khoản chưa liên kết ví Stellar để cược 2.00 USDC";
+    message = "Tài khoản chưa liên kết ví Stellar để ký xác nhận hợp đồng bỏ phiếu";
   } else if (user.disabledWallets?.includes(targetWallet)) {
     errorCode = "WALLET_DISABLED";
     message = "Ví Stellar này đang bị hạn chế";
@@ -1785,37 +1355,23 @@ export async function preflightVoteStake(
     if (!acct.exists) {
       errorCode = "ACCOUNT_NOT_FOUND";
       message = "Ví chưa được kích hoạt trên Stellar";
-    } else if (!acct.usdcTrustline.exists) {
-      errorCode = "TRUSTLINE_MISSING";
-      message = "Ví chưa kích hoạt trustline USDC";
-    } else if (!acct.usdcTrustline.authorized) {
-      errorCode = "TRUSTLINE_UNAUTHORIZED";
-      message = "Trustline USDC của ví chưa được cấp quyền hoặc đang bị khóa";
-    } else if (BigInt(acct.usdcTrustline.spendableMinor) < fixedStake) {
-      errorCode = "INSUFFICIENT_USDC";
-      message = "Số dư USDC khả dụng trên ví không đủ 2.00 USDC để cược phán quyết";
     } else if (BigInt(acct.spendableXlmStroops) < BigInt(JURY_ESTIMATED_FEE_STROOPS)) {
       errorCode = "INSUFFICIENT_XLM_RESERVE_OR_FEE";
       message = "Số dư XLM khả dụng không đủ để trả phí mạng Soroban";
     } else if (!juryChain) {
       errorCode = "JURY_CONTRACT_UNAVAILABLE";
-      message = "Hợp đồng Hội đồng Thẩm phán trên Soroban chưa sẵn sàng";
-    } else if (assignment.status === "COMMITTED") {
+      message = "Hợp đồng Hội đồng Trọng tài trên Soroban chưa sẵn sàng";
+    } else if (existingVote) {
       errorCode = "ALREADY_VOTED";
-      message = "Bạn đã niêm phong phiếu và cược 2.00 USDC cho hồ sơ này rồi";
+      message = "Bạn đã ký xác nhận bỏ phiếu cho khiếu nại này rồi";
     } else if (juryCase.status !== "Voting_Hidden") {
       errorCode = "VOTING_NOT_OPEN";
-      message = "Phiên bỏ phiếu kín hiện chưa mở hoặc đã kết thúc";
+      message = "Phiên bỏ phiếu hiện chưa mở hoặc đã kết thúc";
     } else if (Number(juryCase.voting_deadline) <= now()) {
       errorCode = "VOTING_DEADLINE_EXPIRED";
-      message = "Đã hết thời hạn bỏ phiếu kín";
+      message = "Đã hết thời hạn bỏ phiếu 3 ngày";
     }
   }
-
-  const requiredXlmStroops = (
-    BigInt(JURY_ESTIMATED_FEE_STROOPS) +
-    (acct?.usdcTrustline?.exists ? 0n : CHANGE_TRUST_RESERVE_STROOPS + CHANGE_TRUST_FEE_STROOPS)
-  ).toString();
 
   return {
     ok: errorCode === null,
@@ -1826,11 +1382,11 @@ export async function preflightVoteStake(
     linkedWallets,
     contractId: juryChain?.contractId || "",
     usdcIssuer: issuer,
-    stakeMinor: fixedStakeMinor,
-    fixedStakeMinor,
+    stakeMinor: "0",
+    fixedStakeMinor: "0",
     estimatedFeeStroops: JURY_ESTIMATED_FEE_STROOPS,
-    changeTrustReserveStroops: CHANGE_TRUST_RESERVE_STROOPS.toString(),
-    requiredXlmStroops,
+    changeTrustReserveStroops: "0",
+    requiredXlmStroops: JURY_ESTIMATED_FEE_STROOPS,
     asOfLedger: acct?.asOfLedger ?? null,
     exists: acct?.exists ?? false,
     hasTrustline: acct?.usdcTrustline?.exists ?? false,
@@ -1844,8 +1400,10 @@ export async function preflightVoteStake(
   };
 }
 
+export const preflightVote = preflightVoteStake;
+
 /**
- * Prepare a coordinator-co-signed Soroban stake_vote transaction (2 USDC) for the juror wallet.
+ * Prepare a coordinator-co-signed Soroban cast_vote transaction (zero stake) for the voter's wallet.
  */
 export async function prepareVoteStake(
   user,
@@ -1888,29 +1446,22 @@ export async function prepareVoteStake(
   );
 
   const juryCase = await one("SELECT * FROM jury_cases WHERE id=?", cleanCaseId);
-  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
+  const d = await deal(juryCase.deal_id);
+  insist(
+    !(await isDealParty(user, d, juryCase)),
+    403,
+    "Người mua và người bán của giao dịch không được phép bỏ phiếu cho khiếu nại này",
+  );
   insist(
     juryCase.status === "Voting_Hidden",
     409,
-    "Phiên bỏ phiếu kín hiện chưa mở hoặc đã kết thúc",
+    "Phiên bỏ phiếu hiện chưa mở hoặc đã kết thúc",
   );
   insist(
     Number(juryCase.voting_deadline) > now(),
     409,
-    "Đã hết thời hạn bỏ phiếu kín",
-  );
-
-  const assignment = await one(
-    "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-    cleanCaseId,
-    user.accountId,
-  );
-  insist(
-    assignment &&
-      assignment.status === "ACCEPTED" &&
-      assignment.access_revoked_at == null,
-    403,
-    "Bạn không có quyền bỏ phiếu hoặc đã hoàn tất bỏ phiếu",
+    "Đã hết thời hạn bỏ phiếu 3 ngày",
   );
 
   const [dupJuror, dupWallet] = await Promise.all([
@@ -1925,21 +1476,20 @@ export async function prepareVoteStake(
       walletAddress,
     ),
   ]);
-  insist(!dupJuror, 409, "Bạn đã niêm phong phiếu bầu cho hồ sơ này rồi");
+  insist(!dupJuror, 409, "Bạn đã ký bỏ phiếu cho khiếu nại này rồi");
   insist(
     !dupWallet,
     409,
-    "Ví Stellar này đã được sử dụng để bỏ phiếu cho hồ sơ này",
+    "Ví Stellar này đã được sử dụng để bỏ phiếu cho khiếu nại này",
   );
 
-  const stakeMinor = juryCase.fixed_stake_minor || configFixedStakeMinor();
-  const payloadObj = { walletAddress, commitmentHash, stakeMinor };
+  const payloadObj = { walletAddress, commitmentHash, stakeMinor: "0" };
   const payloadStr = JSON.stringify(payloadObj);
 
   const reusedPrev = await atomic(async () => {
     const prev = await one(
       `SELECT * FROM jury_intents
-       WHERE case_id=? AND account_id=? AND action='stake_vote' AND status IN ('Prepared','Submitted')
+       WHERE case_id=? AND account_id=? AND action IN ('cast_vote','stake_vote') AND status IN ('Prepared','Submitted')
        ORDER BY created DESC LIMIT 1`,
       cleanCaseId,
       user.accountId,
@@ -1956,7 +1506,7 @@ export async function prepareVoteStake(
       insist(
         false,
         409,
-        "Đang có giao dịch cược phiếu chờ xác nhận trên Stellar",
+        "Đang có giao dịch ký phiếu chờ xác nhận trên Stellar",
         "PENDING_TX_IN_FLIGHT",
       );
     }
@@ -1977,7 +1527,7 @@ export async function prepareVoteStake(
       status: reusedPrev.status,
       expires: Number(reusedPrev.expires),
       feeStroops: JURY_ESTIMATED_FEE_STROOPS,
-      stakeMinor,
+      stakeMinor: "0",
       walletAddress,
       commitmentHash,
       caseIdHash: caseIdToHashHex(cleanCaseId),
@@ -1989,9 +1539,8 @@ export async function prepareVoteStake(
 
   const juryChain = await provider();
   const caseIdHex = caseIdToHashHex(cleanCaseId);
-  const tx = await juryChain.prepare(caseIdHex, walletAddress, "stake_vote", {
+  const tx = await juryChain.prepare(caseIdHex, walletAddress, "cast_vote", {
     juror: walletAddress,
-    amount: stakeMinor,
     commitment: commitmentHash,
   });
 
@@ -2006,16 +1555,6 @@ export async function prepareVoteStake(
       409,
       "Trạng thái phiên bỏ phiếu đã thay đổi",
     );
-    const freshAssign = await one(
-      "SELECT status, access_revoked_at FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-    insist(
-      freshAssign?.status === "ACCEPTED" && freshAssign.access_revoked_at == null,
-      409,
-      "Trạng thái phân công đã thay đổi",
-    );
     const [freshDup, freshDupWallet] = await Promise.all([
       one(
         "SELECT 1 FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
@@ -2028,16 +1567,16 @@ export async function prepareVoteStake(
         walletAddress,
       ),
     ]);
-    insist(!freshDup, 409, "Bạn đã niêm phong phiếu bầu cho hồ sơ này rồi");
+    insist(!freshDup, 409, "Bạn đã ký bỏ phiếu cho khiếu nại này rồi");
     insist(
       !freshDupWallet,
       409,
-      "Ví Stellar này đã được sử dụng để bỏ phiếu cho hồ sơ này",
+      "Ví Stellar này đã được sử dụng để bỏ phiếu cho khiếu nại này",
     );
 
     const concurrent = await one(
       `SELECT * FROM jury_intents
-       WHERE case_id=? AND account_id=? AND action='stake_vote' AND status IN ('Prepared','Submitted')
+       WHERE case_id=? AND account_id=? AND action IN ('cast_vote','stake_vote') AND status IN ('Prepared','Submitted')
        ORDER BY created DESC LIMIT 1`,
       cleanCaseId,
       user.accountId,
@@ -2047,7 +1586,7 @@ export async function prepareVoteStake(
         insist(
           false,
           409,
-          "Đang có giao dịch cược phiếu chờ xác nhận trên Stellar",
+          "Đang có giao dịch ký phiếu chờ xác nhận trên Stellar",
           "PENDING_TX_IN_FLIGHT",
         );
       }
@@ -2062,7 +1601,7 @@ export async function prepareVoteStake(
     }
 
     await run(
-      "UPDATE jury_intents SET status='Expired' WHERE case_id=? AND account_id=? AND action='stake_vote' AND status='Prepared'",
+      "UPDATE jury_intents SET status='Expired' WHERE case_id=? AND account_id=? AND action IN ('cast_vote','stake_vote') AND status='Prepared'",
       cleanCaseId,
       user.accountId,
     );
@@ -2073,7 +1612,7 @@ export async function prepareVoteStake(
       cleanCaseId,
       user.accountId,
       walletAddress,
-      "stake_vote",
+      "cast_vote",
       tx.xdr,
       tx.signed ?? null,
       "Prepared",
@@ -2091,7 +1630,7 @@ export async function prepareVoteStake(
       status: savedIntent.status,
       expires: Number(savedIntent.expires),
       feeStroops: JURY_ESTIMATED_FEE_STROOPS,
-      stakeMinor,
+      stakeMinor: "0",
       walletAddress,
       commitmentHash,
       caseIdHash: caseIdHex,
@@ -2104,16 +1643,18 @@ export async function prepareVoteStake(
     status: "Prepared",
     expires: Number(tx.expires),
     feeStroops: tx.feeStroops ?? JURY_ESTIMATED_FEE_STROOPS,
-    stakeMinor,
+    stakeMinor: "0",
     walletAddress,
     commitmentHash,
     caseIdHash: caseIdHex,
   };
 }
 
+export const prepareVote = prepareVoteStake;
+
 /**
- * Verify and submit signed stake_vote XDR to Soroban, confirm on-chain,
- * persist sealed vote commitment, and auto-tally once quorum (9) is reached.
+ * Verify and submit signed cast_vote XDR to Soroban, confirm on-chain,
+ * and persist sealed vote commitment. Never leaks vote counts or auto-tallies early.
  */
 export async function submitVoteStake(
   user,
@@ -2144,9 +1685,11 @@ export async function submitVoteStake(
     cleanCaseId,
   );
   insist(
-    intent && intent.account_id === user.accountId && intent.action === "stake_vote",
+    intent &&
+      intent.account_id === user.accountId &&
+      (intent.action === "cast_vote" || intent.action === "stake_vote"),
     403,
-    "Không tìm thấy lệnh cược phiếu hợp lệ",
+    "Không tìm thấy lệnh ký phiếu hợp lệ",
   );
 
   if (body?.walletAddress !== undefined) {
@@ -2165,17 +1708,13 @@ export async function submitVoteStake(
   );
 
   if (intent.status === "Confirmed") {
-    const [existingVote, juryCase, committedRow] = await Promise.all([
+    const [existingVote, juryCase] = await Promise.all([
       one(
-        "SELECT committed_at, commitment_hash, stake_minor, stake_tx_hash, wallet_address FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
+        "SELECT committed_at, commitment_hash, stake_tx_hash, wallet_address FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
         cleanCaseId,
         user.accountId,
       ),
-      one("SELECT status, required_jurors FROM jury_cases WHERE id=?", cleanCaseId),
-      one(
-        "SELECT COUNT(*) AS n FROM jury_assignments WHERE case_id=? AND status IN ('COMMITTED','SETTLED')",
-        cleanCaseId,
-      ),
+      one("SELECT status FROM jury_cases WHERE id=?", cleanCaseId),
     ]);
     return {
       ok: true,
@@ -2183,20 +1722,19 @@ export async function submitVoteStake(
       caseId: cleanCaseId,
       committedAt: Number(existingVote?.committed_at ?? now()),
       commitmentHash: existingVote?.commitment_hash ?? computedCommitment,
+      voteTxHash: existingVote?.stake_tx_hash ?? hash,
       stakeTxHash: existingVote?.stake_tx_hash ?? hash,
-      stakeMinor: existingVote?.stake_minor ?? payload.stakeMinor,
+      stakeMinor: "0",
       walletAddress: existingVote?.wallet_address ?? intent.actor,
-      committedCount: Number(committedRow?.n ?? 0),
-      requiredJurors: Number(juryCase?.required_jurors ?? 9),
       caseStatus: juryCase?.status ?? "Voting_Hidden",
-      autoTallied: juryCase?.status === "Resolved",
+      autoTallied: false,
     };
   }
 
   insist(
     intent.status === "Prepared" || intent.status === "Submitted",
     409,
-    "Lệnh cược phiếu không ở trạng thái chờ gửi",
+    "Lệnh ký phiếu không ở trạng thái chờ gửi",
   );
 
   const juryChain = await provider();
@@ -2204,7 +1742,7 @@ export async function submitVoteStake(
     insist(
       Number(intent.expires) >= now(),
       409,
-      "Lệnh cược phiếu đã hết hạn, vui lòng chuẩn bị lại",
+      "Lệnh ký phiếu đã hết hạn, vui lòng chuẩn bị lại",
       "INTENT_EXPIRED",
     );
     juryChain.verify(signedXdr, intent);
@@ -2221,7 +1759,7 @@ export async function submitVoteStake(
       );
       throw new ApiError(
         409,
-        "Giao dịch cược phiếu bị từ chối trên Stellar",
+        "Giao dịch ký phiếu bị từ chối trên Stellar",
         "RPC_TX_REJECTED",
       );
     }
@@ -2239,7 +1777,6 @@ export async function submitVoteStake(
     throw err;
   }
 
-  const stakeMinor = payload.stakeMinor || configFixedStakeMinor();
   const sealedEnvelope = encryptSealedEnvelope({ choice, salt });
   const commitOutcome = await atomic(async () => {
     const time = now();
@@ -2247,22 +1784,17 @@ export async function submitVoteStake(
       "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
       cleanCaseId,
     );
-    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
+    const d = await deal(juryCase.deal_id);
+    insist(
+      !(await isDealParty(user, d, juryCase)),
+      403,
+      "Người mua và người bán không thể bỏ phiếu cho giao dịch của mình",
+    );
     insist(
       ["Voting_Hidden", "Tallying", "Timeout_Reassign"].includes(juryCase.status),
       409,
       "Phiên bỏ phiếu không còn mở để ghi nhận phiếu",
-    );
-
-    const assignment = await one(
-      "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-    insist(
-      assignment && assignment.access_revoked_at == null,
-      403,
-      "Bạn không có quyền bỏ phiếu cho hồ sơ này",
     );
 
     await run(
@@ -2288,56 +1820,18 @@ export async function submitVoteStake(
         sealedEnvelope,
         time,
         intent.actor,
-        stakeMinor,
+        "0",
         hash,
       );
     }
-    if (assignment.status !== "COMMITTED" && assignment.status !== "SETTLED") {
-      await run(
-        `UPDATE jury_assignments
-         SET status='COMMITTED', stake_locked_minor=?, stake_status='LOCKED', responded_at=?
-         WHERE id=?`,
-        stakeMinor,
-        time,
-        assignment.id,
-      );
-    }
 
-    const committedRow = await one(
-      "SELECT COUNT(*) AS n FROM jury_assignments WHERE case_id=? AND status IN ('COMMITTED','SETTLED')",
-      cleanCaseId,
-    );
-    const committedCount = Number(committedRow?.n ?? 0);
-    const unsealed = await one(
-      "SELECT COUNT(*) AS n FROM jury_votes_commit WHERE case_id=? AND sealed_envelope IS NULL AND revealed_choice IS NULL",
-      cleanCaseId,
-    );
-    const shouldAutoTally =
-      committedCount >= Number(juryCase.required_jurors) &&
-      Number(unsealed?.n ?? 0) === 0;
-    if (!shouldAutoTally && committedCount >= Number(juryCase.required_jurors)) {
-      await run("UPDATE jury_cases SET status='Tallying' WHERE id=?", cleanCaseId);
-    }
+    await ensureProfileRow(user.accountId);
 
     return {
       committedAt: Number(existingCommit?.committed_at ?? time),
-      committedCount,
-      requiredJurors: Number(juryCase.required_jurors),
-      caseStatus:
-        !shouldAutoTally && committedCount >= Number(juryCase.required_jurors)
-          ? "Tallying"
-          : juryCase.status,
-      shouldAutoTally,
+      caseStatus: juryCase.status,
     };
   });
-
-  let finalStatus = commitOutcome.caseStatus;
-  let autoTallied = false;
-  if (commitOutcome.shouldAutoTally) {
-    const res = await revealAndTallyCase(cleanCaseId, provider);
-    finalStatus = res.status;
-    autoTallied = res.status === "Resolved";
-  }
 
   return {
     ok: true,
@@ -2345,20 +1839,17 @@ export async function submitVoteStake(
     caseId: cleanCaseId,
     committedAt: commitOutcome.committedAt,
     commitmentHash: computedCommitment,
+    voteTxHash: hash,
     stakeTxHash: hash,
-    stakeMinor,
+    stakeMinor: "0",
     walletAddress: intent.actor,
-    committedCount: commitOutcome.committedCount,
-    requiredJurors: commitOutcome.requiredJurors,
-    caseStatus: finalStatus,
-    autoTallied,
+    caseStatus: commitOutcome.caseStatus,
+    autoTallied: false,
   };
 }
 
-/**
- * Reveal all sealed votes, settle on Soroban when on-chain votes exist,
- * compute majority/slashing rewards, update reputation, and trigger deal settlement.
- */
+export const submitVote = submitVoteStake;
+
 const inFlightTallies = new Map();
 const TALLY_LOCK_TTL_SECONDS = 60;
 
@@ -2373,7 +1864,6 @@ async function finalizeTallyInTx(juryCase, ctx) {
     buyerVotes,
     sellerVotes,
     winnerSide,
-    onChainClaimableByAccount,
     time,
   } = ctx;
 
@@ -2390,179 +1880,33 @@ async function finalizeTallyInTx(juryCase, ctx) {
     }
   }
 
-  const unanimous =
-    minorityCommits.length === 0 &&
-    BigInt(juryCase.slashed_pool_minor || "0") === 0n &&
-    commits.length === Number(juryCase.required_jurors);
-
-  const assignments = await all(
-    "SELECT * FROM jury_assignments WHERE case_id=? AND status='COMMITTED'",
-    caseId,
-  );
-  const assignByAccount = new Map(assignments.map((a) => [a.juror_account_id, a]));
-
-  let minorityOnChainSlashed = 0n;
-  let minorityOffChainSlashed = 0n;
+  const unanimous = minorityCommits.length === 0 && commits.length > 0;
+  const repGain = unanimous ? 15 : 10;
 
   for (const mc of minorityCommits) {
-    const assign = assignByAccount.get(mc.juror_account_id);
-    if (!assign) continue;
-    const isOnChain = Boolean(mc.stake_tx_hash);
-    const slashed = BigInt(
-      mc.stake_minor && mc.stake_minor !== "0"
-        ? mc.stake_minor
-        : assign.stake_locked_minor || juryCase.fixed_stake_minor,
-    );
-    if (isOnChain) minorityOnChainSlashed += slashed;
-    else minorityOffChainSlashed += slashed;
-
     const profile = await ensureProfileRow(mc.juror_account_id);
-    const nextLocked = isOnChain
-      ? BigInt(profile.locked_stake_minor)
-      : BigInt(profile.locked_stake_minor) - slashed;
-    const safeLocked = nextLocked > 0n ? nextLocked : 0n;
-    const nextSlashed = BigInt(profile.total_slashed_minor) + slashed;
-    const nextRep = Math.max(0, Number(profile.reputation_score) - 15);
-
+    const nextRep = Math.max(0, Number(profile.reputation_score) - 5);
     await run(
       `UPDATE juror_profiles
-       SET locked_stake_minor=?, total_slashed_minor=?, reputation_score=?,
-           cases_voted=cases_voted+1, updated_at=?
+       SET reputation_score=?, cases_voted=cases_voted+1, updated_at=?
        WHERE account_id=?`,
-      safeLocked.toString(),
-      nextSlashed.toString(),
       nextRep,
       time,
       mc.juror_account_id,
     );
+  }
+
+  for (const maj of majorityCommits) {
+    const profile = await ensureProfileRow(maj.juror_account_id);
+    const nextRep = Number(profile.reputation_score) + repGain;
     await run(
-      `INSERT INTO juror_stake_ledger(id, account_id, case_id, kind, amount_minor, request_id, created_at)
-       VALUES(?,?,?,'SLASH',?,?,?) ON CONFLICT(account_id,request_id) DO NOTHING`,
-      randomUUID(),
-      mc.juror_account_id,
-      caseId,
-      slashed.toString(),
-      `slash:${caseId}:${mc.juror_account_id}`,
+      `UPDATE juror_profiles
+       SET reputation_score=?, cases_voted=cases_voted+1, cases_majority=cases_majority+1, updated_at=?
+       WHERE account_id=?`,
+      nextRep,
       time,
+      maj.juror_account_id,
     );
-    await run(
-      `UPDATE jury_assignments
-       SET status='SETTLED', stake_status='SLASHED', reward_minor='0', reputation_delta=-15
-       WHERE id=?`,
-      assign.id,
-    );
-  }
-
-  const repGain = unanimous ? 15 : 10;
-  const onChainMajority = majorityCommits.filter((c) => Boolean(c.stake_tx_hash));
-  const offChainMajority = majorityCommits.filter((c) => !c.stake_tx_hash);
-
-  if (onChainMajority.length > 0) {
-    const M = BigInt(onChainMajority.length);
-    const perJuror = minorityOnChainSlashed / M;
-    const remainder = minorityOnChainSlashed % M;
-    for (let idx = 0; idx < onChainMajority.length; idx++) {
-      const maj = onChainMajority[idx];
-      const assign = assignByAccount.get(maj.juror_account_id);
-      if (!assign) continue;
-      const staked = BigInt(
-        maj.stake_minor && maj.stake_minor !== "0"
-          ? maj.stake_minor
-          : assign.stake_locked_minor || juryCase.fixed_stake_minor,
-      );
-      const fallbackReward = perJuror + (BigInt(idx) < remainder ? 1n : 0n);
-      const onChainTotal = onChainClaimableByAccount.get(maj.juror_account_id);
-      const reward =
-        onChainTotal != null && onChainTotal >= staked
-          ? onChainTotal - staked
-          : fallbackReward;
-
-      const profile = await ensureProfileRow(maj.juror_account_id);
-      const nextRep = Number(profile.reputation_score) + repGain;
-      await run(
-        `UPDATE juror_profiles
-         SET reputation_score=?, cases_voted=cases_voted+1, cases_majority=cases_majority+1, updated_at=?
-         WHERE account_id=?`,
-        nextRep,
-        time,
-        maj.juror_account_id,
-      );
-      await run(
-        `UPDATE jury_assignments
-         SET status='SETTLED', stake_status='CLAIMABLE', reward_minor=?, reputation_delta=?
-         WHERE id=?`,
-        reward.toString(),
-        repGain,
-        assign.id,
-      );
-    }
-  }
-
-  if (offChainMajority.length > 0) {
-    const offChainPool =
-      BigInt(juryCase.arbitration_fee_minor) +
-      BigInt(juryCase.slashed_pool_minor || "0") +
-      minorityOffChainSlashed;
-    const M = BigInt(offChainMajority.length);
-    const perJuror = offChainPool / M;
-    const remainder = offChainPool % M;
-
-    for (let idx = 0; idx < offChainMajority.length; idx++) {
-      const maj = offChainMajority[idx];
-      const assign = assignByAccount.get(maj.juror_account_id);
-      if (!assign) continue;
-      const lockedStake = BigInt(assign.stake_locked_minor || "0");
-      const reward = perJuror + (BigInt(idx) < remainder ? 1n : 0n);
-      const profile = await ensureProfileRow(maj.juror_account_id);
-      const nextLocked = BigInt(profile.locked_stake_minor) - lockedStake;
-      const safeLocked = nextLocked > 0n ? nextLocked : 0n;
-      const nextAvail = BigInt(profile.available_stake_minor) + lockedStake + reward;
-      const nextEarned = BigInt(profile.total_earned_minor) + reward;
-      const nextRep = Number(profile.reputation_score) + repGain;
-
-      await run(
-        `UPDATE juror_profiles
-         SET available_stake_minor=?, locked_stake_minor=?, total_earned_minor=?,
-             reputation_score=?, cases_voted=cases_voted+1, cases_majority=cases_majority+1, updated_at=?
-         WHERE account_id=?`,
-        nextAvail.toString(),
-        safeLocked.toString(),
-        nextEarned.toString(),
-        nextRep,
-        time,
-        maj.juror_account_id,
-      );
-      if (lockedStake > 0n) {
-        await run(
-          `INSERT INTO juror_stake_ledger(id, account_id, case_id, kind, amount_minor, request_id, created_at)
-           VALUES(?,?,?,'UNLOCK',?,?,?) ON CONFLICT(account_id,request_id) DO NOTHING`,
-          randomUUID(),
-          maj.juror_account_id,
-          caseId,
-          lockedStake.toString(),
-          `unlock:${caseId}:${maj.juror_account_id}`,
-          time,
-        );
-      }
-      await run(
-        `INSERT INTO juror_stake_ledger(id, account_id, case_id, kind, amount_minor, request_id, created_at)
-         VALUES(?,?,?,'REWARD',?,?,?) ON CONFLICT(account_id,request_id) DO NOTHING`,
-        randomUUID(),
-        maj.juror_account_id,
-        caseId,
-        reward.toString(),
-        `reward:${caseId}:${maj.juror_account_id}`,
-        time,
-      );
-      await run(
-        `UPDATE jury_assignments
-         SET status='SETTLED', stake_status='UNLOCKED', reward_minor=?, reputation_delta=?
-         WHERE id=?`,
-        reward.toString(),
-        repGain,
-        assign.id,
-      );
-    }
   }
 
   const settlement = await applyDealSettlement(juryCase, winnerSide, time);
@@ -2607,8 +1951,8 @@ async function finalizeTallyInTx(juryCase, ctx) {
       category: "DISPUTE",
       kind: "JuryCaseResolved",
       priority: "NORMAL",
-      title: "Phán quyết Hội đồng đã được công bố",
-      message: `Vụ việc "${post?.redacted_title || caseId}" đã có kết quả ${buyerVotes}-${sellerVotes}. Xem chi tiết phần thưởng và lịch sử.`,
+      title: "Phán quyết Hội đồng Trọng tài đã được công bố",
+      message: `Vụ việc "${post?.redacted_title || caseId}" đã có kết quả ${buyerVotes}-${sellerVotes}.`,
       href: `/app/jury/history`,
       metadata: { caseId, winnerSide, buyerVotes, sellerVotes },
       createdAt: time,
@@ -2620,7 +1964,7 @@ async function finalizeTallyInTx(juryCase, ctx) {
 
 /**
  * Reveal all sealed votes, settle on Soroban when on-chain votes exist,
- * compute majority/slashing rewards, update reputation, and trigger deal settlement.
+ * update voter reputation, and trigger deal settlement.
  */
 export async function revealAndTallyCase(caseId, provider = juryContract) {
   if (inFlightTallies.has(caseId)) {
@@ -2632,14 +1976,12 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
   }
   inFlightTallies.set(caseId, Date.now());
   try {
-    // Phase (a): Short atomic() acquires row lock, guards against concurrent tallies,
-    // decrypts sealed envelopes, and prepares Soroban reveals payload.
     const prep = await atomic(async () => {
       const juryCase = await one(
         "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
         caseId,
       );
-      insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+      insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
       if (juryCase.status === "Resolved") {
         return { kind: "DONE", result: juryCase };
       }
@@ -2715,7 +2057,7 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
       insist(
         buyerVotes !== sellerVotes,
         409,
-        "Kết quả đang hòa phiếu, cần thẩm phán bổ sung",
+        "Kết quả đang hòa phiếu, cần thêm trọng tài bỏ phiếu phân thắng bại",
       );
 
       const winnerSide = buyerVotes > sellerVotes ? "BUYER" : "SELLER";
@@ -2738,7 +2080,6 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
           buyerVotes,
           sellerVotes,
           winnerSide,
-          onChainClaimableByAccount: new Map(),
           time,
         });
         return { kind: "DONE", result: resolvedCase };
@@ -2787,8 +2128,6 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
       return prep.result;
     }
 
-    // Phase (b): Perform Soroban RPC prepare, send, confirm, and claimable reads outside atomic().
-    const onChainClaimableByAccount = new Map();
     let submittedTxHash = prep.savedRevealTxHash || null;
     try {
       const juryChain = await provider();
@@ -2824,14 +2163,6 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
         submittedTxHash = tx.hash;
         await confirmSorobanTx(juryChain, tx.hash);
       }
-
-      if (typeof juryChain.claimable === "function") {
-        for (const maj of prep.majorityCommits) {
-          if (!maj.stake_tx_hash || !maj.wallet_address) continue;
-          const val = await juryChain.claimable(caseIdHex, maj.wallet_address).catch(() => null);
-          if (val != null) onChainClaimableByAccount.set(maj.juror_account_id, BigInt(val));
-        }
-      }
     } catch (err) {
       const isPendingConfirm =
         err instanceof ApiError && err.errorCode === "TX_PENDING_CONFIRMATION";
@@ -2854,13 +2185,12 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
       throw err;
     }
 
-    // Phase (c): Second short atomic() marks Resolved, updates payouts/slashing/reputation, and settles deal.
     return atomic(async () => {
       const juryCase = await one(
         "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
         caseId,
       );
-      insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+      insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
       if (juryCase.status === "Resolved") return juryCase;
       return finalizeTallyInTx(juryCase, {
         caseId,
@@ -2872,7 +2202,6 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
         buyerVotes: prep.buyerVotes,
         sellerVotes: prep.sellerVotes,
         winnerSide: prep.winnerSide,
-        onChainClaimableByAccount,
         time: now(),
       });
     });
@@ -2881,424 +2210,27 @@ export async function revealAndTallyCase(caseId, provider = juryContract) {
   }
 }
 
-/**
- * Prepare a self-claim Soroban transaction for a winning juror to withdraw stake + reward.
- */
-export async function prepareClaimReward(
-  user,
-  caseId,
-  body = {},
-  provider = juryContract,
-) {
+export async function prepareClaimReward(user, _caseId, _body = {}) {
   requireAccountUser(user);
-  const cleanCaseId = string(caseId, 64);
-
-  const juryCase = await one("SELECT * FROM jury_cases WHERE id=?", cleanCaseId);
-  insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
-  insist(
-    juryCase.status === "Resolved",
-    409,
-    "Hồ sơ chưa hoàn tất phán quyết để nhận thưởng",
+  throw new ApiError(
+    410,
+    "Cơ chế trọng tài hiện tại không cược tiền và không có khoản rút cược/thưởng.",
+    "STAKE_NOT_REQUIRED",
   );
+}
 
-  const assignment = await one(
-    "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-    cleanCaseId,
-    user.accountId,
+export async function submitClaimReward(user, _caseId, _body = {}) {
+  requireAccountUser(user);
+  throw new ApiError(
+    410,
+    "Cơ chế trọng tài hiện tại không cược tiền và không có khoản rút cược/thưởng.",
+    "STAKE_NOT_REQUIRED",
   );
-  insist(
-    assignment && assignment.status === "SETTLED",
-    403,
-    "Bạn không có khoản cược hợp lệ ở hồ sơ này",
-  );
-  insist(
-    assignment.stake_status !== "CLAIMED",
-    409,
-    "Bạn đã nhận tiền cược và phần thưởng cho hồ sơ này rồi",
-  );
-  insist(
-    assignment.stake_status === "CLAIMABLE",
-    409,
-    "Hồ sơ này không có khoản USDC chờ nhận on-chain",
-  );
-
-  const voteRow = await one(
-    "SELECT * FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
-    cleanCaseId,
-    user.accountId,
-  );
-  insist(
-    voteRow && voteRow.wallet_address,
-    409,
-    "Không tìm thấy ví Stellar đã cược phiếu on-chain",
-  );
-
-  const walletAddress =
-    typeof body?.walletAddress === "string" && body.walletAddress.trim()
-      ? body.walletAddress.trim()
-      : voteRow.wallet_address;
-  const wallet = selectWallet(user, walletAddress);
-  insist(!wallet.disabled, 403, "Ví Stellar này đang bị hạn chế");
-  insist(
-    wallet.address === voteRow.wallet_address,
-    400,
-    "Phải nhận thưởng về đúng ví Stellar đã dùng để cược phiếu",
-  );
-
-  const reusedPrev = await atomic(async () => {
-    const prev = await one(
-      `SELECT * FROM jury_intents
-       WHERE case_id=? AND account_id=? AND action='claim' AND status IN ('Prepared','Submitted')
-       ORDER BY created DESC LIMIT 1`,
-      cleanCaseId,
-      user.accountId,
-    );
-    if (!prev) return null;
-    if (prev.status === "Prepared" && Number(prev.expires) <= now()) {
-      await run(
-        "UPDATE jury_intents SET status='Expired' WHERE hash=? AND status='Prepared'",
-        prev.hash,
-      );
-      return null;
-    }
-    if (prev.status === "Submitted") {
-      insist(
-        false,
-        409,
-        "Đang có giao dịch nhận thưởng chờ xác nhận trên Stellar",
-        "PENDING_TX_IN_FLIGHT",
-      );
-    }
-    if (prev.actor === wallet.address) {
-      return prev;
-    }
-    await run(
-      "UPDATE jury_intents SET status='Expired' WHERE hash=? AND status='Prepared'",
-      prev.hash,
-    );
-    return null;
-  });
-
-  if (reusedPrev) {
-    const prevPayload = JSON.parse(reusedPrev.payload || "{}");
-    return {
-      hash: reusedPrev.hash,
-      xdr: reusedPrev.xdr,
-      status: reusedPrev.status,
-      expires: Number(reusedPrev.expires),
-      feeStroops: JURY_ESTIMATED_FEE_STROOPS,
-      walletAddress: wallet.address,
-      claimableMinor: prevPayload.claimableMinor || "0",
-      caseIdHash: caseIdToHashHex(cleanCaseId),
-    };
-  }
-
-  const issuer = usdcIssuer();
-  const [acct, juryChain] = await Promise.all([
-    fetchHorizonAccount(wallet.address, issuer),
-    provider(),
-  ]);
-  insist(acct.exists, 409, "Ví Stellar chưa được kích hoạt trên mạng", "ACCOUNT_NOT_FOUND");
-  insist(acct.usdcTrustline.exists, 409, "Ví chưa kích hoạt trustline USDC", "TRUSTLINE_MISSING");
-  insist(acct.usdcTrustline.authorized, 409, "Trustline USDC chưa được cấp quyền", "TRUSTLINE_UNAUTHORIZED");
-  insist(
-    BigInt(acct.spendableXlmStroops) >= BigInt(JURY_ESTIMATED_FEE_STROOPS),
-    409,
-    "Số dư XLM khả dụng không đủ trả phí mạng Soroban",
-    "INSUFFICIENT_XLM_RESERVE_OR_FEE",
-  );
-
-  const caseIdHex = caseIdToHashHex(cleanCaseId);
-  const fallbackClaimable = (
-    BigInt(voteRow.stake_minor || assignment.stake_locked_minor || "0") +
-    BigInt(assignment.reward_minor || "0")
-  ).toString();
-  const onChainClaimable =
-    typeof juryChain.claimable === "function"
-      ? await juryChain.claimable(caseIdHex, wallet.address)
-      : fallbackClaimable;
-  insist(
-    BigInt(onChainClaimable) > 0n,
-    409,
-    "Khoản tiền có thể nhận trên hợp đồng bằng 0",
-  );
-  insist(
-    BigInt(acct.usdcTrustline.receivingRoomMinor) >= BigInt(onChainClaimable),
-    409,
-    "Hạn mức nhận USDC trên trustline không đủ",
-    "TRUSTLINE_LIMIT",
-  );
-
-  const tx = await juryChain.prepare(caseIdHex, wallet.address, "claim", {
-    juror: wallet.address,
-  });
-  const payloadStr = JSON.stringify({
-    walletAddress: wallet.address,
-    claimableMinor: onChainClaimable,
-  });
-
-  const savedIntent = await atomic(async () => {
-    const time = now();
-    const freshAssign = await one(
-      "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?" +
-        (isPostgres() ? " FOR UPDATE" : ""),
-      cleanCaseId,
-      user.accountId,
-    );
-    insist(
-      freshAssign && freshAssign.status === "SETTLED" && freshAssign.stake_status === "CLAIMABLE",
-      409,
-      "Trạng thái nhận thưởng đã thay đổi",
-    );
-
-    const concurrent = await one(
-      `SELECT * FROM jury_intents
-       WHERE case_id=? AND account_id=? AND action='claim' AND status IN ('Prepared','Submitted')
-       ORDER BY created DESC LIMIT 1`,
-      cleanCaseId,
-      user.accountId,
-    );
-    if (concurrent) {
-      if (concurrent.status === "Submitted") {
-        insist(
-          false,
-          409,
-          "Đang có giao dịch nhận thưởng chờ xác nhận trên Stellar",
-          "PENDING_TX_IN_FLIGHT",
-        );
-      }
-      if (
-        concurrent.status === "Prepared" &&
-        Number(concurrent.expires) > time &&
-        concurrent.actor === wallet.address
-      ) {
-        return concurrent;
-      }
-    }
-
-    await run(
-      "UPDATE jury_intents SET status='Expired' WHERE case_id=? AND account_id=? AND action='claim' AND status='Prepared'",
-      cleanCaseId,
-      user.accountId,
-    );
-    await run(
-      `INSERT INTO jury_intents(hash, case_id, account_id, actor, action, xdr, signed, status, expires, created, payload)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(hash) DO NOTHING`,
-      tx.hash,
-      cleanCaseId,
-      user.accountId,
-      wallet.address,
-      "claim",
-      tx.xdr,
-      tx.signed ?? null,
-      "Prepared",
-      Number(tx.expires),
-      time,
-      payloadStr,
-    );
-    return null;
-  });
-
-  if (savedIntent) {
-    const savedPayload = JSON.parse(savedIntent.payload || "{}");
-    return {
-      hash: savedIntent.hash,
-      xdr: savedIntent.xdr,
-      status: savedIntent.status,
-      expires: Number(savedIntent.expires),
-      feeStroops: JURY_ESTIMATED_FEE_STROOPS,
-      walletAddress: wallet.address,
-      claimableMinor: savedPayload.claimableMinor || "0",
-      caseIdHash: caseIdHex,
-    };
-  }
-
-  return {
-    hash: tx.hash,
-    xdr: tx.xdr,
-    status: "Prepared",
-    expires: Number(tx.expires),
-    feeStroops: tx.feeStroops ?? JURY_ESTIMATED_FEE_STROOPS,
-    walletAddress: wallet.address,
-    claimableMinor: onChainClaimable,
-    caseIdHash: caseIdHex,
-  };
 }
 
 /**
- * Verify and submit signed claim XDR to Soroban, confirm on-chain,
- * and mark the juror's stake + reward as CLAIMED.
- */
-export async function submitClaimReward(
-  user,
-  caseId,
-  body = {},
-  provider = juryContract,
-) {
-  requireAccountUser(user);
-  const cleanCaseId = string(caseId, 64);
-  const hash = string(body?.hash, 64);
-  const signedXdr = string(body?.signedXdr, 60000);
-
-  const intent = await one(
-    "SELECT * FROM jury_intents WHERE hash=? AND case_id=?",
-    hash,
-    cleanCaseId,
-  );
-  insist(
-    intent && intent.account_id === user.accountId && intent.action === "claim",
-    403,
-    "Không tìm thấy lệnh nhận thưởng hợp lệ",
-  );
-  if (body?.walletAddress !== undefined) {
-    insist(
-      string(body.walletAddress, 56) === intent.actor,
-      400,
-      "Ví Stellar gửi lệnh không khớp lệnh đã chuẩn bị",
-    );
-  }
-
-  const payload = JSON.parse(intent.payload || "{}");
-  if (intent.status === "Confirmed") {
-    const [voteRow, assignment] = await Promise.all([
-      one(
-        "SELECT claim_tx_hash, claimed_at FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
-        cleanCaseId,
-        user.accountId,
-      ),
-      one(
-        "SELECT stake_status, reward_minor FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-        cleanCaseId,
-        user.accountId,
-      ),
-    ]);
-    return {
-      ok: true,
-      status: "Confirmed",
-      caseId: cleanCaseId,
-      claimStatus: assignment?.stake_status || "CLAIMED",
-      claimTxHash: voteRow?.claim_tx_hash ?? hash,
-      claimedAt: Number(voteRow?.claimed_at ?? now()),
-      claimedMinor: payload.claimableMinor || "0",
-      rewardMinor: assignment?.reward_minor || "0",
-      walletAddress: intent.actor,
-    };
-  }
-
-  insist(
-    intent.status === "Prepared" || intent.status === "Submitted",
-    409,
-    "Lệnh nhận thưởng không ở trạng thái chờ gửi",
-  );
-
-  const juryChain = await provider();
-  if (intent.status === "Prepared") {
-    insist(
-      Number(intent.expires) >= now(),
-      409,
-      "Lệnh nhận thưởng đã hết hạn, vui lòng chuẩn bị lại",
-      "INTENT_EXPIRED",
-    );
-    juryChain.verify(signedXdr, intent);
-    await run(
-      "UPDATE jury_intents SET signed=?, status='Submitted' WHERE hash=? AND status='Prepared'",
-      signedXdr,
-      hash,
-    );
-    const sendRes = await juryChain.send(signedXdr);
-    if (sendRes?.status === "ERROR") {
-      await run(
-        "UPDATE jury_intents SET status='Failed' WHERE hash=? AND status='Submitted'",
-        hash,
-      );
-      throw new ApiError(
-        409,
-        "Giao dịch nhận thưởng bị từ chối trên Stellar",
-        "RPC_TX_REJECTED",
-      );
-    }
-  }
-
-  try {
-    await confirmSorobanTx(juryChain, hash);
-  } catch (err) {
-    if (err instanceof ApiError && err.errorCode === "TX_FAILED") {
-      await run(
-        "UPDATE jury_intents SET status='Failed' WHERE hash=? AND status='Submitted'",
-        hash,
-      );
-    }
-    throw err;
-  }
-
-  return atomic(async () => {
-    const time = now();
-    const assignment = await one(
-      "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-    insist(assignment, 404, "Không tìm thấy hồ sơ phân công thẩm phán");
-
-    const voteRow = await one(
-      "SELECT * FROM jury_votes_commit WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-
-    const rewardEarned = BigInt(assignment.reward_minor || "0");
-    const claimedTotal = BigInt(
-      payload.claimableMinor ||
-        (
-          BigInt(voteRow?.stake_minor || assignment.stake_locked_minor || "0") +
-          rewardEarned
-        ).toString(),
-    );
-
-    await run("UPDATE jury_intents SET status='Confirmed' WHERE hash=?", hash);
-
-    if (assignment.stake_status !== "CLAIMED") {
-      await run(
-        "UPDATE jury_assignments SET stake_status='CLAIMED' WHERE id=? AND stake_status='CLAIMABLE'",
-        assignment.id,
-      );
-      await run(
-        "UPDATE jury_votes_commit SET claim_tx_hash=?, claimed_at=? WHERE case_id=? AND juror_account_id=?",
-        hash,
-        time,
-        cleanCaseId,
-        user.accountId,
-      );
-      const profile = await ensureProfileRow(user.accountId);
-      const nextEarned = (
-        BigInt(profile.total_earned_minor) + rewardEarned
-      ).toString();
-      await run(
-        "UPDATE juror_profiles SET total_earned_minor=?, updated_at=? WHERE account_id=?",
-        nextEarned,
-        time,
-        user.accountId,
-      );
-    }
-
-    return {
-      ok: true,
-      status: "Confirmed",
-      caseId: cleanCaseId,
-      claimStatus: "CLAIMED",
-      claimTxHash: hash,
-      claimedAt: Number(voteRow?.claimed_at ?? time),
-      claimedMinor: claimedTotal.toString(),
-      rewardMinor: rewardEarned.toString(),
-      walletAddress: intent.actor,
-    };
-  });
-}
-
-/**
- * Submit a blind vote commitment during Voting_Hidden.
- * Stores commitment_hash and optional encrypted sealed_envelope; revealed_choice remains NULL.
- * Automatically reveals & tallies once 9 votes are committed.
+ * Submit a blind vote commitment during Voting_Hidden (off-chain helper / unit compatibility).
+ * Enforces non-party restriction and never reveals vote counts.
  */
 export async function commitVote(user, caseId, body) {
   requireAccountUser(user);
@@ -3338,7 +2270,13 @@ export async function commitVote(user, caseId, body) {
       "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
       cleanCaseId,
     );
-    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
+    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
+    const d = await deal(juryCase.deal_id);
+    insist(
+      !(await isDealParty(user, d, juryCase)),
+      403,
+      "Người mua và người bán không được phép bỏ phiếu cho giao dịch của mình",
+    );
     insist(
       juryCase.status === "Voting_Hidden",
       409,
@@ -3350,20 +2288,6 @@ export async function commitVote(user, caseId, body) {
       Number(juryCase.voting_deadline) > time,
       409,
       "Đã hết thời hạn bỏ phiếu kín",
-    );
-
-    const assignment = await one(
-      "SELECT * FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-      cleanCaseId,
-      user.accountId,
-    );
-    insist(
-      assignment &&
-        assignment.status === "ACCEPTED" &&
-        assignment.access_revoked_at == null &&
-        ["LOCKED", "NONE"].includes(assignment.stake_status),
-      403,
-      "Bạn không có quyền bỏ phiếu cho phiên này",
     );
 
     const dup = await one(
@@ -3380,72 +2304,34 @@ export async function commitVote(user, caseId, body) {
     await run(
       `INSERT INTO jury_votes_commit(
          case_id, juror_account_id, commitment_hash, sealed_envelope,
-         revealed_choice, committed_at, revealed_at
-       ) VALUES(?,?,?,?,NULL,?,NULL)`,
+         revealed_choice, committed_at, revealed_at, stake_minor
+       ) VALUES(?,?,?,?,NULL,?,NULL,'0')`,
       cleanCaseId,
       user.accountId,
       commitmentHash,
       sealedEnvelope,
       time,
     );
-    await run(
-      "UPDATE jury_assignments SET status='COMMITTED', responded_at=? WHERE id=?",
-      time,
-      assignment.id,
-    );
-
-    const committedRow = await one(
-      "SELECT COUNT(*) AS n FROM jury_assignments WHERE case_id=? AND status='COMMITTED'",
-      cleanCaseId,
-    );
-    const committedCount = Number(committedRow?.n ?? 0);
-    let caseStatus = juryCase.status;
-    let shouldAutoTally = false;
-
-    if (committedCount >= Number(juryCase.required_jurors)) {
-      const unsealed = await one(
-        "SELECT COUNT(*) AS n FROM jury_votes_commit WHERE case_id=? AND sealed_envelope IS NULL AND revealed_choice IS NULL",
-        cleanCaseId,
-      );
-      if (Number(unsealed?.n ?? 0) === 0) {
-        shouldAutoTally = true;
-      } else {
-        await run("UPDATE jury_cases SET status='Tallying' WHERE id=?", cleanCaseId);
-        caseStatus = "Tallying";
-      }
-    }
+    await ensureProfileRow(user.accountId);
 
     return {
       committedAt: time,
-      committedCount,
-      requiredJurors: Number(juryCase.required_jurors),
-      caseStatus,
-      shouldAutoTally,
+      caseStatus: juryCase.status,
     };
   });
-
-  let finalStatus = commitOutcome.caseStatus;
-  let autoTallied = false;
-  if (commitOutcome.shouldAutoTally) {
-    const res = await revealAndTallyCase(cleanCaseId);
-    finalStatus = res.status;
-    autoTallied = res.status === "Resolved";
-  }
 
   return {
     ok: true,
     caseId: cleanCaseId,
     committedAt: commitOutcome.committedAt,
     commitmentHash,
-    committedCount: commitOutcome.committedCount,
-    requiredJurors: commitOutcome.requiredJurors,
-    caseStatus: finalStatus,
-    autoTallied,
+    caseStatus: commitOutcome.caseStatus,
+    autoTallied: false,
   };
 }
 
 /**
- * Reveal manual commitment or trigger deadline-based reveal & tally.
+ * Reveal manual commitment or trigger deadline-based reveal & tally after the 3-day voting window.
  */
 export async function revealVoteOrTally(user, caseId, body = {}, provider = juryContract) {
   const hasManualReveal = body?.choice !== undefined || body?.salt !== undefined;
@@ -3471,29 +2357,7 @@ export async function revealVoteOrTally(user, caseId, body = {}, provider = jury
       "SELECT * FROM jury_cases WHERE id=?" + (isPostgres() ? " FOR UPDATE" : ""),
       cleanCaseId,
     );
-    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Thẩm phán");
-
-    if (!hasManualReveal && !isAdminOrStaff) {
-      const d = await deal(juryCase.deal_id);
-      const isParty = ownsWallet(user, d.buyer) || ownsWallet(user, d.seller);
-      const assignment = !isParty
-        ? await one(
-            "SELECT status, access_revoked_at FROM jury_assignments WHERE case_id=? AND juror_account_id=?",
-            cleanCaseId,
-            user.accountId,
-          )
-        : null;
-      const isActiveJuror = Boolean(
-        assignment &&
-          ["INVITED", "ACCEPTED", "COMMITTED", "SETTLED"].includes(assignment.status) &&
-          assignment.access_revoked_at == null,
-      );
-      insist(
-        isParty || isActiveJuror,
-        403,
-        "Không có quyền kích hoạt kiểm phiếu cho hồ sơ này",
-      );
-    }
+    insist(juryCase, 404, "Không tìm thấy hồ sơ Hội đồng Trọng tài");
 
     if (juryCase.status === "Resolved") {
       return {
@@ -3533,16 +2397,12 @@ export async function revealVoteOrTally(user, caseId, body = {}, provider = jury
           user.accountId,
         );
       }
-      const committedCountRow = await one(
-        "SELECT COUNT(*) AS n FROM jury_assignments WHERE case_id=? AND status='COMMITTED'",
-        cleanCaseId,
-      );
       const unrevealedManual = await one(
         "SELECT COUNT(*) AS n FROM jury_votes_commit WHERE case_id=? AND sealed_envelope IS NULL AND revealed_choice IS NULL",
         cleanCaseId,
       );
       if (
-        Number(committedCountRow?.n ?? 0) >= Number(juryCase.required_jurors) &&
+        time >= Number(juryCase.voting_deadline) &&
         Number(unrevealedManual?.n ?? 0) === 0
       ) {
         return { kind: "TALLY" };
@@ -3553,7 +2413,6 @@ export async function revealVoteOrTally(user, caseId, body = {}, provider = jury
       };
     }
 
-    // Deadline-triggered or Tallying check
     if (juryCase.status === "Tallying") {
       return { kind: "TALLY" };
     }
@@ -3561,7 +2420,7 @@ export async function revealVoteOrTally(user, caseId, body = {}, provider = jury
     insist(
       juryCase.status === "Voting_Hidden" && time >= Number(juryCase.voting_deadline),
       409,
-      "Chưa đến hạn kiểm phiếu tự động",
+      "Chưa đến hạn kết thúc bỏ phiếu (mặc định 3 ngày)",
     );
     return { kind: "TIMEOUT" };
   });
@@ -3588,8 +2447,8 @@ export async function revealVoteOrTally(user, caseId, body = {}, provider = jury
 }
 
 /**
- * Handle invitation TTL expiry and voting deadline timeout reassignment,
- * slashing non-responsive jurors and revoking their evidence access.
+ * Tally votes when the 3-day voting deadline expires.
+ * Extends deadline automatically if zero votes or a tie occurred.
  */
 export async function processCaseTimeouts(caseId, opts = {}) {
   const outcome = await atomic(async () => {
@@ -3600,159 +2459,57 @@ export async function processCaseTimeouts(caseId, opts = {}) {
     if (!juryCase || juryCase.status === "Resolved") return null;
 
     const time = now();
-    let changed = false;
-
-    if (["Juror_Selection", "Timeout_Reassign"].includes(juryCase.status)) {
-      const expiredInvites = await all(
-        "SELECT * FROM jury_assignments WHERE case_id=? AND status='INVITED' AND invite_expires_at<=?",
-        caseId,
-        time,
-      );
-      for (const inv of expiredInvites) {
-        changed = true;
-        await run(
-          `UPDATE jury_assignments
-           SET status='EXPIRED', access_revoked_at=?, reputation_delta=-5
-           WHERE id=? AND status='INVITED'`,
-          time,
-          inv.id,
-        );
-        const profile = await ensureProfileRow(inv.juror_account_id);
-        await run(
-          `UPDATE juror_profiles
-           SET reputation_score=?, cases_missed=cases_missed+1, updated_at=?
-           WHERE account_id=?`,
-          Math.max(0, Number(profile.reputation_score) - 5),
-          time,
-          inv.juror_account_id,
-        );
-      }
-
-      const activeRow = await one(
-        "SELECT COUNT(*) AS n FROM jury_assignments WHERE case_id=? AND status IN ('INVITED','ACCEPTED','COMMITTED')",
-        caseId,
-      );
-      if (
-        expiredInvites.length > 0 ||
-        juryCase.status === "Timeout_Reassign" ||
-        Number(activeRow?.n ?? 0) < Number(juryCase.required_jurors)
-      ) {
-        if (expiredInvites.length > 0) {
-          await run(
-            "UPDATE jury_cases SET status='Timeout_Reassign' WHERE id=?",
-            caseId,
-          );
-        }
-        const sel = await selectJurorsForCase(caseId, opts);
-        return { caseId, action: "INVITE_REASSIGN", ...sel };
-      }
-      return changed ? { caseId, action: "INVITE_EXPIRED" } : null;
+    if (juryCase.status === "Tallying") {
+      return { caseId, needsTally: "RESUME_TALLY" };
     }
 
-    if (juryCase.status === "Voting_Hidden" && time >= Number(juryCase.voting_deadline)) {
-      const acceptedNonCommitted = await all(
-        "SELECT * FROM jury_assignments WHERE case_id=? AND status='ACCEPTED'",
+    if (
+      ["Voting_Hidden", "Open", "Juror_Selection", "Timeout_Reassign"].includes(juryCase.status) &&
+      time >= Number(juryCase.voting_deadline)
+    ) {
+      const commits = await all(
+        "SELECT sealed_envelope, revealed_choice FROM jury_votes_commit WHERE case_id=?",
         caseId,
       );
-      const committedRow = await one(
-        "SELECT COUNT(*) AS n FROM jury_assignments WHERE case_id=? AND status='COMMITTED'",
-        caseId,
-      );
-      const committedCount = Number(committedRow?.n ?? 0);
 
-      if (acceptedNonCommitted.length === 0 && committedCount >= Number(juryCase.required_jurors)) {
-        return { caseId, needsTally: "DEADLINE_TALLIED" };
-      }
-
-      let addedSlashed = 0n;
-      for (const a of acceptedNonCommitted) {
-        const slashed = BigInt(a.stake_locked_minor || "0");
-        addedSlashed += slashed;
-        const profile = await ensureProfileRow(a.juror_account_id);
-        const nextLocked = BigInt(profile.locked_stake_minor) - slashed;
-        const safeLocked = nextLocked > 0n ? nextLocked : 0n;
-        const nextSlashed = BigInt(profile.total_slashed_minor) + slashed;
-
+      if (commits.length === 0) {
+        const nextDeadline = time + configVoteTtl(opts.voteTtlSeconds);
         await run(
-          `UPDATE juror_profiles
-           SET locked_stake_minor=?, total_slashed_minor=?, reputation_score=?,
-               cases_missed=cases_missed+1, updated_at=?
-           WHERE account_id=?`,
-          safeLocked.toString(),
-          nextSlashed.toString(),
-          Math.max(0, Number(profile.reputation_score) - 20),
-          time,
-          a.juror_account_id,
-        );
-        if (slashed > 0n) {
-          await run(
-            `INSERT INTO juror_stake_ledger(id, account_id, case_id, kind, amount_minor, request_id, created_at)
-             VALUES(?,?,?,'SLASH',?,?,?) ON CONFLICT(account_id,request_id) DO NOTHING`,
-            randomUUID(),
-            a.juror_account_id,
-            caseId,
-            slashed.toString(),
-            `timeout-slash:${caseId}:r${a.round}:${a.juror_account_id}`,
-            time,
-          );
-        }
-        await run(
-          `UPDATE jury_assignments
-           SET status='TIMED_OUT', stake_status='SLASHED', access_revoked_at=?, reputation_delta=-20
-           WHERE id=?`,
-          time,
-          a.id,
-        );
-      }
-
-      const nextSlashedPool = (
-        BigInt(juryCase.slashed_pool_minor || "0") + addedSlashed
-      ).toString();
-      const nextRound = Number(juryCase.selection_round) + 1;
-      const nextReassign = Number(juryCase.reassign_count) + 1;
-
-      await run(
-        `UPDATE jury_cases
-         SET slashed_pool_minor=?, selection_round=?, reassign_count=?, status='Timeout_Reassign'
-         WHERE id=?`,
-        nextSlashedPool,
-        nextRound,
-        nextReassign,
-        caseId,
-      );
-
-      if (nextReassign >= 3 && committedCount >= 5) {
-        const commits = await all(
-          "SELECT sealed_envelope, revealed_choice FROM jury_votes_commit WHERE case_id=?",
+          "UPDATE jury_cases SET status='Voting_Hidden', voting_deadline=?, reassign_count=reassign_count+1 WHERE id=?",
+          nextDeadline,
           caseId,
         );
-        let buyers = 0;
-        let sellers = 0;
-        let canAuto = true;
-        for (const c of commits) {
-          let ch = c.revealed_choice;
-          if (!ch && c.sealed_envelope) {
-            ch = decryptSealedEnvelope(c.sealed_envelope).choice;
-          }
-          if (!ch) {
-            canAuto = false;
-            break;
-          }
-          if (ch === "BUYER") buyers++;
-          else if (ch === "SELLER") sellers++;
-        }
-        if (canAuto && buyers !== sellers) {
-          return { caseId, needsTally: "QUORUM_TALLIED" };
-        }
+        return { caseId, action: "EXTENDED_NO_VOTES", votingDeadline: nextDeadline };
       }
 
-      const sel = await selectJurorsForCase(caseId, opts);
-      return {
-        caseId,
-        action: "VOTING_TIMEOUT_REASSIGN",
-        timedOutCount: acceptedNonCommitted.length,
-        ...sel,
-      };
+      let buyers = 0;
+      let sellers = 0;
+      let canAuto = true;
+      for (const c of commits) {
+        let ch = c.revealed_choice;
+        if (!ch && c.sealed_envelope) {
+          ch = decryptSealedEnvelope(c.sealed_envelope).choice;
+        }
+        if (!ch) {
+          canAuto = false;
+          break;
+        }
+        if (ch === "BUYER") buyers++;
+        else if (ch === "SELLER") sellers++;
+      }
+
+      if (canAuto && buyers === sellers) {
+        const ext = Math.min(86400, configVoteTtl(opts.voteTtlSeconds));
+        const nextDeadline = time + ext;
+        await run(
+          "UPDATE jury_cases SET status='Voting_Hidden', voting_deadline=?, reassign_count=reassign_count+1 WHERE id=?",
+          nextDeadline,
+          caseId,
+        );
+        return { caseId, action: "EXTENDED_TIE", votingDeadline: nextDeadline };
+      }
+
+      return { caseId, needsTally: "DEADLINE_TALLIED" };
     }
 
     return null;
@@ -3767,25 +2524,16 @@ export async function processCaseTimeouts(caseId, opts = {}) {
 }
 
 /**
- * Worker sweep processing all due jury invitation expiries and voting deadlines.
+ * Worker sweep processing all due voting deadlines.
  */
 export async function processJuryTimeouts(opts = {}) {
   const time = now();
   const dueCases = await all(
-    `SELECT DISTINCT c.id
-     FROM jury_cases c
-     LEFT JOIN jury_assignments a ON a.case_id=c.id AND a.status='INVITED'
-     WHERE c.status IN ('Juror_Selection','Timeout_Reassign','Voting_Hidden')
-       AND (
-         (c.status IN ('Juror_Selection','Timeout_Reassign') AND (
-           a.invite_expires_at <= ?
-           OR c.status='Timeout_Reassign'
-           OR (SELECT COUNT(*) FROM jury_assignments x WHERE x.case_id=c.id AND x.status IN ('INVITED','ACCEPTED','COMMITTED')) < c.required_jurors
-         ))
-         OR (c.status='Voting_Hidden' AND c.voting_deadline <= ?)
-       )
+    `SELECT id
+     FROM jury_cases
+     WHERE status IN ('Open','Juror_Selection','Voting_Hidden','Tallying','Timeout_Reassign')
+       AND (voting_deadline <= ? OR status = 'Tallying')
      LIMIT 25`,
-    time,
     time,
   );
   const results = [];
@@ -3797,87 +2545,69 @@ export async function processJuryTimeouts(opts = {}) {
 }
 
 /**
- * Return settled and timed-out verdict history, earnings, slashing, and reputation deltas.
+ * Return voter's own vote history. Vote counts & split are only shown after Resolved.
  */
 export async function getJurorHistory(user) {
   requireAccountUser(user);
   const rows = await all(
     `SELECT
-       a.id AS assignment_id, a.case_id, a.status AS assignment_status,
-       a.stake_locked_minor, a.stake_status, a.reward_minor, a.reputation_delta,
-       a.responded_at, a.access_revoked_at,
-       c.arbitration_fee_minor, c.winner_side, c.buyer_votes, c.seller_votes,
-       c.required_jurors, c.resolved_at,
-       p.category, p.redacted_title, p.amount_band,
-       v.revealed_choice, v.wallet_address, v.stake_minor, v.stake_tx_hash,
-       v.claim_tx_hash, v.claimed_at
-     FROM jury_assignments a
-     JOIN jury_cases c ON c.id=a.case_id
+       v.case_id, v.committed_at, v.revealed_choice, v.wallet_address, v.stake_tx_hash,
+       c.status AS case_status, c.winner_side, c.buyer_votes, c.seller_votes, c.resolved_at,
+       p.category, p.redacted_title, p.amount_band
+     FROM jury_votes_commit v
+     JOIN jury_cases c ON c.id=v.case_id
      JOIN jury_feed_posts p ON p.case_id=c.id
-     LEFT JOIN jury_votes_commit v ON v.case_id=c.id AND v.juror_account_id=a.juror_account_id
-     WHERE a.juror_account_id=?
-       AND a.status IN ('SETTLED','TIMED_OUT','EXPIRED')
-     ORDER BY COALESCE(c.resolved_at, a.access_revoked_at, a.invited_at) DESC
+     WHERE v.juror_account_id=?
+     ORDER BY COALESCE(c.resolved_at, v.committed_at) DESC
      LIMIT 100`,
     user.accountId,
   );
 
   const items = rows.map((r) => {
-    const isSettled = r.assignment_status === "SETTLED" && r.winner_side != null;
-    const totalVotes = Number(r.buyer_votes ?? 0) + Number(r.seller_votes ?? 0);
-    const maxVotes = Math.max(Number(r.buyer_votes ?? 0), Number(r.seller_votes ?? 0));
-    const isUnanimous =
-      isSettled && maxVotes === Number(r.required_jurors) && totalVotes === Number(r.required_jurors);
-    const voteSplit = isSettled
+    const isResolved = r.case_status === "Resolved" && r.winner_side != null;
+    const totalVotes = isResolved
+      ? Number(r.buyer_votes ?? 0) + Number(r.seller_votes ?? 0)
+      : 0;
+    const maxVotes = isResolved
+      ? Math.max(Number(r.buyer_votes ?? 0), Number(r.seller_votes ?? 0))
+      : 0;
+    const isUnanimous = isResolved && maxVotes === totalVotes && totalVotes > 0;
+    const voteSplit = isResolved
       ? `${Math.max(Number(r.buyer_votes), Number(r.seller_votes))}-${Math.min(Number(r.buyer_votes), Number(r.seller_votes))}`
       : null;
 
-    const totalReward = BigInt(r.reward_minor || "0");
-    const isOnChain = Boolean(r.stake_tx_hash);
-    const isMajority = isSettled && r.revealed_choice === r.winner_side;
-    const majorityCount = isMajority
-      ? BigInt(Math.max(1, maxVotes))
-      : 1n;
-    const basePart =
-      !isOnChain && isMajority
-        ? BigInt(r.arbitration_fee_minor) / majorityCount
-        : 0n;
-    const baseReward = totalReward > basePart ? basePart : totalReward;
-    const slashingBonus = totalReward > baseReward ? totalReward - baseReward : 0n;
-    const stakeMinor =
-      r.stake_minor && r.stake_minor !== "0"
-        ? r.stake_minor
-        : r.stake_locked_minor || "0";
-    const claimStatus = r.stake_status || "NONE";
-    const claimableMinor =
-      claimStatus === "CLAIMABLE"
-        ? (BigInt(stakeMinor) + totalReward).toString()
-        : "0";
-    const slashedMinor = claimStatus === "SLASHED" ? stakeMinor : "0";
+    const isMajority = isResolved && r.revealed_choice === r.winner_side;
+    const reputationDelta = isResolved
+      ? isMajority
+        ? isUnanimous
+          ? 15
+          : 10
+        : -5
+      : 0;
 
     return {
-      assignmentId: r.assignment_id,
+      assignmentId: `${r.case_id}:${user.accountId}`,
       caseId: r.case_id,
       category: r.category,
       redactedTitle: r.redacted_title,
       amountBand: r.amount_band,
-      status: r.assignment_status,
-      myChoice: r.revealed_choice ?? null,
-      winnerSide: r.winner_side ?? null,
+      status: isResolved ? "SETTLED" : "COMMITTED",
+      myChoice: isResolved ? (r.revealed_choice ?? null) : null,
+      winnerSide: isResolved ? r.winner_side : null,
       voteSplit,
       isUnanimous,
-      baseRewardMinor: baseReward.toString(),
-      slashingBonusMinor: slashingBonus.toString(),
-      totalEarnedMinor: totalReward.toString(),
-      slashedMinor,
-      stakeMinor,
+      baseRewardMinor: "0",
+      slashingBonusMinor: "0",
+      totalEarnedMinor: "0",
+      slashedMinor: "0",
+      stakeMinor: "0",
       stakeTxHash: r.stake_tx_hash ?? null,
-      claimStatus,
-      claimableMinor,
-      claimTxHash: r.claim_tx_hash ?? null,
-      claimedAt: r.claimed_at != null ? Number(r.claimed_at) : null,
+      claimStatus: "NONE",
+      claimableMinor: "0",
+      claimTxHash: null,
+      claimedAt: null,
       voteWalletAddress: r.wallet_address ?? null,
-      reputationDelta: Number(r.reputation_delta ?? 0),
+      reputationDelta,
       resolvedAt: r.resolved_at != null ? Number(r.resolved_at) : null,
       settledAt: r.resolved_at != null ? Number(r.resolved_at) : null,
     };

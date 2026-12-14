@@ -1351,7 +1351,7 @@ export type JuryAssignmentStatus =
 
 export type JuryEngagementKind = "BOOKMARK" | "HELPFUL" | "FOLLOW";
 
-export type JuryFeedTab = "assigned" | "community" | "resolved";
+export type JuryFeedTab = "assigned" | "voted" | "community" | "resolved";
 
 export interface JuryBlurredRegion {
   x: number; // percentage 0..100
@@ -1427,6 +1427,7 @@ export interface JuryVoteSubmitResult {
   ok?: boolean;
   hash?: string;
   status?: IntentStatus | string;
+  voteTxHash?: string;
   stakeTxHash?: string;
   stakeMinor?: string;
   claimStatus?: JuryClaimStatus;
@@ -1492,7 +1493,8 @@ export interface JuryFeedPostDTO {
   helpfulCount: number;
   followCount?: number;
   myEngagements: JuryEngagementKind[];
-  // Assigned juror fields (only when tab === "assigned")
+  hasVoted?: boolean;
+  // Assigned / voted fields
   myAssignmentStatus?: JuryAssignmentStatus;
   inviteExpiresAt?: number | null;
   votingDeadline?: number | null;
@@ -1569,9 +1571,9 @@ export interface JuryCaseStatusDTO {
   category: string;
   redactedTitle: string;
   redactedSummary: string;
-  requiredJurors: number;
-  selectedCount: number;
-  committedCount: number;
+  requiredJurors: number | null;
+  selectedCount: number | null;
+  committedCount: number | null;
   selectionRound: number;
   reassignCount: number;
   inviteDeadline: number;

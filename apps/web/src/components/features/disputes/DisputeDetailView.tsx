@@ -276,7 +276,8 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
             )}
 
             {(order.phase === "Disputed" || order.phase === "ReturnDisputed") &&
-              (isBuyer || isSeller) && (
+              (isBuyer || isSeller) &&
+              !order.juryCase && (
                 <Button
                   type="button"
                   variant="emerald"
@@ -296,25 +297,23 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
         open={juryModalOpen}
         onOpenChange={setJuryModalOpen}
         presetDealId={order.id}
+        onCreated={() => {
+          void refresh();
+        }}
       />
 
       {order.juryCase && (
         <Alert variant={order.juryCase.status === "Resolved" ? "emerald" : "info"}>
           <Users className="h-4 w-4" />
           <AlertTitle>
-            Hồ sơ đang liên kết với {TERMS.JURY} (9 thành viên)
+            Hồ sơ đang liên kết với {TERMS.JURY} (Không giới hạn • Vote 3 ngày)
           </AlertTitle>
           <AlertDescription className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>
               {order.juryCase.status === "Resolved"
-                ? `Hội đồng đã bỏ phiếu xong (${order.juryCase.buyerVotes} - ${order.juryCase.sellerVotes}). Sau khi Hội đồng bỏ phiếu, ${TERMS.ARBITRATOR} vẫn ký xác nhận phán quyết cuối cùng trên Stellar.`
-                : `Hội đồng Cộng đồng đang xét xử kín. Sau khi Hội đồng bỏ phiếu xong, ${TERMS.ARBITRATOR} vẫn là người ký xác nhận phán quyết cuối cùng trên Stellar.`}
+                ? `Hội đồng đã hoàn tất bỏ phiếu sau 3 ngày (${order.juryCase.buyerVotes} - ${order.juryCase.sellerVotes}). Sau khi Hội đồng bỏ phiếu, ${TERMS.ARBITRATOR} ký xác nhận phán quyết cuối cùng trên Stellar.`
+                : `Khiếu nại đang được mở cho cộng đồng trọng tài ký hợp đồng bỏ phiếu trong 3 ngày (không cược tiền, ẩn số lượng phiếu). Người mua và người bán không thể xem phòng bỏ phiếu hoặc tham gia vote.`}
             </span>
-            <Button size="sm" variant="outline" className="min-h-9" asChild>
-              <Link href={VPAY_ROUTES.APP_JURY_CASE(order.juryCase.caseId)}>
-                Xem hồ sơ {TERMS.JURY_SHORT}
-              </Link>
-            </Button>
           </AlertDescription>
         </Alert>
       )}

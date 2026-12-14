@@ -9,7 +9,6 @@ import {
   Clock,
   EyeOff,
   Gavel,
-  Lock,
   Scale,
   ShieldCheck,
   ThumbsUp,
@@ -27,7 +26,6 @@ import type {
 } from "@/types/vpay";
 import {
   formatRelativeTimeVi,
-  formatUsdcMinor,
   getAssignmentStatusMeta,
   getCountdownInfo,
   getJuryStatusMeta,
@@ -54,29 +52,25 @@ export function JuryFeedCard({
     ? getAssignmentStatusMeta(post.myAssignmentStatus)
     : null;
 
-  const activeDeadline =
-    post.myAssignmentStatus === "INVITED"
-      ? post.inviteExpiresAt
-      : post.votingDeadline;
-  const countdown = getCountdownInfo(activeDeadline, nowUnix);
+  const countdown = getCountdownInfo(post.votingDeadline, nowUnix);
 
   const isBookmarked = post.myEngagements.includes("BOOKMARK");
   const isHelpful = post.myEngagements.includes("HELPFUL");
   const isFollowing = post.myEngagements.includes("FOLLOW");
 
   const maskedCount = post.redactionMeta?.piiMaskedCount ?? 0;
+  const isResolved = post.status === "Resolved";
 
   return (
     <Card
       className={cn(
         "overflow-hidden border transition-shadow hover:shadow-elevated",
-        tab === "assigned"
+        post.hasVoted
           ? "border-vpay-emerald/40 bg-surface-lowest"
           : "border-border bg-surface-lowest"
       )}
     >
       <CardHeader className="pb-3">
-        {/* Social Post Author / Metadata Strip */}
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-container text-vpay-ink">
@@ -129,22 +123,15 @@ export function JuryFeedCard({
           </p>
         </div>
 
-        {/* Assigned Juror Specific Info (Anti-collusion: only shown for cases randomly assigned to THIS juror) */}
-        {tab === "assigned" && (
+        {/* Active voting notice & CTA (Always hides vote counts while voting!) */}
+        {!isResolved && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-vpay-emerald/25 bg-vpay-emerald/5 px-3.5 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              {post.fixedStakeMinor && (
-                <span className="inline-flex items-center gap-1 font-medium text-vpay-ink">
-                  <Lock className="h-3.5 w-3.5 text-vpay-emerald" />
-                  Cược on-chain: {formatUsdcMinor(post.fixedStakeMinor)}
-                </span>
-              )}
-              {post.estimatedFeeRewardMinor && (
-                <span className="font-semibold text-vpay-emerald">
-                  Thù lao dự kiến: +{formatUsdcMinor(post.estimatedFeeRewardMinor)}
-                </span>
-              )}
-              {activeDeadline && (
+            <div className="flex flex-wrap items-center gap-3 text-vpay-muted">
+              <span className="inline-flex items-center gap-1.5 font-medium text-vpay-ink">
+                <ShieldCheck className="h-3.5 w-3.5 text-vpay-emerald" />
+                Không cược tiền • Số lượng phiếu được ẩn
+              </span>
+              {post.votingDeadline && (
                 <span
                   className={cn(
                     "inline-flex items-center gap-1 font-mono-tabular font-semibold",
@@ -156,45 +143,24 @@ export function JuryFeedCard({
                   )}
                 >
                   <Clock className="h-3.5 w-3.5" />
-                  {countdown.expired ? "Đã hết hạn" : `Còn ${countdown.label}`}
+                  {countdown.expired ? "Hết hạn bỏ phiếu" : `Còn ${countdown.label}`}
                 </span>
               )}
             </div>
 
-            {post.myAssignmentStatus === "ACCEPTED" ||
-            post.myAssignmentStatus === "COMMITTED" ||
-            post.myAssignmentStatus === "SETTLED" ? (
-              <Button size="sm" variant="accent" className="min-h-9" asChild>
-                <Link href={VPAY_ROUTES.APP_JURY_CASE(post.caseId)}>
-                  <Gavel className="h-3.5 w-3.5" />
-                  {post.myAssignmentStatus === "ACCEPTED"
-                    ? "Vào phòng xử án kín"
-                    : "Xem phiếu đã niêm phong"}
-                </Link>
-              </Button>
-            ) : null}
-          </div>
-        )}
-
-        {/* Community Feed Privacy Notice (No self-picking, no live vote counts!) */}
-        {tab === "community" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-low/60 px-3 py-2 text-xs text-vpay-muted">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-vpay-emerald" />
-              Hội đồng 9 thẩm phán được rút thăm ngẫu nhiên. Tỷ lệ phiếu bầu được
-              giữ kín cho đến khi kết thúc.
-            </span>
-            <Link
-              href={VPAY_ROUTES.APP_JURY_CASE(post.caseId)}
-              className="font-semibold text-vpay-ink hover:text-vpay-emerald hover:underline"
-            >
-              Xem tiến trình vụ việc
-            </Link>
+            <Button size="sm" variant="accent" className="min-h-9" asChild>
+              <Link href={VPAY_ROUTES.APP_JURY_CASE(post.caseId)}>
+                <Gavel className="h-3.5 w-3.5" />
+                {post.hasVoted || tab === "voted" || tab === "assigned"
+                  ? "Xem phiếu đã ký"
+                  : "Xem khiếu nại & Bỏ phiếu"}
+              </Link>
+            </Button>
           </div>
         )}
 
         {/* Resolved Case Study Outcome */}
-        {post.status === "Resolved" && post.winnerSide && (
+        {isResolved && post.winnerSide && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-vpay-emerald/30 bg-vpay-emerald/5 px-3.5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="emerald">
@@ -204,7 +170,7 @@ export function JuryFeedCard({
               {typeof post.buyerVotes === "number" &&
                 typeof post.sellerVotes === "number" && (
                   <span className="font-mono-tabular font-semibold text-vpay-ink">
-                    Tỷ số Hội đồng:{" "}
+                    Kết quả sau 3 ngày:{" "}
                     {post.winnerSide === "BUYER"
                       ? `${post.buyerVotes} - ${post.sellerVotes}`
                       : `${post.sellerVotes} - ${post.buyerVotes}`}
