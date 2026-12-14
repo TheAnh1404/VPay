@@ -656,7 +656,7 @@ export function DisputeDetailView({ disputeId }: DisputeDetailViewProps) {
           )}
 
           <TechDetails summary="Chi tiết kỹ thuật hồ sơ">
-            <div>Mã giao dịch: <code className="font-mono-tabular">{order.id}</code></div>
+            <div>Mã giao dịch: <code className="break-all font-mono-tabular">{order.id}</code></div>
             <div>Phiên bản hợp đồng: <code className="font-mono-tabular">#{order.revision}</code></div>
             {order.contract && (
               <div>Hợp đồng: <code className="font-mono-tabular">{truncateMiddle(order.contract, 8, 6)}</code></div>

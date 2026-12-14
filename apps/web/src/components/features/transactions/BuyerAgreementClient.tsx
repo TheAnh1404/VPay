@@ -38,6 +38,7 @@ import {
   formatAssetFromBaseUnits,
   formatDurationVi,
   formatVndInteger,
+  truncateMiddle,
 } from "@/lib/formatters";
 import { errorMessage } from "@/lib/errors";
 import { inspectionWindowLabel, TERMS } from "@/lib/terminology";
@@ -250,8 +251,11 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
         </Button>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono-tabular text-xs font-bold text-vpay-ink">
-            {TERMS.DEAL} #{invite.id}
+          <span
+            title={`#${invite.id}`}
+            className="font-mono-tabular text-xs font-bold text-vpay-ink"
+          >
+            {TERMS.DEAL} #{truncateMiddle(invite.id, 8, 6)}
           </span>
           <Badge variant="emerald">
             Ký quỹ {assetCode} •{" "}
@@ -261,7 +265,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
       </div>
 
       <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="space-y-5 lg:col-span-8">
+        <div className="min-w-0 space-y-5 lg:col-span-8">
           <Card className="rounded-xl">
             <CardHeader className="border-b border-border pb-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -273,8 +277,11 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
                   Phiên bản v{invite.version}
                 </span>
               </div>
-              <h1 className="mt-2 text-xl font-bold tracking-tight text-vpay-ink sm:text-2xl">
-                Toàn văn thỏa thuận {TERMS.DEAL.toLowerCase()} #{invite.id}
+              <h1
+                title={`#${invite.id}`}
+                className="mt-2 break-words text-xl font-bold tracking-tight text-vpay-ink sm:text-2xl"
+              >
+                Toàn văn thỏa thuận {TERMS.DEAL.toLowerCase()} #{truncateMiddle(invite.id, 8, 6)}
               </h1>
               <p className="text-sm text-vpay-muted">
                 Kiểm tra đầy đủ 4 điều khoản về hàng hóa, số tiền quy đổi, thời
@@ -501,7 +508,7 @@ export function BuyerAgreementClient({ token }: BuyerAgreementClientProps) {
           </Card>
         </div>
 
-        <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-4">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-4">
           <Card className="rounded-xl shadow-elevated">
             <CardHeader className="border-b border-border pb-3">
               <CardTitle className="text-base">

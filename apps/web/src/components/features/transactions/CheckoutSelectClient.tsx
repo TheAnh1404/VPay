@@ -659,11 +659,19 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-lowest p-4 shadow-card">
-        <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-          <Button variant="ghost" size="sm" asChild className="min-h-9 px-2">
-            <Link href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}>
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Chi tiết giao dịch #{deal.id}
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-medium">
+          <Button
+            variant="ghost"
+            size="sm"
+            asChild
+            className="h-auto min-h-9 max-w-full whitespace-normal px-2 py-1 text-left"
+          >
+            <Link
+              href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
+              title={`Chi tiết giao dịch #${deal.id}`}
+            >
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Chi tiết giao dịch #{truncateMiddle(deal.id, 6, 4)}</span>
             </Link>
           </Button>
           <span className="text-vpay-muted" aria-hidden="true">
@@ -682,7 +690,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
           <StateDisplay
             variant="403"
             title="Ví hiện tại không phải Người mua giữ chỗ đơn này"
-            description={`Giao dịch #${deal.id} đang giữ chỗ cho ví ${deal.buyer ? truncateMiddle(deal.buyer, 6, 4) : "chưa xác định"}.`}
+            description={`Giao dịch #${truncateMiddle(deal.id, 8, 6)} đang giữ chỗ cho ví ${deal.buyer ? truncateMiddle(deal.buyer, 6, 4) : "chưa xác định"}.`}
           />
           <Card className="rounded-xl border-border">
             <CardContent className="space-y-4 p-5 text-xs">
@@ -778,7 +786,7 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
 
       {canShowPayment && (
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          <div className="space-y-6 lg:col-span-7">
+          <div className="min-w-0 space-y-6 lg:col-span-7">
             <Card className="rounded-xl">
               <CardHeader className="border-b border-border pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
@@ -1529,11 +1537,11 @@ export function CheckoutSelectClient({ txId }: CheckoutSelectClientProps) {
           </div>
 
           {/* Summary Sidebar */}
-          <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+          <div className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-5">
             <Card className="rounded-xl shadow-elevated">
               <CardHeader className="border-b border-border pb-3">
-                <CardTitle className="text-base">
-                  Tóm tắt giao dịch #{deal.id}
+                <CardTitle title={`#${deal.id}`} className="text-base">
+                  Tóm tắt giao dịch #{truncateMiddle(deal.id, 8, 6)}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4 pt-4 text-xs">

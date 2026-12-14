@@ -509,7 +509,7 @@ export function AdminDealsView({ mode }: AdminDealsViewProps) {
             const detail = detailsMap[d.id];
             const ship = detail?.shipments[detail.shipments.length - 1];
             return ship?.tracking ? (
-              <span className="font-mono-tabular text-xs font-medium text-vpay-ink">
+              <span className="break-all font-mono-tabular text-xs font-medium text-vpay-ink">
                 {ship.tracking}
               </span>
             ) : (
@@ -1063,7 +1063,7 @@ export function AdminDealsView({ mode }: AdminDealsViewProps) {
           <div className="space-y-2 text-xs">
             <div>
               <span className="font-semibold text-vpay-muted">Giao dịch: </span>
-              <span className="font-mono-tabular font-semibold text-vpay-ink">
+              <span className="break-all font-mono-tabular font-semibold text-vpay-ink">
                 {assignDeal.id}
               </span>
             </div>

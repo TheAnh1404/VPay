@@ -254,11 +254,11 @@ export function StateDisplay({
         {codeLabel ?? preset.codeLabel}
       </Badge>
 
-      <HeadingTag className="mt-3 max-w-md text-lg font-bold tracking-tight text-vpay-ink">
+      <HeadingTag className="mt-3 w-full max-w-md break-words text-lg font-bold tracking-tight text-vpay-ink">
         {title ?? preset.title}
       </HeadingTag>
 
-      <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-vpay-muted">
+      <p className="mt-1.5 w-full max-w-lg break-words text-sm leading-relaxed text-vpay-muted">
         {description ?? preset.description}
       </p>
 

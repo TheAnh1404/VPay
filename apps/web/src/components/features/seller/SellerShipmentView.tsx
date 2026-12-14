@@ -345,7 +345,7 @@ export function SellerShipmentView({ txId }: SellerShipmentViewProps) {
                     </span>
                     <StatusBadge status={outbound.status} />
                   </div>
-                  <div className="mt-2 font-mono-tabular text-lg font-bold text-vpay-ink">
+                  <div className="mt-2 break-all font-mono-tabular text-lg font-bold text-vpay-ink">
                     {outbound.tracking}
                   </div>
                   <div className="mt-1 text-xs text-vpay-muted">

@@ -222,8 +222,11 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
             Ký quỹ {assetCode} •{" "}
             {invite.network === "PUBLIC" ? "Stellar Mainnet" : "Stellar Testnet"}
           </Badge>
-          <span className="font-mono-tabular text-sm font-semibold text-vpay-ink">
-            {TERMS.DEAL} #{invite.id}
+          <span
+            title={`#${invite.id}`}
+            className="font-mono-tabular text-sm font-semibold text-vpay-ink"
+          >
+            {TERMS.DEAL} #{truncateMiddle(invite.id, 8, 6)}
           </span>
           <Badge variant="secondary" className="font-mono-tabular">
             Phiên bản {invite.version}
@@ -244,7 +247,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
 
       <div className="grid items-start gap-6 lg:grid-cols-12">
         {/* Left Column: Terms & Seller Commitments */}
-        <div className="space-y-6 lg:col-span-7">
+        <div className="min-w-0 space-y-6 lg:col-span-7">
           <Card className="rounded-xl">
             <CardContent className="space-y-3 p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -385,7 +388,7 @@ export function BuyerJoinClient({ token }: BuyerJoinClientProps) {
         </div>
 
         {/* Right Column: Sticky Summary, Wallet Choice & Accept */}
-        <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-5">
           <Card className="rounded-xl shadow-elevated">
             <CardHeader className="border-b border-border pb-3">
               <CardTitle className="text-base">

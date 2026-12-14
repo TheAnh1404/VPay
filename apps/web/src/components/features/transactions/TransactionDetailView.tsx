@@ -678,7 +678,7 @@ export function TransactionDetailView({ txId }: TransactionDetailViewProps) {
                       className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface-low/60 p-3 text-xs sm:flex-row sm:items-center"
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <div className="font-semibold text-vpay-ink">
+                        <div className="break-words font-semibold text-vpay-ink">
                           {ev.name}
                         </div>
                         <div className="font-mono-tabular text-[11px] text-vpay-muted">

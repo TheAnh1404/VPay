@@ -170,7 +170,7 @@ export function SecondaryDisputeView({ disputeId }: SecondaryDisputeViewProps) {
                 </div>
                 {returnShipment ? (
                   <div className="mt-1 space-y-1">
-                    <div className="font-mono-tabular text-sm font-bold text-vpay-ink">
+                    <div className="break-all font-mono-tabular text-sm font-bold text-vpay-ink">
                       {returnShipment.tracking}
                     </div>
                     <StatusBadge status={returnShipment.status} />

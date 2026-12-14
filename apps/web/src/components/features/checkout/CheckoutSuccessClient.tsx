@@ -175,7 +175,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
         variant={statusCode === 403 ? "403" : notFound ? "404" : "error"}
         title={
           notFound
-            ? `Không tìm thấy biên nhận giao dịch #${txId}`
+            ? `Không tìm thấy biên nhận giao dịch #${truncateMiddle(txId, 8, 6)}`
             : "Không thể tải biên nhận giao dịch"
         }
         description={errorMsg ?? undefined}
@@ -384,10 +384,13 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
             : `Đã khóa ${formatAssetFromBaseUnits(principalMinor, assetCode, { showUnit: true })} an toàn`}
         </h2>
 
-        <p className="mt-2.5 text-sm leading-relaxed text-vpay-muted">
+        <p className="mt-2.5 break-words text-sm leading-relaxed text-vpay-muted">
           {TERMS.DEAL}{" "}
-          <span className="font-mono-tabular font-semibold text-vpay-ink">
-            #{deal.id}
+          <span
+            title={`#${deal.id}`}
+            className="font-mono-tabular font-semibold text-vpay-ink"
+          >
+            #{truncateMiddle(deal.id, 8, 6)}
           </span>{" "}
           đã được bảo vệ thành công. Người bán có thể tiến hành giao hàng cho
           bạn.
@@ -423,7 +426,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
       )}
 
       <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="space-y-6 lg:col-span-7">
+        <div className="min-w-0 space-y-6 lg:col-span-7">
           {/* What happens next timeline */}
           <Card className="rounded-xl">
             <CardHeader className="border-b border-border pb-3">
@@ -649,7 +652,7 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
         </div>
 
         {/* Sticky Actions Column */}
-        <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-5">
           <Card className="rounded-xl shadow-elevated">
             <CardHeader className="border-b border-border pb-3">
               <CardTitle className="text-base">Thao tác tiếp theo</CardTitle>
@@ -658,36 +661,43 @@ export function CheckoutSuccessClient({ txId }: CheckoutSuccessClientProps) {
               <Button
                 variant="accent"
                 size="lg"
-                className="min-h-11 w-full"
+                className="h-auto min-h-11 w-full whitespace-normal py-2.5 text-center leading-snug"
                 asChild
               >
-                <Link href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}>
-                  Theo dõi giao dịch #{deal.id}
-                  <ArrowRight className="h-4 w-4" />
+                <Link
+                  href={VPAY_ROUTES.APP_TX_DETAIL(deal.id)}
+                  title={`Theo dõi giao dịch #${deal.id}`}
+                >
+                  <span>
+                    Theo dõi giao dịch #{truncateMiddle(deal.id, 6, 4)}
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0" />
                 </Link>
               </Button>
 
               <Button
                 variant="outline"
-                className="min-h-10 w-full"
+                className="h-auto min-h-10 w-full whitespace-normal py-2 text-center leading-snug"
                 asChild
               >
                 <Link href={VPAY_ROUTES.APP_FINANCE_RECEIPT(deal.id)}>
-                  Xem lịch sử thanh toán &amp; đối soát
-                  <ArrowRight className="h-4 w-4" />
+                  <span>Xem lịch sử thanh toán &amp; đối soát</span>
+                  <ArrowRight className="h-4 w-4 shrink-0" />
                 </Link>
               </Button>
 
               <Button
                 type="button"
                 variant="secondary"
-                className="min-h-10 w-full"
+                className="h-auto min-h-10 w-full whitespace-normal py-2 text-center leading-snug"
                 onClick={handleDownloadReceipt}
               >
-                <Download className="h-4 w-4" />
-                {receiptDownloaded
-                  ? "Đã tải biên nhận (.txt)"
-                  : "Tải biên nhận có dấu tiếng Việt (.txt)"}
+                <Download className="h-4 w-4 shrink-0" />
+                <span>
+                  {receiptDownloaded
+                    ? "Đã tải biên nhận (.txt)"
+                    : "Tải biên nhận có dấu tiếng Việt (.txt)"}
+                </span>
               </Button>
             </CardContent>
           </Card>

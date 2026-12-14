@@ -272,7 +272,7 @@ export function TransactionTrackingView({
                     </Badge>
                     <StatusBadge status={s.status} />
                   </div>
-                  <div className="font-mono-tabular text-base font-bold text-vpay-ink">
+                  <div className="break-all font-mono-tabular text-base font-bold text-vpay-ink">
                     {s.tracking}
                   </div>
                   <div className="flex items-center gap-1.5 text-xs text-vpay-muted">

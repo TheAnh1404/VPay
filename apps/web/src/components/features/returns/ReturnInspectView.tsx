@@ -321,7 +321,7 @@ export function ReturnInspectView({ disputeId }: ReturnInspectViewProps) {
             {returnShipment ? (
               <div className="space-y-2 rounded-lg border border-border bg-surface-low/60 p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-tabular font-semibold">
+                  <span className="break-all font-mono-tabular font-semibold">
                     {returnShipment.tracking}
                   </span>
                   <StatusBadge status={returnShipment.status} />
